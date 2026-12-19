@@ -23,12 +23,12 @@ Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 
 
 | 구분 | 레포 (pack 이름 / 디렉터리) | 이 서버에서 하는 일 |
 |---|---|---|
-| 엔진 | `choreo` (`choreo`) | `compile_prompt`·`timeline_compile`·동작 DSL `eval/check/export`·`video_extract` |
+| 엔진 | `choreo` (`choreo`) | `compile_prompt`·`timeline_compile`·`action_blocking`(실사 액션 블로킹 린트·컴파일)·동작 DSL `eval/check/export`·`video_extract` |
 | 엔진 | `stillframe` (`Stillframe`) | 이미지 명세 DSL 판정·canonical palette |
 | 엔진 | `stillgen` (`stillgen`) | 명세 → 생성 요청 컴파일, canvaslint 선언 export, framecheck spec export |
 | 엔진 | `canvaslint` (`Canvaslint`) | 선언 lint, `trace/1` 검증, `content_hash`, `skill_packs` |
 | 엔진 | `framecheck` (`Framecheck`) | 생성 후 픽셀 검수(팔레트·치수·마스크 프록시·video_time) |
-| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(10) · `worldskill`(4) · `danceskill`(10) · `swordskill`(20) | `SKILL.md` **56개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(11) · `worldskill`(4) · `danceskill`(10) · `swordskill`(20) | `SKILL.md` **57개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
 
 레포 간 import는 없다(규약 재사용). 모든 모듈은 `loader.py`가
 `importlib.util.spec_from_file_location`으로 **고유 모듈 이름**(`film_pipeline_vendor_<repo>_<module>`)으로 로드한다.
@@ -61,7 +61,7 @@ git clone https://github.com/ymchominzzo/film-pipeline-mcp.git
 cd film-pipeline-mcp
 sh scripts/clone_repos.sh           # 12개 공개 레포를 vendor/<repo>에 shallow clone (--depth 1)
 pip install -r requirements.txt     # mcp>=2.3.0, Pillow
-python3 tests/test_pipeline.py      # ALL PASS (43 tests) 확인
+python3 tests/test_pipeline.py      # ALL PASS (49 tests) 확인
 python3 server.py                   # MCP stdio 서버 (stdin/stdout JSON-RPC)
 ```
 
@@ -148,7 +148,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (39개)
+## 도구 목록 (41개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
@@ -156,14 +156,14 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
-| `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?` | `shot-pack/1` — `flow`(prompt/negative/palette/dimensions/references/conditions), `review_spec`, `canvaslint`, `trace`, `stages` |
+| `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?` | `shot-pack/1` — `flow`(prompt/negative/palette/dimensions/references/conditions), `review_spec`, `canvaslint`, `trace`, `stages` |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
 
 ### 스킬 인덱스 (2)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
-| `skills_index` | `pack?`, `query?` | `skills-index/1` — 7팩 56개 스킬 요약(제목·한 줄 요약·헤딩·해시·경로) |
+| `skills_index` | `pack?`, `query?` | `skills-index/1` — 7팩 57개 스킬 요약(제목·한 줄 요약·헤딩·해시·경로) |
 | `skill_get` | `skill_id?`(`<pack>/<skill>` 또는 `skill://…`), `pack?`, `skill?`, `include_content?` | `skill/1` — 메타 + `SKILL.md` 전문(`content`) |
 
 ### Canvaslint (3)
@@ -190,7 +190,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `stillgen_validate(dsl, character_lock?, skeleton?, trace_id?, skill_packs?, vector_body?, extraction?)` | `validate_request` verdict/1 |
 | `stillgen_extract_style(source)` | 스타일 프로필(증거 태그 포함) |
 
-### choreo — motion (12, 상태 있는 도구는 `session_id`로 격리)
+### choreo — motion (14, 상태 있는 도구는 `session_id`로 격리)
 
 | 도구 | 반환 |
 |---|---|
@@ -206,6 +206,8 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `motion_vector_lint(declaration, dial?)` | 벡터 층 선언 린트(순환 gain 합>1, 시차 부호, axis_side, 앵커 반경, 이중 계산, affect 역추론) |
 | `motion_vector_eval(declaration?, preset?, inputs?, frames=240, fps=24.0, dial?, include_series=False)` | 벡터 층 궤적 시뮬레이션 + 지표(추종 지연 상관, 시차 오차/부호/단조, 앵커 거리, 팔레트 합) |
 | `motion_vector_compile(declaration?, preset?, scene?)` | 벡터 층 프롬프트 컴파일(기준 좌표 1개 규칙 — 이중 계산 금지) + 체크리스트 |
+| `motion_action_blocking_lint(text?, declaration?, cast_names?)` | 액션 블로킹 린트(2026-12-19): 산문 스캔(`lint_action_text` — 임의 교차·2D 평면·근접 거리·과장 트리거·물리 인과 3박자·사격 off-hand) + 구조 선언(`validate_blocking` — 레인/facing·3/4 사선·movements·contact 0.5~1.0m·진영 ally/enemy 타깃팅·실루엣 대비·3박자) |
+| `motion_action_blocking_compile(declaration)` | 블로킹 선언 → 영어 프롬프트 조각 + 손실 기록(3/4 사선 스테이징, cast 잠금, 진영 대비, brief crisp muzzle pop / black liquid splash) |
 
 choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, 세션을 `session_id`별로 격리하고 dict를 그대로 반환한다.
 
@@ -240,7 +242,7 @@ choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, �
 
 | URI | 내용 |
 |---|---|
-| `skill://index` | `skills_index()` JSON (56개) |
+| `skill://index` | `skills_index()` JSON (57개) |
 | `skill://{pack}/{skill}` | 해당 `SKILL.md` 원문 markdown (예: `skill://affectskill/facial-facs`) |
 | `film-pipeline://repos` | 레포 경로·커밋 핀 JSON |
 
@@ -397,15 +399,16 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 
 ```sh
 cd work/film-pipeline-mcp
-python3 tests/test_pipeline.py     # ALL PASS (43 tests), mcp 미설치면 서버 스모크 1개 skip
-# mcp 설치 환경에서는 43개 전부 실행 (서버 도구 39개·리소스·outputSchema 스모크 포함)
+python3 tests/test_pipeline.py     # ALL PASS (49 tests), mcp 미설치면 서버 스모크 1개 skip
+# mcp 설치 환경에서는 49개 전부 실행 (서버 도구 41개·리소스·outputSchema 스모크 포함)
 ```
 
-포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 56·필터·조회,
+포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 57·필터·조회,
 Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
-`prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers·entity_time 임베드),
+`prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers·entity_time·blocking 임베드),
 `review_output`(통과·팔레트 불일치·마스크 없음 `human_review`·video_time 깜빡임·vector_layers 프록시·entity_time 동결/가속 프록시·미지 검사),
 choreo 세션 격리·롤백·스냅샷·export·compile, 벡터 층 래퍼(프리셋·린트·평가·컴파일·이중 계산), entity_time 타임라인/가속 컴파일·프록시,
+action_blocking 래퍼(산문 린트·구조 선언 린트·컴파일·prepare_shot blocking 연계),
 MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 
 ## 정직한 한계
@@ -426,11 +429,11 @@ work/film-pipeline-mcp/
 ├── README.md
 ├── .gitignore            # vendor/, .venv/, __pycache__/
 ├── loader.py             # 12개 레포 탐색 + spec_from_file_location 고유 로드 + 커밋 핀
-├── skills_index.py       # 7팩 56개 SKILL.md 인덱스 (skills_index / skill_get)
+├── skills_index.py       # 7팩 57개 SKILL.md 인덱스 (skills_index / skill_get)
 ├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 39개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 41개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
-    └── test_pipeline.py  # 43 tests (mcp 설치 시 서버 스모크 포함)
+    └── test_pipeline.py  # 49 tests (mcp 설치 시 서버 스모크 포함)
 ```

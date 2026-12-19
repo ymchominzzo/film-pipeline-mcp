@@ -73,6 +73,7 @@ MODULE_FILES: dict[str, dict[str, str]] = {
         "detail_fields": "detail_fields.py",
         "steel_parallel": "steel_parallel.py",
         "vector_layers": "vector_layers.py",
+        "action_blocking": "action_blocking.py",
     },
     "stillframe": {"engine": "engine.py"},
     "canvaslint": {"canvaslint": "canvaslint.py"},
@@ -89,6 +90,7 @@ MODULE_FILES: dict[str, dict[str, str]] = {
 NATURAL_ALIASES: dict[tuple[str, str], str] = {
     ("choreo", "steel_parallel"): "steel_parallel",
     ("choreo", "vector_layers"): "vector_layers",
+    ("choreo", "action_blocking"): "action_blocking",
     ("framecheck", "framecheck"): "framecheck",
     ("stillgen", "vector_body"): "vector_body",
     ("stillgen", "skeleton_extract"): "skeleton_extract",
@@ -206,6 +208,10 @@ def choreo_detail_fields():
 
 def choreo_vector_layers():
     return load_module("choreo", "vector_layers")
+
+
+def choreo_action_blocking():
+    return load_module("choreo", "action_blocking")
 
 
 def stillframe_engine():

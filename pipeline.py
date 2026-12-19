@@ -506,6 +506,41 @@ def motion_vector_compile(declaration: dict | None = None,
 
 
 # =====================================================================
+# Action blocking wrappers (2026-12-19)
+# =====================================================================
+
+def motion_action_blocking_text_lint(text: str,
+                                     declaration: dict | None = None,
+                                     cast_names: list | None = None) -> dict:
+    """choreo action_blocking.lint_action_text: prompt prose scan.
+
+    Catches unannounced crossing (weaving past each other / darts behind /
+    steps over), 2D front/back plane split, melee without contact distance,
+    friendly-fire wording, exaggeration triggers (sparks, spinning brass
+    casing, bright muzzle flash), result-only knockdowns without the
+    [contact → force → collapse] 3-beat and shooting without an off-hand pin.
+    A declaration's movements / cast off-hand pin allow the corresponding
+    prose.
+    """
+    return loader.choreo_action_blocking().lint_action_text(
+        text, declaration=declaration, cast_names=cast_names)
+
+
+def motion_action_blocking_validate(declaration: dict) -> dict:
+    """choreo action_blocking.validate_blocking: structured blocking lint
+    (figure lock, lane, 3/4 diagonal layout, movements, melee 0.5-1.0 m
+    contact, faction ally/enemy split, faction silhouette/colour contrast,
+    causation triad, off-hand pin, exaggeration triggers)."""
+    return loader.choreo_action_blocking().validate_blocking(declaration)
+
+
+def motion_action_blocking_compile(declaration: dict) -> dict:
+    """choreo action_blocking.compile_blocking: blocking declaration ->
+    English prompt fragments + loss record."""
+    return loader.choreo_action_blocking().compile_blocking(declaration)
+
+
+# =====================================================================
 # Framecheck wrappers
 # =====================================================================
 
@@ -863,7 +898,8 @@ def prepare_shot(declaration: dict | None = None,
                  metadata: dict | None = None,
                  skill_packs: dict | None = None,
                  review_checks: dict | None = None,
-                 entity_time: dict | None = None) -> dict:
+                 entity_time: dict | None = None,
+                 blocking: dict | None = None) -> dict:
     """Prepare one shot for the Flow generation step (Flow stays outside).
 
     Inputs
@@ -893,17 +929,30 @@ def prepare_shot(declaration: dict | None = None,
                      is a config for Framecheck freeze/speed-contrast
                      proxies embedded as review_spec.checks.entity_time
                      {"freeze": {...}, "speed_contrast": {...}}
+      blocking       optional action-blocking declaration (2026-12-19):
+                     {layout, cast[{id, faction ally|enemy, lane/zone/at,
+                     facing, weapon, off_hand, silhouette, colors}],
+                     actions[{actor, verb, target, range, contact{part,
+                     distance_m}, causation{contact_part, force_dir,
+                     collapse}, off_hand, line}], movements[{actor, kind,
+                     path, t_start, t_end}]}.  Merged onto the timeline when a
+                     timeline is given (choreo timeline_compile also scans the
+                     segment prose with the blocking principles and compiles
+                     prompt fragments), otherwise compiled through choreo
+                     compile_prompt.  Adds stage_passed.blocking.
 
     Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
     dimensions, review_spec (hand straight to review_output), Canvaslint
     verdict with trace/1 fields, and every stage's output.
     """
+    if blocking is not None and not isinstance(blocking, dict):
+        raise TypeError("blocking must be a dict declaration")
     if declaration is None and timeline is None and vector_layers is None \
-            and entity_time is None and not (
+            and entity_time is None and blocking is None and not (
                 stillframe_dsl and str(stillframe_dsl).strip()):
         raise ValueError(
             "prepare_shot needs at least one of: stillframe_dsl, declaration, "
-            "timeline, vector_layers, entity_time")
+            "timeline, vector_layers, entity_time, blocking")
 
     tid = build_trace_id(trace_id=trace_id, beat=beat, shot=shot, dsl=dsl_slug)
 
@@ -961,6 +1010,15 @@ def prepare_shot(declaration: dict | None = None,
         if timeline is None and entity_time_proxies is None:
             raise ValueError("entity_time needs 'segments' or 'proxies'")
 
+    # ----- action blocking overlay (2026-12-19)
+    if blocking is not None:
+        if timeline is not None:
+            timeline = copy.deepcopy(timeline)
+            timeline["blocking"] = copy.deepcopy(blocking)
+        elif declaration is not None:
+            declaration = copy.deepcopy(declaration)
+            declaration["blocking"] = copy.deepcopy(blocking)
+
     if skill_packs is None:
         pins = loader.repo_pins()
         missing_pins = loader.missing_pins(pins)
@@ -971,10 +1029,12 @@ def prepare_shot(declaration: dict | None = None,
     # ----- choreo: compile_prompt (+ timeline_compile when timeline is given)
     choreo_result = None
     timeline_result = None
-    if declaration is not None or timeline is not None:
+    if declaration is not None or timeline is not None or blocking is not None:
         decl = dict(declaration or {})
         if timeline is not None:
             decl["timeline"] = timeline
+        if blocking is not None and timeline is None and declaration is None:
+            decl["blocking"] = copy.deepcopy(blocking)
         if tid is not None:
             decl["trace_id"] = tid
         choreo_result = motion_prompt_compile(decl)
@@ -1077,6 +1137,20 @@ def prepare_shot(declaration: dict | None = None,
             timeline_result.get("passed"))
     if vector_compile is not None:
         stage_passed["vector_layers"] = bool(vector_compile.get("passed"))
+    blocking_stage = None
+    if timeline_result is not None and timeline_result.get("blocking"):
+        blocking_stage = timeline_result["blocking"]
+    elif choreo_result is not None and choreo_result.get("blocking_compile"):
+        blocking_stage = choreo_result["blocking_compile"]
+    if blocking_stage is not None:
+        blocking_ok = True
+        if blocking_stage.get("validate") is not None:
+            blocking_ok = blocking_ok and bool(
+                blocking_stage["validate"].get("passed"))
+        if blocking_stage.get("text_lint") is not None:
+            blocking_ok = blocking_ok and bool(
+                blocking_stage["text_lint"].get("passed"))
+        stage_passed["blocking"] = blocking_ok
     passed = all(stage_passed.values()) if stage_passed else True
 
     # ----- human_review / boundary notes (front-end side)
@@ -1107,6 +1181,25 @@ def prepare_shot(declaration: dict | None = None,
             "check": "vector_layers",
             "reason": f"{len(vector_compile['warnings'])} warning(s)",
         })
+    if blocking_stage is not None:
+        block_warnings = (list((blocking_stage.get("validate") or {}).get(
+            "warnings") or []) + list((blocking_stage.get("text_lint") or {}).get(
+                "warnings") or []))
+        block_errors = (list((blocking_stage.get("validate") or {}).get(
+            "errors") or []) + list((blocking_stage.get("text_lint") or {}).get(
+                "errors") or []))
+        if block_warnings or block_errors:
+            rules_seen = []
+            for item in block_warnings + block_errors:
+                rule = item.get("rule")
+                if rule and rule not in rules_seen:
+                    rules_seen.append(rule)
+            hr_items.append({
+                "check": "blocking",
+                "reason": (f"{len(block_warnings)} warning(s), "
+                           f"{len(block_errors)} error(s): "
+                           f"{', '.join(rules_seen)}"),
+            })
 
     trace = {
         "trace_schema": "trace/1",
@@ -1149,6 +1242,7 @@ def prepare_shot(declaration: dict | None = None,
             "choreo": choreo_result,
             "timeline": timeline_result,
             "vector_layers": vector_compile,
+            "blocking": blocking_stage,
         },
         "human_review": {
             "required": bool(hr_items) or not passed,

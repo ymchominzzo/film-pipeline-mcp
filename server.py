@@ -5,7 +5,7 @@ Run:  python3 server.py     (needs ``pip install -r requirements.txt``)
 
 Tools return structured JSON: every tool is annotated ``-> dict[str, object]``
 so the MCP SDK emits an ``outputSchema`` and ``structuredContent`` alongside
-the JSON text block.  The 7 skill packs (56 SKILL.md files) are exposed as
+the JSON text block.  The 7 skill packs (57 SKILL.md files) are exposed as
 ``skill://...`` resources, plus two diagnostic resources:
 
     skill://index                     skills_index() JSON
@@ -33,7 +33,7 @@ INSTRUCTIONS = (
     "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
     "and/or a choreo declaration (+ optional vector_layers: style/background/"
     "camera state declaration or preset, optional entity_time overlay "
-    "{segments?, proxies?}) -> returns the Flow prompt, palette "
+    "{segments?, proxies?}, optional blocking action declaration) -> returns the Flow prompt, palette "
     "and a review_spec. Flow itself stays outside (generate there). Flow "
     "back-end: call review_output with generated frame path(s) and that "
     "review_spec -> Framecheck measurements + human_review. trace/1: trace_id "
@@ -65,7 +65,8 @@ def prepare_shot(declaration: dict | None = None,
                  metadata: dict | None = None,
                  skill_packs: dict | None = None,
                  review_checks: dict | None = None,
-                 entity_time: dict | None = None) -> dict[str, object]:
+                 entity_time: dict | None = None,
+                 blocking: dict | None = None) -> dict[str, object]:
     """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
 
     Runs choreo compile_prompt/timeline_compile/vector-layer compile, Stillframe
@@ -78,6 +79,12 @@ def prepare_shot(declaration: dict | None = None,
     merge onto timeline segments (choreo timeline_compile entity_time: rate=0
     freeze / rate>1 acceleration / release boundary / physical-evidence prompt
     fragments) and proxies are embedded as review_spec.checks.entity_time.
+    blocking: optional action-blocking declaration {layout, cast (faction
+    ally|enemy, lane/zone/at, facing, off_hand, silhouette, colors), actions
+    (contact 0.5-1.0 m, causation 3-beat, off-hand pin, line), movements
+    (path, t_start/t_end)} -> choreo action_blocking validate + compile
+    (3/4 diagonal layout, faction contrast, unannounced-move block) and
+    timeline prose scan; adds stage_passed.blocking.
     Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
     review_spec (pass straight to review_output), canvaslint verdict, trace.
     """
@@ -88,6 +95,7 @@ def prepare_shot(declaration: dict | None = None,
         character_lock=character_lock, skeleton=skeleton,
         negative=negative, metadata=metadata, skill_packs=skill_packs,
         review_checks=review_checks, entity_time=entity_time,
+        blocking=blocking,
     )
 
 
@@ -114,7 +122,7 @@ def review_output(frames: list[str] | str, spec: dict | None = None,
 @mcp.tool()
 def skills_index(pack: str | None = None,
                  query: str | None = None) -> dict[str, object]:
-    """Index the 56 SKILL.md files across the 7 skill packs (optional filter)."""
+    """Index the 57 SKILL.md files across the 7 skill packs (optional filter)."""
     return P.skills_index(pack=pack, query=query)
 
 
@@ -322,6 +330,47 @@ def motion_vector_compile(declaration: dict | None = None,
                                    scene=scene)
 
 
+@mcp.tool()
+def motion_action_blocking_lint(text: str | None = None,
+                                declaration: dict | None = None,
+                                cast_names: list | None = None) -> dict[str, object]:
+    """Action blocking lint (2026-12-19): prose scan + structured declaration.
+
+    text: prompt prose -> lint_action_text (unannounced crossing, 2D plane
+    split, melee without 0.5-1.0 m contact, friendly-fire wording,
+    exaggeration triggers, result-only knockdown without [contact -> force
+    -> collapse], shooting without off-hand pin / grapple+shoot mix).
+    declaration: blocking dict -> validate_blocking (figure lock, lane,
+    3/4 diagonal layout, movements, melee contact band, faction ally/enemy
+    targeting + silhouette/colour contrast, causation triad, off-hand pin).
+    Returns {'text': verdict|None, 'declaration': verdict|None, 'passed'}.
+    """
+    if text is None and declaration is None:
+        raise ValueError("needs text and/or declaration")
+    out: dict[str, object] = {"schema": "action-blocking-lint/1",
+                              "text": None, "declaration": None}
+    if declaration is not None:
+        out["declaration"] = P.motion_action_blocking_validate(declaration)
+    if text is not None:
+        out["text"] = P.motion_action_blocking_text_lint(
+            text, declaration=declaration, cast_names=cast_names)
+    passed = True
+    for key in ("text", "declaration"):
+        val = out.get(key)
+        if isinstance(val, dict):
+            passed = passed and bool(val.get("passed"))
+    out["passed"] = passed
+    return out
+
+
+@mcp.tool()
+def motion_action_blocking_compile(declaration: dict) -> dict[str, object]:
+    """Blocking declaration -> English prompt fragments + loss record
+    (3/4 diagonal staging, cast locks, faction contrast, next actions,
+    brief crisp muzzle pop / black liquid splash vocabulary)."""
+    return P.motion_action_blocking_compile(declaration)
+
+
 # =====================================================================
 # Framecheck tools
 # =====================================================================
@@ -513,7 +562,7 @@ def repo_status() -> dict[str, object]:
 # =====================================================================
 
 @mcp.resource("skill://index", name="skills-index",
-              description="Index of the 56 SKILL.md files across the 7 skill packs",
+              description="Index of the 57 SKILL.md files across the 7 skill packs",
               mime_type="application/json")
 def skill_index_resource() -> dict:
     return P.skills_index()

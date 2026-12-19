@@ -325,14 +325,14 @@ class TestSkillsIndex(unittest.TestCase):
     def test_index_counts_and_entry_shape(self):
         idx = P.skills_index()
         self.assertEqual(idx["schema"], "skills-index/1")
-        self.assertEqual(idx["count"], 56)
+        self.assertEqual(idx["count"], 57)
         expected = {"affectskill": 4, "characterskill": 4, "danceskill": 10,
-                    "directingskill": 10, "scenarioskill": 4,
+                    "directingskill": 11, "scenarioskill": 4,
                     "swordskill": 20, "worldskill": 4}
         self.assertEqual({p: info["skill_count"]
                           for p, info in idx["packs"].items()}, expected)
         self.assertEqual(sum(info["skill_count"]
-                             for info in idx["packs"].values()), 56)
+                             for info in idx["packs"].values()), 57)
         ids = set()
         with_headings = 0
         for entry in idx["skills"]:
@@ -347,8 +347,8 @@ class TestSkillsIndex(unittest.TestCase):
             self.assertNotIn("_file", entry)
             ids.add(entry["id"])
         # 3 short directingskill files are bullet lists without ## headings
-        self.assertGreaterEqual(with_headings, 53)
-        self.assertEqual(len(ids), 56)
+        self.assertGreaterEqual(with_headings, 54)
+        self.assertEqual(len(ids), 57)
         self.assertIn("affectskill/facial-facs", ids)
         self.assertIn("swordskill/kendo", ids)
         self.assertIn("directingskill/timeline-spec", ids)
@@ -488,6 +488,7 @@ class TestPrepareShot(unittest.TestCase):
         self.assertEqual(pack["stage_passed"], {
             "stillframe": True, "stillgen": True,
             "canvaslint": True, "timeline_compile": True,
+            "blocking": True,
         })
         trace = pack["trace"]
         self.assertEqual(trace["trace_schema"], "trace/1")
@@ -780,6 +781,160 @@ class TestEntityTime(unittest.TestCase):
         self.assertIn("cup은 protagonist가 만지는 동안에만",
                       "\n".join(pack4["stages"]["timeline"]
                                 ["prompt_fragments"]))
+
+
+# =====================================================================
+# action blocking (2026-12-19): figure lock · unannounced move · range ·
+# causation · off-hand · faction split
+# =====================================================================
+
+BLOCKING = {
+    "layout": "diagonal_3q",
+    "cast": [
+        {"id": "minsu", "faction": "ally", "lane": "left",
+         "at": [-1.6, 0.2], "facing": "outward", "weapon": "pistol",
+         "off_hand": "off-hand tucked at chest",
+         "silhouette": "light gray dress shirt, charcoal slacks",
+         "colors": ["#C9C9C9"]},
+        {"id": "taeho", "faction": "ally", "lane": "center",
+         "facing": "outward", "weapon": "greatsword",
+         "silhouette": "faded navy work vest, beige pants",
+         "colors": ["#3A4A6B"]},
+        {"id": "sujin", "faction": "ally", "lane": "right",
+         "facing": "outward", "weapon": "twin_swords",
+         "silhouette": "charcoal hoodie, white sneakers",
+         "colors": ["#5A5A5A"]},
+        {"id": "zombie_fl", "faction": "enemy",
+         "zone": "foreground_left",
+         "silhouette": "dark gray ragged silhouette",
+         "colors": ["#1E1E1E"]},
+    ],
+    "actions": [
+        {"actor": "taeho", "verb": "kick", "target": "zombie_fl",
+         "range": "melee",
+         "contact": {"part": "sole -> chest", "distance_m": 0.8},
+         "causation": {"contact_part": "sole -> chest",
+                       "force_dir": "backward",
+                       "collapse": "flat on back"}},
+        {"actor": "minsu", "verb": "shoot", "target": "zombie_fl",
+         "range": "ranged", "off_hand": "off-hand tucked at chest",
+         "line": "over sujin's shoulder"},
+    ],
+    "movements": [
+        {"actor": "sujin", "kind": "lane_change", "from": "right",
+         "to": "center", "t_start": 2.6, "t_end": 4.0,
+         "path": "behind taeho"},
+    ],
+}
+
+BLOCKING_TIMELINE = {
+    "stage": "execute",
+    "segments": [{
+        "t_start": 0, "t_end": 4, "subject": "세 주연",
+        "scene": "밤 도심 교차로",
+        "motion": "minsu fires a compact 9mm pistol at zombie_fl, "
+                  "two-handed pistol grip, brief crisp muzzle pop",
+        "spatial": "화면 중앙",
+        "camera": {"lens_mm": 35, "move": "고정"},
+        "transition": "hard_cut",
+    }],
+}
+
+
+class TestActionBlocking(unittest.TestCase):
+    def test_blocking_with_timeline_in_prepare_shot(self):
+        pack = P.prepare_shot(
+            stillframe_dsl=EXAMPLE_DSL, beat="zombie", shot="s01",
+            dsl_slug="trio-v1", negative=["blurry"], metadata=METADATA,
+            timeline=copy.deepcopy(BLOCKING_TIMELINE),
+            blocking=copy.deepcopy(BLOCKING))
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertTrue(pack["stage_passed"]["blocking"])
+        stage = pack["stages"]["blocking"]
+        self.assertIsNotNone(stage)
+        self.assertTrue(stage["validate"]["passed"], stage["validate"]["errors"])
+        self.assertTrue(stage["text_lint"]["passed"], stage["text_lint"]["errors"])
+        report = "\n".join(stage["compile"]["prompt_fragments"])
+        self.assertIn("three-quarter diagonal staging", report)
+        self.assertIn("blocking cast (ally, locked): minsu", report)
+        self.assertIn("faction contrast (locked)", report)
+        self.assertIn("brief crisp muzzle pop", report)
+        self.assertIn("black liquid splash", report)
+        self.assertIn("three-quarter diagonal staging", pack["flow"]["prompt"])
+        self.assertIn("black liquid splash", pack["flow"]["prompt"])
+        # the timeline spec itself was not mutated
+        self.assertNotIn("blocking", BLOCKING_TIMELINE)
+
+    def test_blocking_alone_compiles_through_compile_prompt(self):
+        pack = P.prepare_shot(blocking=copy.deepcopy(BLOCKING),
+                              trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertIn("three-quarter diagonal staging", pack["flow"]["prompt"])
+        self.assertEqual(pack["stages"]["blocking"]["validate"]["tool"],
+                         "action_blocking")
+
+    def test_bad_blocking_fails_stage_and_reports(self):
+        bad = copy.deepcopy(BLOCKING)
+        bad["actions"][1]["target"] = "taeho"   # ally -> ally
+        pack = P.prepare_shot(timeline=copy.deepcopy(BLOCKING_TIMELINE),
+                              blocking=bad, trace_id=TRACE_ID)
+        self.assertFalse(pack["passed"])
+        self.assertFalse(pack["stage_passed"]["blocking"])
+        errors = [e["rule"] for e in pack["stages"]["blocking"]["validate"]["errors"]]
+        self.assertIn("blocking_friendly_fire", errors)
+        self.assertTrue(any(item["check"] == "blocking"
+                            for item in pack["human_review"]["items"]))
+
+    def test_faction_contrast_and_offhand_rules_surface(self):
+        bad = copy.deepcopy(BLOCKING)
+        bad["cast"][3]["silhouette"] = bad["cast"][0]["silhouette"]
+        bad["cast"][0].pop("off_hand")
+        bad["actions"][1].pop("off_hand")
+        pack = P.prepare_shot(blocking=bad, trace_id=TRACE_ID)
+        self.assertFalse(pack["passed"])
+        errs = {e["rule"] for e in pack["stages"]["blocking"]["validate"]["errors"]}
+        self.assertIn("blocking_faction_contrast", errs)
+        self.assertIn("blocking_offhand_unpinned", errs)
+
+    def test_timeline_prose_weave_blocked_and_declared_move_allows(self):
+        text = "sujin darts behind taeho while the trio weaving past each other"
+        tl = {"stage": "execute", "segments": [{
+            "t_start": 0, "t_end": 4, "subject": "세 주연",
+            "scene": "밤 도심", "motion": text, "spatial": "화면 중앙",
+            "camera": {"lens_mm": 35, "move": "고정"},
+            "transition": "hard_cut"}]}
+        pack = P.prepare_shot(timeline=copy.deepcopy(tl), trace_id=TRACE_ID)
+        self.assertFalse(pack["passed"])
+        self.assertFalse(pack["stage_passed"]["blocking"])
+        rules_seen = {e["rule"] for e in
+                      pack["stages"]["timeline"]["errors"]}
+        self.assertIn("blocking_prompt_weave", rules_seen)
+        # the same text with both movements declared
+        decl = copy.deepcopy(BLOCKING)
+        decl["movements"].extend([
+            {"actor": "sujin", "kind": "dart_behind", "path": "behind taeho",
+             "t_start": 0.0, "t_end": 2.0},
+            {"actor": "sujin", "kind": "weave", "path": "front arc",
+             "t_start": 2.0, "t_end": 4.0}])
+        pack2 = P.prepare_shot(timeline=copy.deepcopy(tl), blocking=decl,
+                               trace_id=TRACE_ID)
+        self.assertTrue(pack2["passed"], pack2["stage_passed"])
+
+    def test_wrappers(self):
+        v = P.motion_action_blocking_validate(copy.deepcopy(BLOCKING))
+        self.assertTrue(v["passed"], v["errors"])
+        c = P.motion_action_blocking_compile(copy.deepcopy(BLOCKING))
+        self.assertIn("three-quarter diagonal staging",
+                      "\n".join(c["prompt_fragments"]))
+        t = P.motion_action_blocking_text_lint(
+            "taeho shoves the front rank flat while orange sparks fly")
+        self.assertFalse(t["passed"])
+        got = {i["rule"] for i in t["errors"]}
+        self.assertIn("blocking_prompt_physics_causation", got)
+        w = {i["rule"] for i in t["warnings"]}
+        self.assertIn("blocking_prompt_exaggeration", w)
+        with self.assertRaises(TypeError):
+            P.prepare_shot(blocking="not a dict")
 
 
 # =====================================================================
@@ -1218,7 +1373,8 @@ class TestMcpServer(unittest.TestCase):
                 "motion_export", "motion_prompt_compile",
                 "motion_timeline_compile", "motion_vector_presets",
                 "motion_vector_lint", "motion_vector_eval",
-                "motion_vector_compile", "framecheck_palette",
+                "motion_vector_compile", "motion_action_blocking_lint",
+                "motion_action_blocking_compile", "framecheck_palette",
                 "framecheck_dimensions", "framecheck_contact",
                 "framecheck_motion", "framecheck_video_time",
                 "framecheck_vector_layers", "framecheck_entity_time",
@@ -1232,7 +1388,7 @@ class TestMcpServer(unittest.TestCase):
 
             idx = await mcp.call_tool("skills_index", {})
             self.assertIsNotNone(idx.structured_content)
-            self.assertEqual(idx.structured_content["count"], 56)
+            self.assertEqual(idx.structured_content["count"], 57)
 
             got = await mcp.call_tool("skill_get", {
                 "skill_id": "affectskill/facial-facs",
@@ -1266,8 +1422,25 @@ class TestMcpServer(unittest.TestCase):
                           "camera_motion": "트래킹"}})
             self.assertTrue(vlc.structured_content["double_count"]["ok"])
 
+            abl = await mcp.call_tool("motion_action_blocking_lint", {
+                "text": "taeho shoves the front rank flat",
+                "declaration": copy.deepcopy(BLOCKING)})
+            self.assertFalse(abl.structured_content["passed"])
+            self.assertTrue(abl.structured_content["declaration"]["passed"])
+            self.assertIn("blocking_prompt_physics_causation",
+                          [e["rule"] for e in
+                           abl.structured_content["text"]["errors"]])
+            abc = await mcp.call_tool("motion_action_blocking_compile", {
+                "declaration": copy.deepcopy(BLOCKING)})
+            self.assertIn("three-quarter diagonal staging",
+                          "\n".join(abc.structured_content["prompt_fragments"]))
+            shot_bl = await mcp.call_tool("prepare_shot", {
+                "blocking": copy.deepcopy(BLOCKING), "trace_id": TRACE_ID})
+            self.assertTrue(shot_bl.structured_content["passed"])
+            self.assertTrue(shot_bl.structured_content["stage_passed"]["blocking"])
+
             res = await mcp.read_resource("skill://index")
-            self.assertEqual(json.loads(res[0].content)["count"], 56)
+            self.assertEqual(json.loads(res[0].content)["count"], 57)
             doc = await mcp.read_resource("skill://swordskill/kendo")
             self.assertTrue(doc[0].content.startswith("# kendo"))
             self.assertEqual(doc[0].mime_type, "text/markdown")
