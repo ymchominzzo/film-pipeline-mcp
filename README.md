@@ -371,8 +371,7 @@ choreo 세션 격리·롤백·스냅샷·export·compile, MCP 서버 `outputSche
 - **자동 재생성 루프가 없다.** `review_output.suggestions`는 방향 힌트이며 사람/에이전트가 적용한다.
 - Framecheck 임계값(팔레트 0.15, 치수 0.01, 색 마스크 32 등)과 Stillframe/stillgen/choreo의 수치 기본값은 전부 **가정값**이다. 결과의 `*_basis` 표기를 확인하고 조정하라.
 - OCR은 외부 `tesseract`가 있어야 동작한다(없으면 `available:false`, 텍스트를 지어내지 않음). `video_extract`는 ffmpeg 대신 PPM/PGM 입력을 받는다.
-- 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 내부 로컬 사용용 얇은 접착이며 해당 라이선스를 바꾸지 않는다.
-- 레포가 공개되어 있어 소스는 누구나 읽을 수 있지만, 상류 12개 레포의 라이선스(PolyForm Noncommercial 1.0.0)는 그대로다. 이 통합 서버 코드 자체에는 별도 라이선스 파일이 아직 없다.
+- 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 해당 라이선스를 바꾸지 않는 얇은 접착이며, 이 저장소 자체에는 별도 라이선스 파일을 두지 않았다(공개 소스이지만 상류 라이선스는 그대로).
 
 ## 파일 구조
 
