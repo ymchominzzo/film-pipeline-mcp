@@ -194,6 +194,74 @@ VECTOR_BG_LAYERS = [
 ]
 
 
+# ---------------------------------------------------------------- entity_time
+
+def _et_seg(a, b, **kw):
+    seg = {"t_start": a, "t_end": b, "subject": "카페",
+           "scene": "아침 카페", "motion": "걸음", "spatial": "화면 중앙",
+           "camera": {"lens_mm": 35, "move": "각도 고정"},
+           "transition": "hard_cut"}
+    seg.update(kw)
+    return seg
+
+
+ET_FREEZE_TIMELINE = {"stage": "execute", "segments": [
+    _et_seg(0, 2, motion="컵이 테이블에서 떨어지기 시작"),
+    _et_seg(2, 8, motion="protagonist가 걸어 컵을 잡아 올림",
+            entity_time=[
+                {"entity": "protagonist", "rate": 1.0, "color": "full"},
+                {"entity": "others", "rate": 0.0, "color": "desaturated"},
+                {"entity": "cup", "rate": 0.0, "color": "desaturated",
+                 "release_on_contact": "protagonist"}],
+            state_diff={"contacts": [{
+                "entity": "cup", "with": "protagonist",
+                "contact_start_s": 3.2, "contact_end_s": 6.4}]}),
+    _et_seg(8, 10, motion="사람들이 평소처럼 움직임",
+            entity_time=[{"entity": "others", "rate": 1.0,
+                          "color": "full"}]),
+]}
+
+
+def entity_time_freeze_sequence(dir_path: Path, prefix: str = "etf"):
+    """6 freeze frames (static bg/cup, moving protagonist) + release frame."""
+    from PIL import ImageDraw
+    w, h = 80, 60
+    frames = []
+
+    def make(path, prot_x, cup_col=(210, 210, 210), bg=(100, 100, 100)):
+        im = Image.new("RGB", (w, h), bg)
+        d = ImageDraw.Draw(im)
+        d.rectangle([prot_x, 30, prot_x + 7, 50], fill=(255, 0, 0))
+        d.rectangle([60, 10, 69, 19], fill=cup_col)
+        im.save(path)
+        return str(path)
+
+    for t in range(6):
+        frames.append(make(dir_path / f"{prefix}_{t:03d}.png", 10 + 2 * t))
+    frames.append(make(dir_path / f"{prefix}_006.png", 20,
+                       cup_col=(255, 140, 0), bg=(130, 100, 70)))
+    return frames
+
+
+def entity_time_speed_sequence(dir_path: Path, prefix: str = "ets",
+                               prot_dx: int = 4, oth_dx: int = 1, n: int = 5):
+    """Accelerated segment: protagonist (red) fast, other entity (blue) slow."""
+    from PIL import ImageDraw
+    w, h = 80, 60
+    frames = []
+    for t in range(n):
+        im = Image.new("RGB", (w, h), (100, 100, 100))
+        d = ImageDraw.Draw(im)
+        d.rectangle([5 + prot_dx * t, 5, 14 + prot_dx * t, 20],
+                    fill=(255, 0, 0))
+        d.rectangle([5 + oth_dx * t, 40, 14 + oth_dx * t, 55],
+                    fill=(0, 0, 255))
+        path = dir_path / f"{prefix}_{t:03d}.png"
+        im.save(path)
+        frames.append(str(path))
+    return frames
+
+
 # =====================================================================
 # loader
 # =====================================================================
@@ -587,6 +655,134 @@ class TestPrepareShot(unittest.TestCase):
 
 
 # =====================================================================
+# entity_time (time-stop freeze + accelerated segment)
+# =====================================================================
+
+class TestEntityTime(unittest.TestCase):
+    def test_timeline_entity_time_in_prepare_shot(self):
+        pack = P.prepare_shot(
+            stillframe_dsl=EXAMPLE_DSL, beat="duel", shot="wide-1",
+            dsl_slug="knight-v1", negative=["blurry"], metadata=METADATA,
+            timeline=copy.deepcopy(ET_FREEZE_TIMELINE),
+            entity_time={"proxies": {
+                "freeze": {
+                    "protagonist_colour": "#FF0000",
+                    "frozen_objects": [{"name": "cup",
+                                        "colour": "#D2D2D2"}],
+                    "freeze_window": [0, 5], "release_index": 6},
+                "speed_contrast": {
+                    "protagonist_colour": "#FF0000",
+                    "other_colours": ["#0000FF"],
+                    "min_speed_ratio": 1.5}}},
+        )
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        tl = pack["stages"]["timeline"]
+        self.assertTrue(tl["passed"], tl["errors"])
+        text = "\n".join(tl["prompt_fragments"])
+        self.assertIn("protagonist만 컬러로 움직이고 나머지는 회색으로 완전히 정지",
+                      text)
+        self.assertIn("공중에 떠 있던 물방울이 그대로 멈춰 있음", text)
+        self.assertIn("머리카락과 옷자락이 흔들리지 않고 멈춰 있음", text)
+        self.assertIn("cup은 protagonist가 만지는 동안에만 컬러로 움직이고", text)
+        self.assertIn("모든 개체의 색이 원래대로 돌아오고", text)
+        self.assertIn("protagonist만 컬러로 움직이고", pack["flow"]["prompt"])
+        ev = tl["timeline_json"]["events"][1]
+        self.assertEqual(ev["entity_time"][1]["entity"], "others")
+        # per-entity rate quantization losses surfaced through choreo
+        losses = pack["stages"]["choreo"]["unsupported"]
+        self.assertTrue(any(u["loss"] == "quantized"
+                            and ".entity_time[" in u["source"]
+                            for u in losses), losses)
+        # freeze/speed contrast proxy configs embedded for review_output
+        et = pack["review_spec"]["checks"]["entity_time"]
+        self.assertEqual(et["freeze"]["protagonist_colour"], "#FF0000")
+        self.assertEqual(et["speed_contrast"]["min_speed_ratio"], 1.5)
+        self.assertEqual(pack["review_spec"]["trace_id"], TRACE_ID)
+        self.assertTrue(pack["stage_passed"]["timeline_compile"])
+
+    def test_entity_time_overlay_merges_and_compiles(self):
+        timeline = {"stage": "execute", "segments": [
+            _et_seg(0, 2, motion="걷기"),
+            _et_seg(2, 8, motion="protagonist가 걸어간다"),
+            _et_seg(8, 10, motion="다시 움직임")]}
+        overlay = {
+            "segments": [
+                {"t_start": 2, "t_end": 8, "entity_time": [
+                    {"entity": "protagonist", "rate": 1.0,
+                     "color": "full"},
+                    {"entity": "others", "rate": 0.0,
+                     "color": "desaturated"}],
+                 "evidence": ["공중에 떠 있던 물방울이 그대로 멈춰 있음"]},
+                {"t_start": 8, "t_end": 10, "entity_time": [
+                    {"entity": "others", "rate": 1.0,
+                     "color": "full"}]}],
+            "proxies": {"freeze": {"protagonist_colour": "#FF0000"}}}
+        pack = P.prepare_shot(declaration={"subject": "카페"},
+                              timeline=timeline, entity_time=overlay,
+                              trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        text = "\n".join(pack["stages"]["timeline"]["prompt_fragments"])
+        self.assertIn("protagonist만 컬러로 움직이고 나머지는 회색으로 완전히 정지",
+                      text)
+        self.assertIn("물방울이 그대로 멈춰 있음", text)
+        self.assertNotIn("입을 벌린 표정", text)
+        # review_spec is created even without stillframe_dsl (proxy config)
+        self.assertEqual(
+            pack["review_spec"]["checks"]["entity_time"]["freeze"]
+            ["protagonist_colour"], "#FF0000")
+        self.assertEqual(pack["review_spec"]["trace_id"], TRACE_ID)
+        with self.assertRaises(ValueError):
+            P.prepare_shot(timeline=timeline, trace_id=TRACE_ID, entity_time={
+                "segments": [{"t_start": 5, "t_end": 9, "entity_time": [
+                    {"entity": "others", "rate": 1.0,
+                     "color": "full"}]}]})
+        # entity_time-only segments become the timeline (explore default)
+        pack2 = P.prepare_shot(entity_time={"segments": [
+            _et_seg(0, 4, motion="protagonist 돌진", entity_time=[
+                {"entity": "protagonist", "rate": 1.5, "color": "full"},
+                {"entity": "others", "rate": 0.8, "color": "full"}])]},
+            trace_id=TRACE_ID)
+        self.assertTrue(pack2["passed"], pack2["stage_passed"])
+        self.assertIn("1.5×", pack2["flow"]["prompt"])
+        self.assertIn("0.8×", pack2["flow"]["prompt"])
+        self.assertTrue(pack2["stages"]["timeline"]["prompt_fragments"])
+        # entity_time lint errors flow into stage_passed
+        bad = copy.deepcopy(ET_FREEZE_TIMELINE)
+        bad["segments"][1]["entity_time"][0]["rate"] = -1
+        pack3 = P.prepare_shot(timeline=bad, trace_id=TRACE_ID)
+        self.assertFalse(pack3["passed"])
+        self.assertFalse(pack3["stage_passed"]["timeline_compile"])
+        self.assertIn("entity_time_rate",
+                      [e["rule"] for e in
+                       pack3["stages"]["timeline"]["errors"]])
+        # state_diff contact window can arrive with the overlay segment
+        tl = {"stage": "execute", "segments": [
+            _et_seg(2, 8, motion="protagonist가 컵을 잡음"),
+            _et_seg(8, 10, motion="사람들이 다시 움직임")]}
+        pack4 = P.prepare_shot(timeline=tl, trace_id=TRACE_ID, entity_time={
+            "segments": [
+                {"t_start": 2, "t_end": 8,
+                 "entity_time": [
+                     {"entity": "protagonist", "rate": 1.0,
+                      "color": "full"},
+                     {"entity": "others", "rate": 0.0,
+                      "color": "desaturated"},
+                     {"entity": "cup", "rate": 0.0,
+                      "color": "desaturated",
+                      "release_on_contact": "protagonist"}],
+                 "state_diff": {"contacts": [{
+                     "entity": "cup", "with": "protagonist",
+                     "contact_start_s": 3.0, "contact_end_s": 6.0}]}},
+                {"t_start": 8, "t_end": 10, "entity_time": [
+                    {"entity": "others", "rate": 1.0,
+                     "color": "full"}]}]})
+        self.assertTrue(pack4["passed"], pack4["stage_passed"])
+        self.assertIn("cup은 protagonist가 만지는 동안에만",
+                      "\n".join(pack4["stages"]["timeline"]
+                                ["prompt_fragments"]))
+
+
+# =====================================================================
 # review_output (Flow back-end)
 # =====================================================================
 
@@ -739,6 +935,102 @@ class TestReviewOutput(unittest.TestCase):
         self.assertEqual([i["check"] for i in out["human_review"]["items"]],
                          ["vector_layers"])
         self.assertNotIn("vector_layers", out["checks"])
+
+    def test_entity_time_freeze_and_speed_proxy_over_frame_sequence(self):
+        frames = entity_time_freeze_sequence(self.dir)
+        freeze_cfg = {
+            "protagonist_colour": "#FF0000",
+            "frozen_objects": [{"name": "cup", "colour": "#D2D2D2"}],
+            "freeze_window": [0, 5], "release_index": 6}
+        spec = {"trace_id": TRACE_ID,
+                "checks": {"entity_time": {"freeze": freeze_cfg}}}
+        out = P.review_output(frames, spec)
+        et = out["checks"]["entity_time"]
+        self.assertEqual(et["verdict"], "pass", et.get("errors"))
+        fr = et["freeze"]
+        self.assertEqual(fr["freeze_diff"]["max_compensated_diff"], 0.0)
+        self.assertTrue(fr["color_isolation"]["passed"])
+        self.assertTrue(fr["frozen_objects"]["passed"])
+        self.assertTrue(fr["release_continuity"]["passed"])
+        self.assertEqual(et["trace_id"], TRACE_ID)
+        self.assertEqual(out["verdict"], "pass", out["failed_checks"])
+        self.assertTrue(out["passed"])
+
+        # accelerated segment (rate > 1.0 vs slower others): speed contrast
+        speed = entity_time_speed_sequence(self.dir)
+        spec2 = {"trace_id": TRACE_ID, "checks": {"entity_time": {
+            "speed_contrast": {
+                "protagonist_colour": "#FF0000",
+                "other_colours": ["#0000FF"],
+                "min_speed_ratio": 1.5}}}}
+        out2 = P.review_output(speed, spec2)
+        et2 = out2["checks"]["entity_time"]
+        self.assertEqual(et2["verdict"], "pass", et2.get("errors"))
+        sc = et2["speed_contrast"]["speed_contrast"]
+        self.assertEqual(sc["expected_faster"], "protagonist")
+        self.assertGreater(sc["aggregate_ratio"], 1.5)
+        self.assertEqual(et2["trace_id"], TRACE_ID)
+        self.assertTrue(out2["passed"])
+
+        # missing mask -> human_review surfaced in human_review items
+        blank = [make_bands_png(str(self.dir / f"blank{i}.png"), 80, 60,
+                                (("#8A94A6", 1.0),)) for i in range(3)]
+        spec3 = {"checks": {"entity_time": {"freeze": {
+            "protagonist_colour": "#FF0000", "freeze_window": [0, 1]}}}}
+        out3 = P.review_output(blank, spec3)
+        self.assertEqual(out3["verdict"], "human_review")
+        self.assertEqual(out3["checks"]["entity_time"]["verdict"],
+                         "human_review")
+        self.assertIn("entity_time",
+                      [i["check"] for i in out3["human_review"]["items"]])
+
+        # single frame: entity_time skipped -> human_review
+        single = make_bands_png(str(self.dir / "single_et.png"))
+        out4 = P.review_output(single, spec)
+        self.assertIn("entity_time", [s["check"] for s in out4["skipped"]])
+        self.assertEqual(out4["verdict"], "human_review")
+
+        # direct pipeline wrappers
+        direct = P.framecheck_entity_time(frames, freeze=freeze_cfg,
+                                          trace_id=TRACE_ID)
+        self.assertTrue(direct["passed"])
+        fr2 = P.framecheck_freeze_proxy(
+            frames, protagonist_colour="#FF0000",
+            frozen_objects=[{"name": "cup", "colour": "#D2D2D2"}],
+            freeze_window=[0, 5], release_index=6, trace_id=TRACE_ID)
+        self.assertEqual(fr2["verdict"], "pass")
+        sc2 = P.framecheck_speed_contrast_proxy(
+            speed, protagonist_colour="#FF0000",
+            other_colours=["#0000FF"], min_speed_ratio=1.5,
+            trace_id=TRACE_ID)
+        self.assertEqual(sc2["verdict"], "pass")
+
+        # a frozen object that moves between freeze frames fails
+        from PIL import ImageDraw as _ID
+        moved_dir = self.dir / "moved"
+        moved_dir.mkdir()
+        moved = []
+        for t in range(6):
+            im = Image.new("RGB", (80, 60), (100, 100, 100))
+            d = _ID.Draw(im)
+            d.rectangle([10 + 2 * t, 30, 17 + 2 * t, 50], fill=(255, 0, 0))
+            cx = 60 - (4 if t >= 3 else 0)
+            d.rectangle([cx, 10, cx + 9, 19], fill=(210, 210, 210))
+            p = moved_dir / f"m{t}.png"
+            im.save(p)
+            moved.append(str(p))
+        rel = Image.new("RGB", (80, 60), (130, 100, 70))
+        d = _ID.Draw(rel)
+        d.rectangle([20, 30, 27, 50], fill=(255, 0, 0))
+        d.rectangle([56, 10, 65, 19], fill=(255, 140, 0))
+        rel.save(moved_dir / "m6.png")
+        moved.append(str(moved_dir / "m6.png"))
+        fr_bad = P.framecheck_freeze_proxy(
+            moved, protagonist_colour="#FF0000",
+            frozen_objects=[{"name": "cup", "colour": "#D2D2D2"}],
+            freeze_window=[0, 5], release_index=6)
+        self.assertEqual(fr_bad["verdict"], "freeze_proxy_mismatch")
+        self.assertTrue(fr_bad["frozen_objects"]["objects"][0]["moved"])
 
 
 # =====================================================================
@@ -929,7 +1221,8 @@ class TestMcpServer(unittest.TestCase):
                 "motion_vector_compile", "framecheck_palette",
                 "framecheck_dimensions", "framecheck_contact",
                 "framecheck_motion", "framecheck_video_time",
-                "framecheck_vector_layers", "repo_status",
+                "framecheck_vector_layers", "framecheck_entity_time",
+                "repo_status",
             }
             self.assertTrue(required <= names, required - names)
             self.assertEqual(mcp.name, "film-pipeline")
@@ -982,6 +1275,30 @@ class TestMcpServer(unittest.TestCase):
             templates = await mcp.list_resource_templates()
             self.assertIn("skill://{pack}/{skill}",
                           [t.uri_template for t in templates])
+
+            # entity_time: MCP tool + prepare_shot overlay
+            with tempfile.TemporaryDirectory() as td:
+                et_frames = entity_time_freeze_sequence(Path(td))
+                et_res = await mcp.call_tool("framecheck_entity_time", {
+                    "frames": et_frames,
+                    "freeze": {
+                        "protagonist_colour": "#FF0000",
+                        "frozen_objects": [{"name": "cup",
+                                            "colour": "#D2D2D2"}],
+                        "freeze_window": [0, 5], "release_index": 6}})
+                self.assertEqual(et_res.structured_content["verdict"], "pass")
+                shot_et = await mcp.call_tool("prepare_shot", {
+                    "timeline": copy.deepcopy(ET_FREEZE_TIMELINE),
+                    "entity_time": {"proxies": {"freeze": {
+                        "protagonist_colour": "#FF0000"}}},
+                    "trace_id": TRACE_ID})
+                self.assertTrue(shot_et.structured_content["passed"])
+                self.assertIn("protagonist만 컬러로 움직이고",
+                              shot_et.structured_content["flow"]["prompt"])
+                self.assertEqual(
+                    shot_et.structured_content["review_spec"]["checks"]
+                    ["entity_time"]["freeze"]["protagonist_colour"],
+                    "#FF0000")
 
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             asyncio.run(run())

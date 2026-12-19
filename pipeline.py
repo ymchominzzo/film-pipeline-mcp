@@ -60,6 +60,8 @@ __all__ = [
     "framecheck_contact", "framecheck_penetration", "framecheck_formation",
     "framecheck_motion", "framecheck_video_time",
     "framecheck_vector_layers",
+    "framecheck_freeze_proxy", "framecheck_speed_contrast_proxy",
+    "framecheck_entity_time",
     "session_ids", "reset_sessions", "repo_pins",
 ]
 
@@ -719,6 +721,113 @@ def framecheck_vector_layers(frames: list,
     return vc.vector_layer_proxies(frames, **kwargs, trace_id=trace_id)
 
 
+def framecheck_freeze_proxy(frames: list,
+                            protagonist_colour: str | None = None,
+                            frozen_objects: list | None = None,
+                            freeze_window: list | None = None,
+                            release_index: int | None = None,
+                            camera_shift=None,
+                            max_shift_px: int | None = None,
+                            freeze_diff_threshold: float | None = None,
+                            saturation_margin: float | None = None,
+                            object_step_threshold_px: float | None = None,
+                            release_luma_threshold: float | None = None,
+                            release_centroid_limit_px: float | None = None,
+                            tolerance: int | None = None,
+                            max_mask_share: float | None = None,
+                            trace_id: str | None = None) -> dict:
+    """Time-stop freeze proxies over a frame sequence (entity_time rate 0).
+
+    Non-protagonist region frame diff (freeze_diff, camera shift
+    compensation), protagonist vs background saturation (color_isolation),
+    frozen-object movement (contact objects may move), and release-frame
+    continuity.  Missing mask => human_review.
+    """
+    vc = loader.framecheck_video()
+    kwargs: dict = {}
+    if protagonist_colour is not None:
+        kwargs["protagonist_colour"] = protagonist_colour
+    if frozen_objects is not None:
+        kwargs["frozen_objects"] = list(frozen_objects)
+    if freeze_window is not None:
+        kwargs["freeze_window"] = list(freeze_window)
+    if release_index is not None:
+        kwargs["release_index"] = release_index
+    if camera_shift is not None:
+        kwargs["camera_shift"] = camera_shift
+    if max_shift_px is not None:
+        kwargs["max_shift_px"] = max_shift_px
+    if freeze_diff_threshold is not None:
+        kwargs["freeze_diff_threshold"] = freeze_diff_threshold
+    if saturation_margin is not None:
+        kwargs["saturation_margin"] = saturation_margin
+    if object_step_threshold_px is not None:
+        kwargs["object_step_threshold_px"] = object_step_threshold_px
+    if release_luma_threshold is not None:
+        kwargs["release_luma_threshold"] = release_luma_threshold
+    if release_centroid_limit_px is not None:
+        kwargs["release_centroid_limit_px"] = release_centroid_limit_px
+    if tolerance is not None:
+        kwargs["tolerance"] = tolerance
+    if max_mask_share is not None:
+        kwargs["max_mask_share"] = max_mask_share
+    return vc.freeze_proxy(frames, **kwargs, trace_id=trace_id)
+
+
+def framecheck_speed_contrast_proxy(frames: list,
+                                    protagonist_colour: str | None = None,
+                                    other_colours: list | None = None,
+                                    camera_shift=None,
+                                    max_shift_px: int | None = None,
+                                    min_speed_ratio: float | None = None,
+                                    faster: str | None = None,
+                                    declared_rates: dict | None = None,
+                                    tolerance: int | None = None,
+                                    max_mask_share: float | None = None,
+                                    trace_id: str | None = None) -> dict:
+    """Accelerated-segment proxy (entity_time rate > 1.0 vs slower others).
+
+    Protagonist colour-mask motion energy vs the other-entity region
+    (declared other_colours, else the complement of the protagonist mask).
+    """
+    vc = loader.framecheck_video()
+    kwargs: dict = {}
+    if protagonist_colour is not None:
+        kwargs["protagonist_colour"] = protagonist_colour
+    if other_colours is not None:
+        kwargs["other_colours"] = list(other_colours)
+    if camera_shift is not None:
+        kwargs["camera_shift"] = camera_shift
+    if max_shift_px is not None:
+        kwargs["max_shift_px"] = max_shift_px
+    if min_speed_ratio is not None:
+        kwargs["min_speed_ratio"] = min_speed_ratio
+    if faster is not None:
+        kwargs["faster"] = faster
+    if declared_rates is not None:
+        kwargs["declared_rates"] = dict(declared_rates)
+    if tolerance is not None:
+        kwargs["tolerance"] = tolerance
+    if max_mask_share is not None:
+        kwargs["max_mask_share"] = max_mask_share
+    return vc.speed_contrast_proxy(frames, **kwargs, trace_id=trace_id)
+
+
+def framecheck_entity_time(frames: list, freeze: dict | None = None,
+                           speed_contrast: dict | bool | None = None,
+                           fps: float = 24.0,
+                           trace_id: str | None = None) -> dict:
+    """Combined entity_time proxy check (freeze + accelerated segment).
+
+    freeze: freeze_proxy config dict; speed_contrast: speed_contrast_proxy
+    config dict (or True for defaults).  Needs >= 2 frames.
+    """
+    vc = loader.framecheck_video()
+    return vc.entity_time_proxy(frames, fps=fps, freeze=freeze,
+                                speed_contrast=speed_contrast,
+                                trace_id=trace_id)
+
+
 # =====================================================================
 # skills index tools
 # =====================================================================
@@ -753,7 +862,8 @@ def prepare_shot(declaration: dict | None = None,
                  negative: list[str] | None = None,
                  metadata: dict | None = None,
                  skill_packs: dict | None = None,
-                 review_checks: dict | None = None) -> dict:
+                 review_checks: dict | None = None,
+                 entity_time: dict | None = None) -> dict:
     """Prepare one shot for the Flow generation step (Flow stays outside).
 
     Inputs
@@ -774,19 +884,82 @@ def prepare_shot(declaration: dict | None = None,
       skill_packs    override the auto repo commit pins (default: all 12)
       review_checks  extra Framecheck checks to embed in review_spec["checks"]
                      (contact/penetration/formation/motion/label/drift/
-                     video_time/vector_layers)
+                     video_time/vector_layers/entity_time)
+      entity_time    optional entity_time block: {"segments": [{t_start,
+                     t_end, entity_time: [{entity, rate, color,
+                     release_on_contact?}], evidence?}], "proxies": {...}}
+                     segments are merged onto matching timeline segments (or
+                     become the timeline when timeline is absent); proxies
+                     is a config for Framecheck freeze/speed-contrast
+                     proxies embedded as review_spec.checks.entity_time
+                     {"freeze": {...}, "speed_contrast": {...}}
 
     Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
     dimensions, review_spec (hand straight to review_output), Canvaslint
     verdict with trace/1 fields, and every stage's output.
     """
-    if declaration is None and timeline is None and vector_layers is None and not (
-            stillframe_dsl and str(stillframe_dsl).strip()):
+    if declaration is None and timeline is None and vector_layers is None \
+            and entity_time is None and not (
+                stillframe_dsl and str(stillframe_dsl).strip()):
         raise ValueError(
             "prepare_shot needs at least one of: stillframe_dsl, declaration, "
-            "timeline, vector_layers")
+            "timeline, vector_layers, entity_time")
 
     tid = build_trace_id(trace_id=trace_id, beat=beat, shot=shot, dsl=dsl_slug)
+
+    # ----- entity_time overlay (per-segment entity_time + proxy config)
+    entity_time_proxies = None
+    if entity_time is not None:
+        if not isinstance(entity_time, dict):
+            raise TypeError("entity_time must be a dict with 'segments' "
+                            "and/or 'proxies'")
+        et_segments = entity_time.get("segments")
+        et_proxies = entity_time.get("proxies")
+        if et_proxies is not None:
+            if not isinstance(et_proxies, dict):
+                raise TypeError("entity_time.proxies must be a dict")
+            entity_time_proxies = copy.deepcopy(et_proxies)
+        if et_segments is not None:
+            if not isinstance(et_segments, list) or not et_segments:
+                raise ValueError("entity_time.segments must be a non-empty list")
+            if timeline is None:
+                timeline = {"stage": entity_time.get("stage", "explore"),
+                            "segments": copy.deepcopy(et_segments)}
+            else:
+                timeline = copy.deepcopy(timeline)
+                tl_segs = timeline.get("segments")
+                if not isinstance(tl_segs, list):
+                    raise ValueError("timeline.segments must be a list to "
+                                     "merge entity_time")
+                for i, et_seg in enumerate(et_segments):
+                    if not isinstance(et_seg, dict):
+                        raise TypeError(
+                            f"entity_time.segments[{i}] must be a dict")
+                    match = None
+                    if "t_start" in et_seg and "t_end" in et_seg:
+                        for ts in tl_segs:
+                            if (isinstance(ts, dict)
+                                    and ts.get("t_start") == et_seg["t_start"]
+                                    and ts.get("t_end") == et_seg["t_end"]):
+                                match = ts
+                                break
+                    if match is None and len(et_segments) == len(tl_segs):
+                        match = tl_segs[i]
+                    if match is None:
+                        raise ValueError(
+                            f"entity_time.segments[{i}] "
+                            f"({et_seg.get('t_start')}-{et_seg.get('t_end')}s) "
+                            "has no matching timeline segment")
+                    match["entity_time"] = copy.deepcopy(
+                        et_seg.get("entity_time"))
+                    if "evidence" in et_seg:
+                        match["evidence"] = copy.deepcopy(
+                            et_seg["evidence"])
+                    if "state_diff" in et_seg and "state_diff" not in match:
+                        match["state_diff"] = copy.deepcopy(
+                            et_seg["state_diff"])
+        if timeline is None and entity_time_proxies is None:
+            raise ValueError("entity_time needs 'segments' or 'proxies'")
 
     if skill_packs is None:
         pins = loader.repo_pins()
@@ -881,6 +1054,17 @@ def prepare_shot(declaration: dict | None = None,
         review_spec["checks"] = checks
         if tid is not None and not review_spec.get("trace_id"):
             review_spec["trace_id"] = tid
+    if entity_time_proxies is not None:
+        if review_spec is None:
+            review_spec = {"checks": {"entity_time": entity_time_proxies}}
+            if tid is not None:
+                review_spec["trace_id"] = tid
+        else:
+            checks = dict(review_spec.get("checks") or {})
+            checks.setdefault("entity_time", entity_time_proxies)
+            review_spec["checks"] = checks
+            if tid is not None and not review_spec.get("trace_id"):
+                review_spec["trace_id"] = tid
 
     stage_passed: dict[str, bool] = {}
     if sf_eval is not None:
@@ -983,7 +1167,7 @@ def prepare_shot(declaration: dict | None = None,
 _SINGLE_FRAME_CHECKS = {"contact", "penetration", "formation", "motion",
                         "label", "drift"}
 _KNOWN_REVIEW_CHECKS = {"palette", "dimensions", "video_time",
-                        "vector_layers"} | _SINGLE_FRAME_CHECKS
+                        "vector_layers", "entity_time"} | _SINGLE_FRAME_CHECKS
 
 
 def review_output(frames, spec: dict | None = None,
@@ -1115,6 +1299,20 @@ def review_output(frames, spec: dict | None = None,
             skipped.append({
                 "check": "vector_layers",
                 "reason": "vector_layers needs >= 2 frames; only 1 given",
+            })
+
+    # ----- entity_time (needs >= 2 frames; freeze / speed-contrast proxies)
+    if "entity_time" in checks_cfg:
+        et_cfg = checks_cfg["entity_time"]
+        if len(frame_list) >= 2:
+            et_cfg = dict(et_cfg) if isinstance(et_cfg, dict) else {}
+            et_cfg.setdefault("trace_id", tid)
+            results["entity_time"] = framecheck_entity_time(frame_list,
+                                                            **et_cfg)
+        else:
+            skipped.append({
+                "check": "entity_time",
+                "reason": "entity_time needs >= 2 frames; only 1 given",
             })
 
     for key in checks_cfg:

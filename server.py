@@ -32,7 +32,8 @@ INSTRUCTIONS = (
     "film-pipeline ties 12 video-skill repos behind one MCP server. "
     "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
     "and/or a choreo declaration (+ optional vector_layers: style/background/"
-    "camera state declaration or preset) -> returns the Flow prompt, palette "
+    "camera state declaration or preset, optional entity_time overlay "
+    "{segments?, proxies?}) -> returns the Flow prompt, palette "
     "and a review_spec. Flow itself stays outside (generate there). Flow "
     "back-end: call review_output with generated frame path(s) and that "
     "review_spec -> Framecheck measurements + human_review. trace/1: trace_id "
@@ -63,7 +64,8 @@ def prepare_shot(declaration: dict | None = None,
                  negative: list[str] | None = None,
                  metadata: dict | None = None,
                  skill_packs: dict | None = None,
-                 review_checks: dict | None = None) -> dict[str, object]:
+                 review_checks: dict | None = None,
+                 entity_time: dict | None = None) -> dict[str, object]:
     """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
 
     Runs choreo compile_prompt/timeline_compile/vector-layer compile, Stillframe
@@ -71,6 +73,11 @@ def prepare_shot(declaration: dict | None = None,
     skill_packs) together. vector_layers: declaration dict, {declaration, scene}
     or a preset name -> compiled prompt fragments (one reference frame rule) and
     optional 'proxies' embedded as review_spec.checks.vector_layers.
+    entity_time: optional {'segments': [{t_start, t_end, entity_time, evidence?}],
+    'proxies': {'freeze': {...}, 'speed_contrast': {...}}} overlay — segments
+    merge onto timeline segments (choreo timeline_compile entity_time: rate=0
+    freeze / rate>1 acceleration / release boundary / physical-evidence prompt
+    fragments) and proxies are embedded as review_spec.checks.entity_time.
     Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
     review_spec (pass straight to review_output), canvaslint verdict, trace.
     """
@@ -80,7 +87,7 @@ def prepare_shot(declaration: dict | None = None,
         timeline=timeline, vector_layers=vector_layers,
         character_lock=character_lock, skeleton=skeleton,
         negative=negative, metadata=metadata, skill_packs=skill_packs,
-        review_checks=review_checks,
+        review_checks=review_checks, entity_time=entity_time,
     )
 
 
@@ -92,8 +99,9 @@ def review_output(frames: list[str] | str, spec: dict | None = None,
 
     frames: one image path or an ordered list of frame paths. spec: the
     review_spec from prepare_shot (declared_palette, dimensions, checks).
-    Returns review-output/1: per-check Framecheck verdicts, passed/verdict,
-    human_review items, and directional inverse suggestions.
+    checks.entity_time runs the freeze / speed-contrast proxies (needs >= 2
+    frames). Returns review-output/1: per-check Framecheck verdicts,
+    passed/verdict, human_review items, and directional inverse suggestions.
     """
     return P.review_output(frames, spec=spec, trace_id=trace_id,
                            extra_checks=extra_checks)
@@ -472,6 +480,22 @@ def framecheck_vector_layers(frames: list,
         tolerance=tolerance, palette_bits=palette_bits,
         palette_tolerance=palette_tolerance, drift_threshold=drift_threshold,
         trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_entity_time(frames: list, freeze: dict | None = None,
+                           speed_contrast: dict | bool | None = None,
+                           fps: float = 24.0,
+                           trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck entity_time proxies over an ordered frame sequence:
+    freeze (non-protagonist region frame diff freeze_diff with camera shift,
+    protagonist/background saturation color_isolation, frozen-object movement,
+    release continuity) and/or speed_contrast (protagonist region motion
+    energy vs other-entity region for rate > 1.0 acceleration).  Missing mask
+    => human_review."""
+    return P.framecheck_entity_time(frames, freeze=freeze,
+                                    speed_contrast=speed_contrast, fps=fps,
+                                    trace_id=trace_id)
 
 
 # =====================================================================
