@@ -31,10 +31,11 @@ import pipeline as P  # noqa: E402
 INSTRUCTIONS = (
     "film-pipeline ties 12 video-skill repos behind one MCP server. "
     "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
-    "and/or a choreo declaration -> returns the Flow prompt, palette and a "
-    "review_spec. Flow itself stays outside (generate there). Flow back-end: "
-    "call review_output with generated frame path(s) and that review_spec -> "
-    "Framecheck measurements + human_review. trace/1: trace_id "
+    "and/or a choreo declaration (+ optional vector_layers: style/background/"
+    "camera state declaration or preset) -> returns the Flow prompt, palette "
+    "and a review_spec. Flow itself stays outside (generate there). Flow "
+    "back-end: call review_output with generated frame path(s) and that "
+    "review_spec -> Framecheck measurements + human_review. trace/1: trace_id "
     "(beat>shot>dsl>frame>check), content_hash (Canvaslint), skill_packs "
     "(repo@40-hex commits). Everything is declaration/measurement only: model "
     "compliance, mood and aesthetics are human_review, and there is no "
@@ -56,6 +57,7 @@ def prepare_shot(declaration: dict | None = None,
                  dsl_slug: str | None = None,
                  trace_id: str | None = None,
                  timeline: dict | None = None,
+                 vector_layers: dict | str | None = None,
                  character_lock: dict | None = None,
                  skeleton: dict | None = None,
                  negative: list[str] | None = None,
@@ -64,15 +66,19 @@ def prepare_shot(declaration: dict | None = None,
                  review_checks: dict | None = None) -> dict[str, object]:
     """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
 
-    Runs choreo compile_prompt/timeline_compile, Stillframe evaluate, stillgen
-    compile, and Canvaslint (trace_id, content_hash, skill_packs) together.
+    Runs choreo compile_prompt/timeline_compile/vector-layer compile, Stillframe
+    evaluate, stillgen compile, and Canvaslint (trace_id, content_hash,
+    skill_packs) together. vector_layers: declaration dict, {declaration, scene}
+    or a preset name -> compiled prompt fragments (one reference frame rule) and
+    optional 'proxies' embedded as review_spec.checks.vector_layers.
     Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
     review_spec (pass straight to review_output), canvaslint verdict, trace.
     """
     return P.prepare_shot(
         declaration=declaration, stillframe_dsl=stillframe_dsl,
         beat=beat, shot=shot, dsl_slug=dsl_slug, trace_id=trace_id,
-        timeline=timeline, character_lock=character_lock, skeleton=skeleton,
+        timeline=timeline, vector_layers=vector_layers,
+        character_lock=character_lock, skeleton=skeleton,
         negative=negative, metadata=metadata, skill_packs=skill_packs,
         review_checks=review_checks,
     )
@@ -269,6 +275,45 @@ def motion_video_extract(frames: list, specs: list, fps: float = 24.0,
     return P.motion_video_extract(frames, specs, fps=fps, trace_id=trace_id)
 
 
+@mcp.tool()
+def motion_vector_presets(name: str | None = None) -> dict[str, object]:
+    """choreo vector-layer genre presets (sword_clash, chase, static_dialogue)."""
+    return P.motion_vector_presets(name)
+
+
+@mcp.tool()
+def motion_vector_lint(declaration: dict,
+                       dial: str | None = None) -> dict[str, object]:
+    """choreo vector-layer declaration lint (cycle gain sum, parallax sign,
+    axis_side, anchor radius, double count, affect reverse inference)."""
+    return P.motion_vector_lint(declaration, dial=dial)
+
+
+@mcp.tool()
+def motion_vector_eval(declaration: dict | None = None,
+                       preset: str | None = None,
+                       inputs: dict | None = None,
+                       frames: int = 240, fps: float = 24.0,
+                       dial: str | None = None,
+                       include_series: bool = False) -> dict[str, object]:
+    """choreo vector-layer trajectory simulation + invariants/metrics
+    (camera-subject lagged correlation, style-impact correlation, anchor
+    distance, parallax error/sign/monotonicity, palette sum)."""
+    return P.motion_vector_eval(
+        declaration=declaration, preset=preset, inputs=inputs, frames=frames,
+        fps=fps, dial=dial, include_series=include_series)
+
+
+@mcp.tool()
+def motion_vector_compile(declaration: dict | None = None,
+                          preset: str | None = None,
+                          scene: dict | None = None) -> dict[str, object]:
+    """choreo vector-layer compile: prompt fragments + checklist with one
+    reference frame (subject absolute and camera absolute never both emitted)."""
+    return P.motion_vector_compile(declaration=declaration, preset=preset,
+                                   scene=scene)
+
+
 # =====================================================================
 # Framecheck tools
 # =====================================================================
@@ -401,6 +446,32 @@ def framecheck_video_time(frames: list, fps: float = 24.0,
         contact_colours=contact_colours, torso_bbox=torso_bbox,
         attack_colour=attack_colour, flicker_threshold=flicker_threshold,
         drift_threshold=drift_threshold, trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_vector_layers(frames: list,
+                             subject_colour: str | None = None,
+                             camera_colour: str | None = None,
+                             background_layers: list | None = None,
+                             declared_palette: list | None = None,
+                             camera_direction: int | None = None,
+                             max_lag_frames: int | None = None,
+                             tolerance: int | None = None,
+                             palette_bits: int | None = None,
+                             palette_tolerance: float | None = None,
+                             drift_threshold: float | None = None,
+                             trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck vector-layer proxies over an ordered frame sequence:
+    camera follow lagged correlation, parallax direction sign + depth
+    monotonicity, palette shares, style drift proxy; measurable vs
+    declaration-only variables listed in the result."""
+    return P.framecheck_vector_layers(
+        frames, subject_colour=subject_colour, camera_colour=camera_colour,
+        background_layers=background_layers, declared_palette=declared_palette,
+        camera_direction=camera_direction, max_lag_frames=max_lag_frames,
+        tolerance=tolerance, palette_bits=palette_bits,
+        palette_tolerance=palette_tolerance, drift_threshold=drift_threshold,
+        trace_id=trace_id)
 
 
 # =====================================================================

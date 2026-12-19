@@ -53,10 +53,13 @@ __all__ = [
     "motion_eval", "motion_check", "motion_inspect", "motion_tx",
     "motion_export", "motion_prompt_compile", "motion_timeline_compile",
     "motion_video_extract",
+    "motion_vector_presets", "motion_vector_lint", "motion_vector_eval",
+    "motion_vector_compile",
     "framecheck_palette", "framecheck_dimensions", "framecheck_label",
     "framecheck_text", "framecheck_ocr", "framecheck_drift",
     "framecheck_contact", "framecheck_penetration", "framecheck_formation",
     "framecheck_motion", "framecheck_video_time",
+    "framecheck_vector_layers",
     "session_ids", "reset_sessions", "repo_pins",
 ]
 
@@ -449,6 +452,57 @@ def motion_video_extract(frames: list, specs: list, fps: float = 24.0,
     return ve.extract_video(loaded, specs, fps=fps, trace_id=trace_id)
 
 
+def _resolve_vector_declaration(declaration: dict | None,
+                                preset: str | None = None) -> dict:
+    if declaration is not None:
+        return declaration
+    if preset:
+        return loader.choreo_vector_layers().presets(preset)
+    raise ValueError("needs a vector_layers declaration or a preset name")
+
+
+def motion_vector_presets(name: str | None = None) -> dict:
+    """Vector-layer genre presets (sword_clash, chase, static_dialogue)."""
+    return loader.choreo_vector_layers().presets(name)
+
+
+def motion_vector_lint(declaration: dict,
+                       dial: str | None = None) -> dict:
+    """Vector-layer declaration lint (cycles/gain sum, parallax sign, ...)."""
+    return loader.choreo_vector_layers().validate_declaration(declaration,
+                                                              dial=dial)
+
+
+def motion_vector_eval(declaration: dict | None = None,
+                       preset: str | None = None,
+                       inputs: dict | None = None,
+                       frames: int = 240, fps: float = 24.0,
+                       dial: str | None = None,
+                       include_series: bool = False) -> dict:
+    """Vector-layer trajectory simulation (style/background/camera).
+
+    declaration or preset; inputs {'layer.channel': [per-frame values]}
+    (preset without inputs uses the preset's deterministic demo drivers).
+    """
+    vl = loader.choreo_vector_layers()
+    decl = _resolve_vector_declaration(declaration, preset)
+    driver = inputs
+    if driver is None and preset and declaration is None:
+        driver = vl.demo_inputs(preset, frames=frames, fps=fps)
+    return vl.evaluate(decl, inputs=driver, frames=frames, fps=fps,
+                       dial=dial, series=include_series)
+
+
+def motion_vector_compile(declaration: dict | None = None,
+                          preset: str | None = None,
+                          scene: dict | None = None) -> dict:
+    """Vector-layer prompt compile with the one-reference-frame rule
+    (subject absolute and camera absolute motion are never both emitted)."""
+    vl = loader.choreo_vector_layers()
+    decl = _resolve_vector_declaration(declaration, preset)
+    return vl.compile_vector_prompt(decl, scene=scene)
+
+
 # =====================================================================
 # Framecheck wrappers
 # =====================================================================
@@ -622,6 +676,49 @@ def framecheck_video_time(frames: list, fps: float = 24.0,
     )
 
 
+def framecheck_vector_layers(frames: list,
+                             subject_colour: str | None = None,
+                             camera_colour: str | None = None,
+                             background_layers: list | None = None,
+                             declared_palette: list | None = None,
+                             camera_direction: int | None = None,
+                             max_lag_frames: int | None = None,
+                             tolerance: int | None = None,
+                             palette_bits: int | None = None,
+                             palette_tolerance: float | None = None,
+                             drift_threshold: float | None = None,
+                             trace_id: str | None = None) -> dict:
+    """Vector-layer proxies over an ordered frame sequence (2026-12-19).
+
+    Camera follow lagged correlation, parallax direction sign and depth
+    monotonicity, palette share and style drift proxy; measurable vs
+    declaration-only variables are split in the result.
+    """
+    vc = loader.framecheck_video()
+    kwargs: dict = {}
+    if subject_colour is not None:
+        kwargs["subject_colour"] = subject_colour
+    if camera_colour is not None:
+        kwargs["camera_colour"] = camera_colour
+    if background_layers is not None:
+        kwargs["background_layers"] = list(background_layers)
+    if declared_palette is not None:
+        kwargs["declared_palette"] = list(declared_palette)
+    if camera_direction is not None:
+        kwargs["camera_direction"] = camera_direction
+    if tolerance is not None:
+        kwargs["tolerance"] = tolerance
+    if palette_bits is not None:
+        kwargs["palette_bits"] = palette_bits
+    if palette_tolerance is not None:
+        kwargs["palette_tolerance"] = palette_tolerance
+    if drift_threshold is not None:
+        kwargs["drift_threshold"] = drift_threshold
+    kwargs["max_lag_frames"] = (vc.DEFAULT_VECTOR_MAX_LAG
+                                 if max_lag_frames is None else max_lag_frames)
+    return vc.vector_layer_proxies(frames, **kwargs, trace_id=trace_id)
+
+
 # =====================================================================
 # skills index tools
 # =====================================================================
@@ -650,6 +747,7 @@ def prepare_shot(declaration: dict | None = None,
                  dsl_slug: str | None = None,
                  trace_id: str | None = None,
                  timeline: dict | None = None,
+                 vector_layers: dict | str | None = None,
                  character_lock: dict | None = None,
                  skeleton: dict | None = None,
                  negative: list[str] | None = None,
@@ -663,21 +761,30 @@ def prepare_shot(declaration: dict | None = None,
                      facs, palette, timing, performance, negative, ...)
       stillframe_dsl  stillframe DSL text (the image spec)
       timeline       choreo timeline-spec dict (merged into declaration)
+      vector_layers  vector-layer declaration dict {dial?, layers?,
+                     couplings?, reference_frame?, proxies?} or {declaration,
+                     scene} or a preset name (sword_clash|chase|
+                     static_dialogue). Compiled into Flow prompt fragments
+                     with the one-reference-frame rule (no subject absolute +
+                     camera absolute double count); optional 'proxies' block
+                     is embedded as review_spec.checks.vector_layers
       beat/shot/dsl_slug  trace/1 slug parts (used when trace_id is absent)
       trace_id       explicit trace/1 chain; wins over the slug parts
       character_lock / skeleton / negative / metadata  passed to stillgen
       skill_packs    override the auto repo commit pins (default: all 12)
       review_checks  extra Framecheck checks to embed in review_spec["checks"]
-                     (contact/penetration/formation/motion/label/drift/video_time)
+                     (contact/penetration/formation/motion/label/drift/
+                     video_time/vector_layers)
 
     Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
     dimensions, review_spec (hand straight to review_output), Canvaslint
     verdict with trace/1 fields, and every stage's output.
     """
-    if declaration is None and timeline is None and not (
+    if declaration is None and timeline is None and vector_layers is None and not (
             stillframe_dsl and str(stillframe_dsl).strip()):
         raise ValueError(
-            "prepare_shot needs at least one of: stillframe_dsl, declaration, timeline")
+            "prepare_shot needs at least one of: stillframe_dsl, declaration, "
+            "timeline, vector_layers")
 
     tid = build_trace_id(trace_id=trace_id, beat=beat, shot=shot, dsl=dsl_slug)
 
@@ -700,6 +807,28 @@ def prepare_shot(declaration: dict | None = None,
         choreo_result = motion_prompt_compile(decl)
         timeline_result = choreo_result.get("timeline_compile")
 
+    # ----- vector layers (style/background/camera, 2026-12-19)
+    vector_compile = None
+    vector_decl: dict = {}
+    vector_proxies = None
+    if vector_layers is not None:
+        vl = loader.choreo_vector_layers()
+        if isinstance(vector_layers, str):
+            vector_decl = vl.presets(vector_layers)
+            vector_scene = {}
+        elif isinstance(vector_layers, dict):
+            if "declaration" in vector_layers or "scene" in vector_layers:
+                vector_decl = vector_layers.get("declaration") or {}
+                vector_scene = vector_layers.get("scene") or {}
+            else:
+                vector_decl = vector_layers
+                vector_scene = {}
+        else:
+            raise TypeError("vector_layers must be a declaration dict or a preset name")
+        vector_compile = vl.compile_vector_prompt(vector_decl, scene=vector_scene)
+        if isinstance(vector_decl.get("proxies"), dict):
+            vector_proxies = dict(vector_decl["proxies"])
+
     # ----- stillframe + stillgen + Canvaslint
     sf_eval = sf_check = sf_palette = None
     sg = None
@@ -719,8 +848,9 @@ def prepare_shot(declaration: dict | None = None,
     request = sg["request"] if sg else {}
     sg_fragments = list(request.get("prompt_fragments") or [])
     ch_fragments = list((choreo_result or {}).get("prompt_fragments") or [])
+    vl_fragments = list((vector_compile or {}).get("prompt_fragments") or [])
     fragments: list[str] = []
-    for frag in sg_fragments + ch_fragments:
+    for frag in sg_fragments + ch_fragments + vl_fragments:
         if isinstance(frag, str) and frag.strip() and frag not in fragments:
             fragments.append(frag.strip())
     prompt = ", ".join(fragments)
@@ -745,6 +875,12 @@ def prepare_shot(declaration: dict | None = None,
         review_spec["checks"] = checks
         if tid is not None and not review_spec.get("trace_id"):
             review_spec["trace_id"] = tid
+    if review_spec is not None and vector_proxies is not None:
+        checks = dict(review_spec.get("checks") or {})
+        checks.setdefault("vector_layers", vector_proxies)
+        review_spec["checks"] = checks
+        if tid is not None and not review_spec.get("trace_id"):
+            review_spec["trace_id"] = tid
 
     stage_passed: dict[str, bool] = {}
     if sf_eval is not None:
@@ -755,6 +891,8 @@ def prepare_shot(declaration: dict | None = None,
     if timeline_result is not None:
         stage_passed["timeline_compile"] = bool(
             timeline_result.get("passed"))
+    if vector_compile is not None:
+        stage_passed["vector_layers"] = bool(vector_compile.get("passed"))
     passed = all(stage_passed.values()) if stage_passed else True
 
     # ----- human_review / boundary notes (front-end side)
@@ -779,6 +917,11 @@ def prepare_shot(declaration: dict | None = None,
         hr_items.append({
             "check": "timeline_compile",
             "reason": f"{len(timeline_result['warnings'])} warning(s)",
+        })
+    if vector_compile is not None and vector_compile.get("warnings"):
+        hr_items.append({
+            "check": "vector_layers",
+            "reason": f"{len(vector_compile['warnings'])} warning(s)",
         })
 
     trace = {
@@ -821,6 +964,7 @@ def prepare_shot(declaration: dict | None = None,
             } if sg else None),
             "choreo": choreo_result,
             "timeline": timeline_result,
+            "vector_layers": vector_compile,
         },
         "human_review": {
             "required": bool(hr_items) or not passed,
@@ -838,7 +982,8 @@ def prepare_shot(declaration: dict | None = None,
 
 _SINGLE_FRAME_CHECKS = {"contact", "penetration", "formation", "motion",
                         "label", "drift"}
-_KNOWN_REVIEW_CHECKS = {"palette", "dimensions", "video_time"} | _SINGLE_FRAME_CHECKS
+_KNOWN_REVIEW_CHECKS = {"palette", "dimensions", "video_time",
+                        "vector_layers"} | _SINGLE_FRAME_CHECKS
 
 
 def review_output(frames, spec: dict | None = None,
@@ -953,6 +1098,23 @@ def review_output(frames, spec: dict | None = None,
             skipped.append({
                 "check": "video_time",
                 "reason": "video_time needs >= 2 frames; only 1 given",
+            })
+
+    # ----- vector_layers (needs >= 2 frames; colour-mask proxies)
+    if "vector_layers" in checks_cfg:
+        vl_cfg = checks_cfg["vector_layers"]
+        if len(frame_list) >= 2:
+            vl_cfg = dict(vl_cfg) if isinstance(vl_cfg, dict) else {}
+            vl_cfg.setdefault("trace_id", tid)
+            if ("declared_palette" not in vl_cfg
+                    and isinstance(declared_palette, list) and declared_palette):
+                vl_cfg["declared_palette"] = declared_palette
+            results["vector_layers"] = framecheck_vector_layers(
+                frame_list, **vl_cfg)
+        else:
+            skipped.append({
+                "check": "vector_layers",
+                "reason": "vector_layers needs >= 2 frames; only 1 given",
             })
 
     for key in checks_cfg:

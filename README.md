@@ -61,7 +61,7 @@ git clone https://github.com/ymchominzzo/film-pipeline-mcp.git
 cd film-pipeline-mcp
 sh scripts/clone_repos.sh           # 12개 공개 레포를 vendor/<repo>에 shallow clone (--depth 1)
 pip install -r requirements.txt     # mcp>=2.3.0, Pillow
-python3 tests/test_pipeline.py      # ALL PASS (35 tests) 확인
+python3 tests/test_pipeline.py      # ALL PASS (40 tests) 확인
 python3 server.py                   # MCP stdio 서버 (stdin/stdout JSON-RPC)
 ```
 
@@ -148,7 +148,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (33개)
+## 도구 목록 (38개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
@@ -190,7 +190,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `stillgen_validate(dsl, character_lock?, skeleton?, trace_id?, skill_packs?, vector_body?, extraction?)` | `validate_request` verdict/1 |
 | `stillgen_extract_style(source)` | 스타일 프로필(증거 태그 포함) |
 
-### choreo — motion (8, 상태 있는 도구는 `session_id`로 격리)
+### choreo — motion (12, 상태 있는 도구는 `session_id`로 격리)
 
 | 도구 | 반환 |
 |---|---|
@@ -202,10 +202,14 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `motion_prompt_compile(spec)` | `compile_prompt` (프롬프트 조각 + 손실 기록 `unsupported`) |
 | `motion_timeline_compile(spec)` | `timeline_compile` (3갈래 컴파일 + lint) |
 | `motion_video_extract(frames, specs, fps=24.0, trace_id?)` | 역방향 추출(PPM 경로 또는 픽셀 행) |
+| `motion_vector_presets(name?)` | 벡터 층 장르 프리셋(`sword_clash`, `chase`, `static_dialogue`) 목록 또는 선언 |
+| `motion_vector_lint(declaration, dial?)` | 벡터 층 선언 린트(순환 gain 합>1, 시차 부호, axis_side, 앵커 반경, 이중 계산, affect 역추론) |
+| `motion_vector_eval(declaration?, preset?, inputs?, frames=240, fps=24.0, dial?, include_series=False)` | 벡터 층 궤적 시뮬레이션 + 지표(추종 지연 상관, 시차 오차/부호/단조, 앵커 거리, 팔레트 합) |
+| `motion_vector_compile(declaration?, preset?, scene?)` | 벡터 층 프롬프트 컴파일(기준 좌표 1개 규칙 — 이중 계산 금지) + 체크리스트 |
 
 choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, 세션을 `session_id`별로 격리하고 dict를 그대로 반환한다.
 
-### Framecheck (11)
+### Framecheck (12)
 
 | 도구 | 반환 |
 |---|---|
@@ -220,6 +224,7 @@ choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, �
 | `framecheck_formation(image, slots, occupant_colour? / background_colour?, …, trace_id?)` | 대형 슬롯 점유 프록시 |
 | `framecheck_motion(image, spec, trace_id?)` | contact/penetration/formation 묶음 실행 |
 | `framecheck_video_time(frames, fps?, track_colour?, …, trace_id?)` | 시간축 프록시(깜빡임·드리프트·궤적·접촉·관통) |
+| `framecheck_vector_layers(frames, subject_colour?, camera_colour?, background_layers?, declared_palette?, camera_direction?, max_lag_frames?, tolerance?, palette_bits?, palette_tolerance?, drift_threshold?, trace_id?)` | 벡터 층 프록시: 카메라 추종 지연 상관, 시차 부호·깊이 단조, 팔레트 비중, 스타일 표류 프록시. 측정 가능/선언 전용 변수 구분 목록 포함 |
 
 모든 Framecheck 도구는 `trace_id`를 결과에 그대로 echo한다(`trace_schema:"trace/1"`).
 임계값 기본값은 인자로 덮어쓸 수 있고, 생략하면 레포의 기본값(가정값)을 그대로 쓴다.
@@ -302,6 +307,29 @@ pack = P.prepare_shot(
 - `metadata`에 빠진 값은 지어내지 않는다 — 선언에서 빠지고 Canvaslint가 누락으로 보고한다.
 - `skill_packs`는 기본으로 12개 레포의 로컬 git HEAD 핀을 채운다(override 가능, `{}`면 생략).
 - `stillframe_dsl` 없이 `declaration`/`timeline`만으로도 동작하며, 그때는 stillframe/stillgen/canvaslint 단계가 `null`이다.
+- `vector_layers`(2026-12-19 추가): 벡터 층 선언 dict, `{declaration, scene}` 또는 프리셋 이름
+  (`sword_clash`|`chase`|`static_dialogue`). `choreo.vector_layers.compile_vector_prompt`가
+  프롬프트 조각·체크리스트를 만들고 `flow.prompt` 뒤에 붙인다. `scene`은
+  `{subject_motion, camera_motion}` 문장. 기준 좌표 1개 규칙으로 피사체 절대 운동과 카메라
+  절대 운동을 동시에 쓰지 않는다(카메라 추종 간선이 있으면 피사체가 기준, 카메라는 상대 추종).
+  선언에 `proxies` 블록(`{subject_colour, background_layers, camera_direction, …}`)이 있으면
+  `review_spec.checks.vector_layers`로 심어 `review_output`이 프레임 시퀀스에서 프록시를 잰다.
+  결과는 `stages.vector_layers`(vector-compile/1)와 `stage_passed.vector_layers`.
+
+## 벡터 층 연결 (2026-12-19)
+
+설계 `vector-layer-design-20261219.md`의 4개 레포 연결:
+
+- **choreo** — `motion_vector_presets/lint/eval/compile` (위 표). `vector_layers.py` 엔진:
+  변환 5종(`linear`, `saturating`, `impulse_decay`, `spring`, `hold_step`), 불변조건 투영
+  (style 앵커 반경·팔레트 합=1, camera axis_side 고정, background 시차 = −k·camera.velocity),
+  다이얼 `realistic`/`cinematic`/`cartoon`, 장르 프리셋 3종.
+- **Canvaslint** — `vector_*` JSON 줄 린트: 순환 + sum|gain|>1 차단, 시차 부호, axis_side 충돌,
+  anchor_radius 상한, 이중 계산, affect 역추론 등.
+- **Framecheck** — `framecheck_vector_layers`: 카메라 추종 지연 상관, 시차 방향 부호·깊이 단조,
+  팔레트 비중, 스타일 표류 프록시, 측정 가능 vs 선언 전용 변수 분리.
+- **film-pipeline** — `prepare_shot(vector_layers=...)` 컴파일 임베드, `review_output`의
+  `vector_layers` 체크, 신규 도구 5개.
 
 ## `review_output` — Flow 뒷단 사용법
 
@@ -320,7 +348,9 @@ result = P.review_output(
 
 `review_spec`의 `checks`(또는 `extra_checks`)에 넣을 수 있는 키:
 `palette`(tolerance/bits/top_n), `dimensions`(width/height/aspect), `contact`, `penetration`,
-`formation`, `motion`, `label`(source+bbox), `drift`(source), `video_time`(fps, track_colour, …).
+`formation`, `motion`, `label`(source+bbox), `drift`(source), `video_time`(fps, track_colour, …),
+`vector_layers`(subject_colour, background_layers, camera_colour, declared_palette,
+camera_direction, max_lag_frames, drift_threshold … — 2프레임 이상 필요).
 모르는 키나 1프레임뿐인 `video_time`은 **버리지 않고 `skipped` + `human_review.items`에 기록**한다.
 
 반환(`review-output/1`):
@@ -354,15 +384,16 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 
 ```sh
 cd work/film-pipeline-mcp
-python3 tests/test_pipeline.py     # ALL PASS (35 tests), mcp 미설치면 서버 스모크 1개 skip
-# mcp 설치 환경(venv 등)에서는 35개 전부 실행 (서버 도구 33개·리소스·outputSchema 스모크 포함)
+python3 tests/test_pipeline.py     # ALL PASS (40 tests), mcp 미설치면 서버 스모크 1개 skip
+# mcp 설치 환경에서는 40개 전부 실행 (서버 도구 38개·리소스·outputSchema 스모크 포함)
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 56·필터·조회,
 Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
-`prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs),
-`review_output`(통과·팔레트 불일치·마스크 없음 `human_review`·video_time 깜빡임·미지 검사),
-choreo 세션 격리·롤백·스냅샷·export·compile, MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
+`prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers 임베드),
+`review_output`(통과·팔레트 불일치·마스크 없음 `human_review`·video_time 깜빡임·vector_layers 프록시·미지 검사),
+choreo 세션 격리·롤백·스냅샷·export·compile, 벡터 층 래퍼(프리셋·린트·평가·컴파일·이중 계산),
+MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 
 ## 정직한 한계
 
@@ -384,9 +415,9 @@ work/film-pipeline-mcp/
 ├── loader.py             # 12개 레포 탐색 + spec_from_file_location 고유 로드 + 커밋 핀
 ├── skills_index.py       # 7팩 56개 SKILL.md 인덱스 (skills_index / skill_get)
 ├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 33개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 38개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
-    └── test_pipeline.py  # 35 tests (mcp 설치 시 서버 스모크 포함)
+    └── test_pipeline.py  # 40 tests (mcp 설치 시 서버 스모크 포함)
 ```

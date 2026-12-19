@@ -72,6 +72,7 @@ MODULE_FILES: dict[str, dict[str, str]] = {
         "pipeline_bridge": "pipeline_bridge.py",
         "detail_fields": "detail_fields.py",
         "steel_parallel": "steel_parallel.py",
+        "vector_layers": "vector_layers.py",
     },
     "stillframe": {"engine": "engine.py"},
     "canvaslint": {"canvaslint": "canvaslint.py"},
@@ -87,6 +88,7 @@ MODULE_FILES: dict[str, dict[str, str]] = {
 # the 12 repos.  Unique across repos, so aliasing them is safe.
 NATURAL_ALIASES: dict[tuple[str, str], str] = {
     ("choreo", "steel_parallel"): "steel_parallel",
+    ("choreo", "vector_layers"): "vector_layers",
     ("framecheck", "framecheck"): "framecheck",
     ("stillgen", "vector_body"): "vector_body",
     ("stillgen", "skeleton_extract"): "skeleton_extract",
@@ -200,6 +202,10 @@ def choreo_pipeline_bridge():
 
 def choreo_detail_fields():
     return load_module("choreo", "detail_fields")
+
+
+def choreo_vector_layers():
+    return load_module("choreo", "vector_layers")
 
 
 def stillframe_engine():

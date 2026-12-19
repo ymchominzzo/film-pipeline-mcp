@@ -158,6 +158,42 @@ def rules_of(verdict: dict) -> list[str]:
     return [w.get("rule") for w in verdict.get("warnings") or []]
 
 
+def vector_png_sequence(dir_path: Path, prefix: str = "vl", n: int = 48):
+    """Synthetic frames for the vector-layer proxies (lag 4 camera follow).
+
+    Subject (red) moves right 3px/frame on frames 8..19; three background
+    depth layers (blue near, green mid, yellow far) move left 3/2/1 px/frame
+    on frames 12..23 — a 4-frame lag behind the subject.
+    """
+    from PIL import ImageDraw
+    frames = []
+    subj_x, near_x, mid_x, far_x = 20, 90, 90, 90
+    for t in range(n):
+        if 8 <= t <= 19:
+            subj_x += 3
+        if 12 <= t <= 23:
+            near_x -= 3
+            mid_x -= 2
+            far_x -= 1
+        im = Image.new("RGB", (120, 100), (128, 128, 128))
+        d = ImageDraw.Draw(im)
+        d.rectangle([near_x, 0, near_x + 7, 24], fill=(0, 0, 255))
+        d.rectangle([mid_x, 30, mid_x + 7, 54], fill=(0, 255, 0))
+        d.rectangle([far_x, 60, far_x + 7, 84], fill=(255, 255, 0))
+        d.rectangle([subj_x, 88, subj_x + 7, 95], fill=(255, 0, 0))
+        path = dir_path / f"{prefix}_{t:03d}.png"
+        im.save(path)
+        frames.append(str(path))
+    return frames
+
+
+VECTOR_BG_LAYERS = [
+    {"name": "near", "colour": "#0000FF", "depth": 0.2},
+    {"name": "mid", "colour": "#00FF00", "depth": 0.5},
+    {"name": "far", "colour": "#FFFF00", "depth": 0.8},
+]
+
+
 # =====================================================================
 # loader
 # =====================================================================
@@ -496,6 +532,59 @@ class TestPrepareShot(unittest.TestCase):
                          "#FF00FF")
         self.assertEqual(pack["review_spec"]["trace_id"], "beat:b>shot:s>dsl:d")
 
+    def test_vector_layers_embedded_in_pack(self):
+        decl = P.motion_vector_presets("sword_clash")
+        decl["proxies"] = {"subject_colour": "#FF0000",
+                           "background_layers": VECTOR_BG_LAYERS,
+                           "camera_direction": 1}
+        pack = P.prepare_shot(
+            stillframe_dsl=EXAMPLE_DSL, beat="duel", shot="wide-1",
+            dsl_slug="knight-v1", negative=["blurry"], metadata=METADATA,
+            vector_layers={"declaration": decl,
+                           "scene": {"subject_motion": "오른쪽으로 돌진",
+                                     "camera_motion": "오른쪽으로 트래킹"}},
+        )
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertTrue(pack["stage_passed"]["vector_layers"])
+        vc = pack["stages"]["vector_layers"]
+        self.assertEqual(vc["schema"], "vector-compile/1")
+        self.assertEqual(vc["reference_frame"], "subject")
+        self.assertEqual(vc["double_count"], {"subject_absolute": True,
+                                              "camera_absolute": False,
+                                              "ok": True})
+        prompt = pack["flow"]["prompt"]
+        self.assertIn("피사체 절대 운동", prompt)
+        self.assertNotIn("카메라 절대 운동", prompt)
+        self.assertIn("스타일 앵커 반경", prompt)
+        # proxies block embedded for the post-generation review
+        self.assertEqual(
+            pack["review_spec"]["checks"]["vector_layers"]["camera_direction"],
+            1)
+        self.assertEqual(pack["review_spec"]["trace_id"], TRACE_ID)
+
+    def test_vector_layers_preset_name_and_blocked_declaration(self):
+        pack = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
+                              dsl_slug="d", negative=["blurry"],
+                              metadata=METADATA, vector_layers="chase")
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertEqual(pack["stages"]["vector_layers"]["schema"],
+                         "vector-compile/1")
+        self.assertIn("카메라 상대 운동", pack["flow"]["prompt"])
+        # cycle + sum|gain| > 1: vector stage fails, pack fails
+        bad = {"couplings": [
+            {"from": "camera.velocity", "to": "style.intensity", "gain": 0.8},
+            {"from": "style.intensity", "to": "camera.velocity", "gain": 0.8},
+        ]}
+        pack2 = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
+                               dsl_slug="d", negative=["blurry"],
+                               metadata=METADATA, vector_layers=bad)
+        self.assertFalse(pack2["passed"])
+        self.assertFalse(pack2["stage_passed"]["vector_layers"])
+        self.assertIn("coupling_cycle_divergence",
+                      [e["rule"] for e in
+                       pack2["stages"]["vector_layers"]["errors"]])
+
+
 
 # =====================================================================
 # review_output (Flow back-end)
@@ -603,6 +692,53 @@ class TestReviewOutput(unittest.TestCase):
     def test_missing_frame_raises(self):
         with self.assertRaises(FileNotFoundError):
             P.review_output(str(self.dir / "nope.png"), self.spec)
+
+    def test_vector_layers_proxy_over_frame_sequence(self):
+        frames = vector_png_sequence(self.dir)
+        declared = P.framecheck_palette(frames[0], declared=None)["top_colours"]
+        declared_palette = [{"hex": c["hex"], "share": c["share"]}
+                            for c in declared]
+        spec = copy.deepcopy(self.spec)
+        spec["checks"] = {"vector_layers": {
+            "subject_colour": "#FF0000",
+            "background_layers": VECTOR_BG_LAYERS,
+            "declared_palette": declared_palette,
+            "camera_direction": 1,
+            "max_lag_frames": 10,
+        }}
+        out = P.review_output(frames, spec)
+        vl_res = out["checks"]["vector_layers"]
+        self.assertEqual(vl_res["verdict"], "pass", vl_res.get("errors"))
+        self.assertEqual(vl_res["camera_follow"]["best_lag_frames"], 4)
+        self.assertGreater(vl_res["camera_follow"]["best_lag_r"], 0.99)
+        self.assertTrue(vl_res["parallax"]["sign_ok"])
+        self.assertTrue(vl_res["parallax"]["monotone_by_depth"])
+        self.assertEqual([l["name"] for l in vl_res["parallax"]["layers"]],
+                         ["near", "mid", "far"])
+        self.assertIn("camera_follow_lagged_correlation",
+                      vl_res["measurable_variables"])
+        self.assertIn("style.smear_length",
+                      vl_res["declaration_only_variables"])
+        self.assertEqual(vl_res["trace_id"], TRACE_ID)
+        # same output via the direct wrapper with trace_id
+        direct = P.framecheck_vector_layers(
+            frames, subject_colour="#FF0000",
+            background_layers=VECTOR_BG_LAYERS, camera_direction=1,
+            max_lag_frames=10, trace_id=TRACE_ID)
+        self.assertTrue(direct["passed"])
+        self.assertEqual(direct["camera_follow"]["best_lag_frames"], 4)
+
+    def test_vector_layers_single_frame_is_skipped_to_human_review(self):
+        good = make_bands_png(str(self.dir / "single2.png"))
+        spec = copy.deepcopy(self.spec)
+        spec["checks"] = {"vector_layers": {
+            "subject_colour": "#FF0000",
+            "background_layers": VECTOR_BG_LAYERS}}
+        out = P.review_output(good, spec)
+        self.assertEqual(out["verdict"], "human_review")
+        self.assertEqual([i["check"] for i in out["human_review"]["items"]],
+                         ["vector_layers"])
+        self.assertNotIn("vector_layers", out["checks"])
 
 
 # =====================================================================
@@ -725,6 +861,51 @@ class TestChoreoWrappers(unittest.TestCase):
             self.assertTrue(all(f["present"]
                                 for f in out["entities"]["blade"]["frames"]))
 
+    def test_vector_layer_wrappers(self):
+        presets = P.motion_vector_presets()
+        self.assertEqual({p["name"] for p in presets["presets"]},
+                         {"sword_clash", "chase", "static_dialogue"})
+        decl = P.motion_vector_presets("sword_clash")
+        lint = P.motion_vector_lint(decl)
+        self.assertTrue(lint["passed"])
+        self.assertEqual(lint["edge_count"], 4)
+        ev = P.motion_vector_eval(preset="sword_clash", frames=240,
+                                  include_series=False)
+        self.assertTrue(ev["passed"])
+        self.assertEqual(ev["metrics"]["background_parallax_error_mean"], 0.0)
+        self.assertTrue(ev["metrics"]["background_parallax_sign_ok"])
+        self.assertGreater(
+            ev["metrics"]["camera_subject_velocity_lagged"]["best_lag_r"], 0.9)
+        # explicit declaration + demo drivers also runs
+        demo = loader.choreo_vector_layers().demo_inputs("sword_clash",
+                                                         frames=240)
+        ev_d = P.motion_vector_eval(decl, inputs=demo, frames=240)
+        self.assertTrue(ev_d["passed"])
+        self.assertEqual(ev_d["metrics"]["style_anchor_distance_max"],
+                         ev["metrics"]["style_anchor_distance_max"])
+        ev2 = P.motion_vector_eval(preset="chase", frames=120,
+                                   include_series=True)
+        self.assertEqual(len(ev2["channel_series"]["camera.velocity"]), 120)
+        comp = P.motion_vector_compile(
+            decl, scene={"subject_motion": "돌진",
+                         "camera_motion": "트래킹"})
+        self.assertTrue(comp["double_count"]["ok"])
+        self.assertEqual(comp["reference_frame"], "subject")
+        # prompt_compile also consumes the vector_layers top-level key
+        compiled = P.motion_prompt_compile({
+            "vector_layers": {"declaration": decl,
+                              "scene": {"subject_motion": "돌진",
+                                        "camera_motion": "트래킹"}}})
+        self.assertTrue(compiled["vector_layer_compile"]["double_count"]["ok"])
+        self.assertFalse([u for u in compiled["unsupported"]
+                          if str(u.get("source", "")).startswith("vector_layers")])
+        bad = {"couplings": [
+            {"from": "camera.velocity", "to": "style.intensity", "gain": 0.7},
+            {"from": "style.intensity", "to": "camera.velocity", "gain": 0.7},
+        ]}
+        self.assertFalse(P.motion_vector_lint(bad)["passed"])
+        self.assertFalse(P.motion_vector_eval(bad, frames=24)["passed"])
+
 
 # =====================================================================
 # MCP server smoke (skipped when mcp is not installed)
@@ -743,9 +924,12 @@ class TestMcpServer(unittest.TestCase):
                 "canvaslint_lint", "stillframe_evaluate", "stillgen_compile",
                 "motion_eval", "motion_check", "motion_inspect", "motion_tx",
                 "motion_export", "motion_prompt_compile",
-                "motion_timeline_compile", "framecheck_palette",
+                "motion_timeline_compile", "motion_vector_presets",
+                "motion_vector_lint", "motion_vector_eval",
+                "motion_vector_compile", "framecheck_palette",
                 "framecheck_dimensions", "framecheck_contact",
-                "framecheck_motion", "framecheck_video_time", "repo_status",
+                "framecheck_motion", "framecheck_video_time",
+                "framecheck_vector_layers", "repo_status",
             }
             self.assertTrue(required <= names, required - names)
             self.assertEqual(mcp.name, "film-pipeline")
@@ -778,6 +962,16 @@ class TestMcpServer(unittest.TestCase):
                 "dsl": DSL_PASS, "session_id": "mcp-test"})
             self.assertTrue(move.structured_content["passed"])
             self.assertTrue(move.structured_content["committed"])
+
+            vl = await mcp.call_tool("motion_vector_eval", {
+                "preset": "sword_clash", "frames": 48})
+            self.assertTrue(vl.structured_content["passed"],
+                            vl.structured_content.get("errors"))
+            vlc = await mcp.call_tool("motion_vector_compile", {
+                "preset": "sword_clash",
+                "scene": {"subject_motion": "돌진",
+                          "camera_motion": "트래킹"}})
+            self.assertTrue(vlc.structured_content["double_count"]["ok"])
 
             res = await mcp.read_resource("skill://index")
             self.assertEqual(json.loads(res[0].content)["count"], 56)
