@@ -1,0 +1,393 @@
+# film-pipeline-mcp
+
+https://github.com/ymchominzzo/film-pipeline-mcp
+
+영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
+Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
+Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 않는다.
+
+```
+[상류 선언] beat/shot · declaration(choreo compile_prompt / timeline_compile) · stillframe DSL
+     │  prepare_shot  ── Stillframe evaluate → stillgen compile → Canvaslint lint
+     ▼
+  Flow 앞단 산출물: prompt · negative · palette · dimensions · review_spec · trace/1
+     │  (사람/에이전트가 Google Flow 등에서 생성 — 이 서버 밖)
+     ▼
+[생성 프레임 경로들] + review_spec
+     │  review_output ── Framecheck (palette/dimensions/motion/video_time …)
+     ▼
+  passed/verdict · human_review · inverse suggestions
+```
+
+## 12개 레포
+
+| 구분 | 레포 (pack 이름 / 디렉터리) | 이 서버에서 하는 일 |
+|---|---|---|
+| 엔진 | `choreo` (`choreo`) | `compile_prompt`·`timeline_compile`·동작 DSL `eval/check/export`·`video_extract` |
+| 엔진 | `stillframe` (`Stillframe`) | 이미지 명세 DSL 판정·canonical palette |
+| 엔진 | `stillgen` (`stillgen`) | 명세 → 생성 요청 컴파일, canvaslint 선언 export, framecheck spec export |
+| 엔진 | `canvaslint` (`Canvaslint`) | 선언 lint, `trace/1` 검증, `content_hash`, `skill_packs` |
+| 엔진 | `framecheck` (`Framecheck`) | 생성 후 픽셀 검수(팔레트·치수·마스크 프록시·video_time) |
+| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(10) · `worldskill`(4) · `danceskill`(10) · `swordskill`(20) | `SKILL.md` **56개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+
+레포 간 import는 없다(규약 재사용). 모든 모듈은 `loader.py`가
+`importlib.util.spec_from_file_location`으로 **고유 모듈 이름**(`film_pipeline_vendor_<repo>_<module>`)으로 로드한다.
+`choreo/engine.py`와 `Stillframe/engine.py`처럼 파일명이 겹치는 `engine.py`가 서로 덮어쓰지 않는다.
+`steel_parallel`·`framecheck`·`vector_body`·`skeleton_extract`는 레포 내부에서 자연 이름으로 import하므로 로드 시 같은 모듈 객체를 `sys.modules`에 별칭 등록한다.
+
+## 레포 위치 규칙 (`loader.py`)
+
+레포별로 아래 순서로 디렉터리를 찾는다.
+
+1. `$FILM_PIPELINE_REPOS_DIR/<repo>`
+2. `film-pipeline-mcp/vendor/<repo>` (선택 — 서브모듈/복사본)
+3. `film-pipeline-mcp/../video-skill-audit/<repo>` (현재 워크스페이스 배치)
+4. `film-pipeline-mcp/../../work/video-skill-audit/<repo>`
+
+이 저장소는 `vendor/`를 포함하지 않는다(로컬 클론 옆에서 동작). 다른 위치에 두려면
+`FILM_PIPELINE_REPOS_DIR`를 12개 레포 상위 디렉터리로 지정하거나 `vendor/<repo>`로 클론하면 된다.
+`file`만 `.git`이 있는 체크아웃이면 `git rev-parse HEAD`로 **커밋 핀**(40-hex)을 읽어 trace/1 `skill_packs`에 넣는다.
+
+하위 레포는 모두 공개다: `https://github.com/ymchominzzo/<repo>` (예: `choreo`, `Stillframe`,
+`Canvaslint`, `Framecheck`, `stillgen`, `affectskill`, `characterskill`, `danceskill`, `directingskill`,
+`scenarioskill`, `swordskill`, `worldskill` — 대문자 3개는 GitHub 이름 그대로).
+
+## 설치
+
+### 다른 사용자 — 클론 한 번으로 시작
+
+```sh
+git clone https://github.com/ymchominzzo/film-pipeline-mcp.git
+cd film-pipeline-mcp
+sh scripts/clone_repos.sh           # 12개 공개 레포를 vendor/<repo>에 shallow clone (--depth 1)
+pip install -r requirements.txt     # mcp>=2.3.0, Pillow
+python3 tests/test_pipeline.py      # ALL PASS (35 tests) 확인
+python3 server.py                   # MCP stdio 서버 (stdin/stdout JSON-RPC)
+```
+
+- `scripts/clone_repos.sh`는 12개 레포가 이미 `vendor/`에 있으면 건너뛰므로 다시 돌려도 안전하다.
+  다른 디렉터리에 받으려면 `sh scripts/clone_repos.sh /path/to/repos` 또는
+  `FILM_PIPELINE_REPOS_DIR=/path/to/repos`를 지정한다(`loader.py`가 첫 번째로 읽는 위치).
+- `vendor/`는 `.gitignore`에 있어 이 저장소 커밋에는 섞이지 않는다.
+- `--depth 1` 클론도 `.git`이 있으므로 `git rev-parse HEAD` 커밋 핀(trace/1 `skill_packs`)은 그대로 채워진다.
+- 선택 도구: `ffmpeg`(Framecheck 영상 프레임 추출 — 없으면 `available:false`로 보고), `tesseract`(OCR — 없으면 `available:false`).
+
+### 이 워크스페이스(로컬 클론 옆에서 바로)
+
+```sh
+cd work/film-pipeline-mcp
+pip install -r requirements.txt     # mcp>=2.3.0, Pillow
+python3 server.py                   # MCP stdio 서버 (stdin/stdout JSON-RPC)
+```
+
+`pipeline.py`·`loader.py`·`skills_index.py`는 `mcp` 패키지 없이도 import·실행·테스트된다
+(`server.py`만 `mcp`를 쓴다). `pyproject.toml`의 콘솔 스크립트는 `film-pipeline-mcp = server:main`이다.
+
+## MCP stdio 연결 예시
+
+아래 경로 `/workspace/work/film-pipeline-mcp/server.py` 는 실제 절대 경로로 바꾼다.
+`python3` 대신 서버를 설치한 인터프리터(예: venv)를 써도 된다.
+
+### Claude Code
+
+```sh
+claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server.py
+```
+
+프로젝트 루트 `.mcp.json`에 직접 쓸 경우:
+
+```json
+{
+  "mcpServers": {
+    "film-pipeline": {
+      "command": "python3",
+      "args": ["/workspace/work/film-pipeline-mcp/server.py"]
+    }
+  }
+}
+```
+
+### Cursor
+
+프로젝트 `.cursor/mcp.json` (또는 전역 `~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "film-pipeline": {
+      "command": "python3",
+      "args": ["/workspace/work/film-pipeline-mcp/server.py"],
+      "env": {
+        "FILM_PIPELINE_REPOS_DIR": "/workspace/work/video-skill-audit"
+      }
+    }
+  }
+}
+```
+
+### Antigravity
+
+전역 `~/.gemini/config/mcp_config.json` (워크스페이스별 `.agents/mcp_config.json`).
+구버전은 `~/.gemini/antigravity/mcp_config.json`을 읽었다. 구조는 같은 `mcpServers` 맵이다.
+
+```json
+{
+  "mcpServers": {
+    "film-pipeline": {
+      "command": "python3",
+      "args": ["/workspace/work/film-pipeline-mcp/server.py"],
+      "env": {
+        "FILM_PIPELINE_REPOS_DIR": "/workspace/work/video-skill-audit"
+      }
+    }
+  }
+}
+```
+
+세 클라이언트 모두 같은 stdio 서버 정의를 쓰며, `skill://...` 리소스와 구조화 JSON 도구를 그대로 소비한다.
+`scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
+클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
+
+## 도구 목록 (33개)
+
+모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
+
+### 오케스트레이션 (2)
+
+| 도구 | 인자 | 반환 |
+|---|---|---|
+| `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?` | `shot-pack/1` — `flow`(prompt/negative/palette/dimensions/references/conditions), `review_spec`, `canvaslint`, `trace`, `stages` |
+| `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
+
+### 스킬 인덱스 (2)
+
+| 도구 | 인자 | 반환 |
+|---|---|---|
+| `skills_index` | `pack?`, `query?` | `skills-index/1` — 7팩 56개 스킬 요약(제목·한 줄 요약·헤딩·해시·경로) |
+| `skill_get` | `skill_id?`(`<pack>/<skill>` 또는 `skill://…`), `pack?`, `skill?`, `include_content?` | `skill/1` — 메타 + `SKILL.md` 전문(`content`) |
+
+### Canvaslint (3)
+
+| 도구 | 반환 |
+|---|---|
+| `canvaslint_lint(text)` | verdict/1 + `trace_id`·`content_hash`·`skill_packs` |
+| `canvaslint_lint_file(path)` | 같은 결과(파일 입력) |
+| `canvaslint_compare_ab(a, b)` | A/B 한 변수 검사 |
+
+### Stillframe (3)
+
+| 도구 | 반환 |
+|---|---|
+| `stillframe_check(dsl)` | 문법·의미 검사 `{ok, errors, warnings, unsupported}` |
+| `stillframe_evaluate(dsl)` | 선언 판정 verdict/1 + `palette`·`unsupported`·`summary` |
+| `stillframe_palette(dsl)` | canonical palette `[{name?, hex?, share, colorspace}]` |
+
+### stillgen (3)
+
+| 도구 | 반환 |
+|---|---|
+| `stillgen_compile(dsl, character_lock?, skeleton?, negative?, trace_id?, metadata?, skill_packs?, style_profile?, style_mode?, vector_body?, extraction?, rearrange_ops?)` | `request` + `canvaslint_text` + `canvaslint` verdict + `framecheck_spec` + `validate` |
+| `stillgen_validate(dsl, character_lock?, skeleton?, trace_id?, skill_packs?, vector_body?, extraction?)` | `validate_request` verdict/1 |
+| `stillgen_extract_style(source)` | 스타일 프로필(증거 태그 포함) |
+
+### choreo — motion (8, 상태 있는 도구는 `session_id`로 격리)
+
+| 도구 | 반환 |
+|---|---|
+| `motion_eval(dsl, session_id="default", trace_id?)` | 동작 DSL 실행+lint. 차단 오류 시 해당 세션만 롤백(`committed=false`, `rolled_back=true`) |
+| `motion_check(dsl)` | 문법·의미 검사만(상태 변경 없음) |
+| `motion_inspect(session_id="default")` | 그 세션의 커밋된 씬 상태 |
+| `motion_tx(action, name, session_id="default")` | `snapshot|restore|list` (세션별 스냅샷) |
+| `motion_export(session_id="default", lens?, style?, passes?, path?, trace_id?)` | 타임라인 JSON + 렌즈 투영 프레임(`passes="previz"`면 previz). `trace_id`가 있으면 echo |
+| `motion_prompt_compile(spec)` | `compile_prompt` (프롬프트 조각 + 손실 기록 `unsupported`) |
+| `motion_timeline_compile(spec)` | `timeline_compile` (3갈래 컴파일 + lint) |
+| `motion_video_extract(frames, specs, fps=24.0, trace_id?)` | 역방향 추출(PPM 경로 또는 픽셀 행) |
+
+choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, 세션을 `session_id`별로 격리하고 dict를 그대로 반환한다.
+
+### Framecheck (11)
+
+| 도구 | 반환 |
+|---|---|
+| `framecheck_palette(image, declared?, tolerance?, bits?, top_n?, trace_id?)` | `declared` 있으면 팔레트 검사, 없으면 측정만(`measured_only`) |
+| `framecheck_dimensions(image, width?, height?, aspect?, aspect_tolerance?, trace_id?)` | 치수·종횡비 측정/판정 |
+| `framecheck_label(source, result, bbox, threshold?, channel_tolerance?, trace_id?)` | 보호 영역 픽셀 동일성 |
+| `framecheck_text(expected, observed, trace_id?)` | 텍스트 대조(OCR 문자열) |
+| `framecheck_ocr(image, expected?, lang?, trace_id?)` | 외부 tesseract OCR(미설치면 `available:false`) |
+| `framecheck_drift(source, result, threshold?, trace_id?)` | 평균 색 드리프트 |
+| `framecheck_contact(image, colour_a, colour_b, …, trace_id?)` | 색 마스크 접촉 프록시(마스크 없으면 `human_review`) |
+| `framecheck_penetration(image, attack_colour, torso_bbox, …, trace_id?)` | 관통 프록시 |
+| `framecheck_formation(image, slots, occupant_colour? / background_colour?, …, trace_id?)` | 대형 슬롯 점유 프록시 |
+| `framecheck_motion(image, spec, trace_id?)` | contact/penetration/formation 묶음 실행 |
+| `framecheck_video_time(frames, fps?, track_colour?, …, trace_id?)` | 시간축 프록시(깜빡임·드리프트·궤적·접촉·관통) |
+
+모든 Framecheck 도구는 `trace_id`를 결과에 그대로 echo한다(`trace_schema:"trace/1"`).
+임계값 기본값은 인자로 덮어쓸 수 있고, 생략하면 레포의 기본값(가정값)을 그대로 쓴다.
+
+### 진단 (1)
+
+| 도구 | 반환 |
+|---|---|
+| `repo_status()` | 12개 레포 경로·발견 여부·커밋 핀·로드된 모듈 (`film-pipeline-repos/1`) |
+
+### 리소스
+
+| URI | 내용 |
+|---|---|
+| `skill://index` | `skills_index()` JSON (56개) |
+| `skill://{pack}/{skill}` | 해당 `SKILL.md` 원문 markdown (예: `skill://affectskill/facial-facs`) |
+| `film-pipeline://repos` | 레포 경로·커밋 핀 JSON |
+
+## `prepare_shot` — Flow 앞단 사용법
+
+비트·샷 slug, stillframe DSL(이미지 명세), choreo 선언을 넣으면
+`choreo compile_prompt/timeline_compile` + `Stillframe` + `stillgen` + `Canvaslint`(trace/1·content_hash·skill_packs)를 한 번에 돌려
+**Flow에 넣을 프롬프트·팔레트**와 **뒷단에 넘길 `review_spec`**을 돌려준다.
+
+```python
+import pipeline as P
+
+pack = P.prepare_shot(
+    stillframe_dsl=open("../video-skill-audit/stillgen/examples/example.sf").read(),
+    declaration={                       # choreo prompt_compile 입력
+        "subject": "the crowned knight on the bridge",
+        "character_weights": {"confidence": 0.8, "aggression": 0.6},
+        "facs": {"AU4": "C", "AU12": "B"},
+        "timing": {"cadence": "3s", "anticipation_ms": 160},
+        "negative": ["watermark", "text"],
+    },
+    timeline={                          # choreo timeline-spec (선택)
+        "stage": "execute",
+        "segments": [{"t_start": 0, "t_end": 4, "subject": "검사", "scene": "골목",
+                      "motion": "칼을 들어 올림", "spatial": "화면 왼쪽",
+                      "camera": {"lens_mm": 35, "move": "고정"},
+                      "transition": "hard_cut", "subtitle": "온다"}],
+    },
+    beat="duel", shot="wide-1", dsl_slug="knight-v1",   # → trace_id
+    character_lock={
+        "character_id": "knight-1",
+        "invariants": ["gold crown", "red glowing sword only"],
+        "references": [{"role": "identity", "ref": "sheet-knight.png", "priority": 1}],
+        "forbidden_changes": ["extra fingers"],
+    },
+    skeleton={"joints": {"shoulder": [0.3, 0.7], "wrist": [0.5, 0.6]},
+              "edges": [["shoulder", "wrist"]], "contacts": ["wrist"]},
+    negative=["blurry"],
+    metadata={"model": "example-model", "seed": 42, "sampler": "euler_a",
+              "steps": 30, "guidance": 7.5, "condition_conflict": "none"},
+    # 선택: 생성 후 추가로 잴 Framecheck 검사
+    review_checks={"contact": {"colour_a": "#FF0000", "colour_b": "#0000FF"}},
+)
+```
+
+반환(`shot-pack/1`)에서 자주 쓰는 키:
+
+| 키 | 내용 |
+|---|---|
+| `flow.prompt` | Flow에 넣을 프롬프트 문자열 (stillgen 조각 → choreo 조각 순, 중복 제거) |
+| `flow.prompt_fragments` | 조각 목록 |
+| `flow.negative` | negative 목록 (stillgen negative + lock `forbidden_changes` + declaration negative) |
+| `flow.palette` | canonical palette `[{name, hex, share, colorspace}]` (Stillframe 기준) |
+| `flow.dimensions` | `{width, height}` (stillgen framecheck spec) |
+| `review_spec` | `to_framecheck_spec` 결과 + `checks` — **그대로 `review_output`에 넘긴다** |
+| `canvaslint` | verdict/1 + `trace_id`·`content_hash`·`skill_packs` |
+| `declarations.canvaslint_text` | Canvaslint가 검사한 라벨 선언 원문(재현 기록) |
+| `trace` | `{trace_id, content_hash, skill_packs, skill_packs_missing}` |
+| `passed` / `stage_passed` | 단계별 통과 여부(선언 완전성 기준) |
+| `human_review` | 사람이 볼 항목(비차단 경고) + 항상 사람 판단인 경계 문구 |
+| `stages` | stillframe / stillgen / choreo / timeline 원본 출력 |
+
+- `trace_id`는 `trace_id=...`로 직접 주거나 `beat`·`shot`·`dsl_slug`로 조립한다(`beat:duel>shot:wide-1>dsl:knight-v1`).
+  셋 다 없으면 만들지 않고 Canvaslint가 `trace_id_missing` **warning**으로 알린다(통과는 막지 않음).
+- `metadata`에 빠진 값은 지어내지 않는다 — 선언에서 빠지고 Canvaslint가 누락으로 보고한다.
+- `skill_packs`는 기본으로 12개 레포의 로컬 git HEAD 핀을 채운다(override 가능, `{}`면 생략).
+- `stillframe_dsl` 없이 `declaration`/`timeline`만으로도 동작하며, 그때는 stillframe/stillgen/canvaslint 단계가 `null`이다.
+
+## `review_output` — Flow 뒷단 사용법
+
+Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
+
+```python
+result = P.review_output("flow_out/shot-wide-1.png", pack["review_spec"])
+
+# 프레임 시퀀스(영상 시간축) + 추가 검사
+result = P.review_output(
+    ["flow_out/f01.png", "flow_out/f02.png", "flow_out/f03.png"],
+    pack["review_spec"],
+    extra_checks={"video_time": {"fps": 24}},
+)
+```
+
+`review_spec`의 `checks`(또는 `extra_checks`)에 넣을 수 있는 키:
+`palette`(tolerance/bits/top_n), `dimensions`(width/height/aspect), `contact`, `penetration`,
+`formation`, `motion`, `label`(source+bbox), `drift`(source), `video_time`(fps, track_colour, …).
+모르는 키나 1프레임뿐인 `video_time`은 **버리지 않고 `skipped` + `human_review.items`에 기록**한다.
+
+반환(`review-output/1`):
+
+| 키 | 내용 |
+|---|---|
+| `checks` | 검사별 Framecheck 결과(verdict/1). `palette`·`dimensions`는 항상 수행 |
+| `passed` / `verdict` | `"pass"` · `"review_failed"` · `"human_review"` |
+| `failed_checks` | 실패 검사 목록 |
+| `human_review` | `{required, items:[{check, reason}], always_human:[경계 문구]}` |
+| `suggestions` | Framecheck `inverse_suggestions` (방향 힌트, 자동 재생성 아님) |
+| `skipped` | 실행하지 못한 검사와 이유 |
+| `trace_id` / `trace_schema` | 입력 `trace_id`(또는 spec의 trace_id) echo |
+
+집계 규칙: 어느 검사라도 `human_review`(마스크 없음·모호 등)면 전체 `verdict`가 `human_review`이고 `passed=false`,
+사람이 먼저 본다. 아니면 실패가 있을 때 `review_failed`, 모두 통과하면 `pass`.
+`human_review.always_human`에는 "모델 준수 보장 아님 · 분위기/미학은 사람 · 마스크 프록시는 의미 인식 아님 · 재생성은 사람/에이전트 결정" 네 줄이 항상 들어간다.
+
+## trace/1
+
+| 필드 | 규칙 |
+|---|---|
+| `trace_id` | `<stage>:<slug>`를 `>`로 연결, 단계 순서 `beat → shot → dsl → frame → check`, slug `[a-z0-9_-]+`. Canvaslint `parse_trace_id`로 검증 |
+| `content_hash` | Canvaslint 선언 본문 공백 정규화 후 sha256 앞 12 hex. Canvaslint·stillgen·테스트에서 **같은 값** 확인 |
+| `skill_packs` | `{repo: 40-hex commit}` 12개. Canvaslint `KNOWN_SKILL_PACKS`(stillgen 포함)와 이름 일치, `skill_packs: repo@<40hex>, …` 줄로 export |
+
+E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **errors 0 / warnings 0 / issues 0**,
+`stillgen`의 `content_hash`와 Canvaslint의 `content_hash`가 일치, `skill_packs` 12개 모두 Canvaslint `KNOWN_SKILL_PACKS`의 알려진 이름으로 `skill_packs_unknown` 없음.
+
+## 테스트
+
+```sh
+cd work/film-pipeline-mcp
+python3 tests/test_pipeline.py     # ALL PASS (35 tests), mcp 미설치면 서버 스모크 1개 skip
+# mcp 설치 환경(venv 등)에서는 35개 전부 실행 (서버 도구 33개·리소스·outputSchema 스모크 포함)
+```
+
+포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 56·필터·조회,
+Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
+`prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs),
+`review_output`(통과·팔레트 불일치·마스크 없음 `human_review`·video_time 깜빡임·미지 검사),
+choreo 세션 격리·롤백·스냅샷·export·compile, MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
+
+## 정직한 한계
+
+- **Flow·생성 모델을 호출하지 않는다.** 프롬프트/스펙을 만들어 주고 픽셀을 재는 것까지다. 모델이 선언을 따르는지는 보장·측정하지 않는다.
+- 모든 검수는 **선언 일관성 / 색 마스크 프록시** 한계까지다. 분위기·감정·상징·미학·구도 의도는 `human_review`.
+- **자동 재생성 루프가 없다.** `review_output.suggestions`는 방향 힌트이며 사람/에이전트가 적용한다.
+- Framecheck 임계값(팔레트 0.15, 치수 0.01, 색 마스크 32 등)과 Stillframe/stillgen/choreo의 수치 기본값은 전부 **가정값**이다. 결과의 `*_basis` 표기를 확인하고 조정하라.
+- OCR은 외부 `tesseract`가 있어야 동작한다(없으면 `available:false`, 텍스트를 지어내지 않음). `video_extract`는 ffmpeg 대신 PPM/PGM 입력을 받는다.
+- 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 내부 로컬 사용용 얇은 접착이며 해당 라이선스를 바꾸지 않는다.
+- 레포가 공개되어 있어 소스는 누구나 읽을 수 있지만, 상류 12개 레포의 라이선스(PolyForm Noncommercial 1.0.0)는 그대로다. 이 통합 서버 코드 자체에는 별도 라이선스 파일이 아직 없다.
+
+## 파일 구조
+
+```
+work/film-pipeline-mcp/
+├── pyproject.toml        # mcp>=2.3.0, Pillow, film-pipeline-mcp = server:main
+├── requirements.txt
+├── README.md
+├── .gitignore            # vendor/, .venv/, __pycache__/
+├── loader.py             # 12개 레포 탐색 + spec_from_file_location 고유 로드 + 커밋 핀
+├── skills_index.py       # 7팩 56개 SKILL.md 인덱스 (skills_index / skill_get)
+├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 33개 + skill:// 리소스
+├── scripts/
+│   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
+└── tests/
+    └── test_pipeline.py  # 35 tests (mcp 설치 시 서버 스모크 포함)
+```

@@ -1,0 +1,9 @@
+# 12개 하위 레포 클론 위치 (scripts/clone_repos.sh가 여기에 받는다)
+vendor/
+
+# 파이썬 가상환경
+.venv/
+
+# 바이트코드 캐시
+__pycache__/
+*.pyc

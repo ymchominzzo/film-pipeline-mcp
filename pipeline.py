@@ -1,0 +1,1036 @@
+"""film-pipeline orchestration layer (pure Python, no ``mcp`` import).
+
+This is the layer the MCP server in ``server.py`` exposes.  Everything
+here can be imported, called and tested without the ``mcp`` package
+installed:
+
+    prepare_shot(...)   Flow front-end: beat/shot/declaration -> compiled
+                        prompt fragments, canonical palette and the
+                        post-generation review spec, tied together by a
+                        trace/1 id, content_hash and skill-pack commits.
+    review_output(...)  Flow back-end: generated frame(s) + review spec ->
+                        Framecheck measurements, human_review list and
+                        inverse edit suggestions.
+    engine wrappers     canvaslint_lint, stillframe_evaluate, stillgen_compile,
+                        motion_eval (per-session state), framecheck_* ...
+    skills_index / skill_get  index over the 56 SKILL.md files.
+
+What the pipeline does NOT do, stated plainly:
+- It never calls a generation model or Google Flow.  Flow stays outside.
+- Passing a stage means the declaration/measurement is complete and
+  self-consistent.  Whether a model obeys it, and anything aesthetic,
+  is ``human_review`` territory (returned explicitly).
+- No automatic regeneration loop.  Framecheck's inverse suggestions are
+  directional only; a human or agent applies them.
+
+Trace/1 shape carried across the stages:
+
+    trace_id      beat:<slug>>shot:<slug>>dsl:<slug>  (then >frame: >check:)
+    content_hash  first 12 hex of sha256 over the whitespace-normalised
+                  Canvaslint declaration text (same rule as Canvaslint and
+                  stillgen; asserted equal in tests)
+    skill_packs   {repo: 40-hex commit} for all 12 repos, read from the
+                  local checkouts' git HEAD by loader.repo_pins()
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import threading
+from pathlib import Path
+
+import loader
+import skills_index as _skills
+
+__all__ = [
+    "prepare_shot", "review_output",
+    "skills_index", "skill_get",
+    "build_trace_id", "validate_trace_id",
+    "canvaslint_lint", "canvaslint_lint_file", "canvaslint_compare_ab",
+    "stillframe_check", "stillframe_evaluate", "stillframe_palette",
+    "stillgen_compile", "stillgen_validate", "stillgen_extract_style",
+    "motion_eval", "motion_check", "motion_inspect", "motion_tx",
+    "motion_export", "motion_prompt_compile", "motion_timeline_compile",
+    "motion_video_extract",
+    "framecheck_palette", "framecheck_dimensions", "framecheck_label",
+    "framecheck_text", "framecheck_ocr", "framecheck_drift",
+    "framecheck_contact", "framecheck_penetration", "framecheck_formation",
+    "framecheck_motion", "framecheck_video_time",
+    "session_ids", "reset_sessions", "repo_pins",
+]
+
+_TRACE_SLUG_RE = re.compile(r"^[a-z0-9_-]+$")
+
+_HUMAN_REVIEW_ALWAYS = [
+    "측정은 픽셀에서 가능한 부분만이다 — 생성 모델이 선언을 따랐는지는 보장·측정하지 않는다",
+    "분위기·감정·상징·미학·구도 의도는 픽셀 판정 불가(사람 눈)",
+    "접촉·관통·대형은 선언 색 마스크 프록시다 — 의미 인식/동일인물 증명이 아니다",
+    "재생성 여부·수정량은 사람/에이전트 결정이다 (자동 재생성 루프 없음)",
+]
+
+
+# =====================================================================
+# trace/1 helpers
+# =====================================================================
+
+def validate_trace_id(trace_id: str) -> bool:
+    """Raise ValueError if ``trace_id`` is not a valid trace/1 chain."""
+    loader.canvaslint().parse_trace_id(str(trace_id))
+    return True
+
+
+def build_trace_id(trace_id: str | None = None, beat: str | None = None,
+                   shot: str | None = None, dsl: str | None = None) -> str | None:
+    """Normalise an explicit trace_id, or compose one from beat/shot/dsl.
+
+    Stages are fixed order beat > shot > dsl (frame/check are appended by
+    later stages).  Returns None when nothing was supplied — Canvaslint
+    then warns ``trace_id_missing`` instead of the pipeline inventing a
+    slug.
+    """
+    if trace_id is not None and str(trace_id).strip():
+        normalised = ">".join(seg.strip() for seg in str(trace_id).split(">"))
+        validate_trace_id(normalised)  # raises ValueError with the reason
+        return normalised
+    parts: list[str] = []
+    for stage, slug in (("beat", beat), ("shot", shot), ("dsl", dsl)):
+        if slug is None or str(slug) == "":
+            continue
+        value = str(slug).strip()
+        if not _TRACE_SLUG_RE.match(value):
+            raise ValueError(
+                f"{stage} slug '{slug}' must match [a-z0-9_-]+ "
+                "(lowercase letters, digits, _ and -)"
+            )
+        parts.append(f"{stage}:{value}")
+    return ">".join(parts) if parts else None
+
+
+def repo_pins(refresh: bool = False) -> dict[str, str]:
+    """Current commit pins for the 12 repos (same as loader.repo_pins)."""
+    return loader.repo_pins(refresh=refresh)
+
+
+# =====================================================================
+# Canvaslint wrappers
+# =====================================================================
+
+def canvaslint_lint(text: str) -> dict:
+    """Declaration lint of prompt/spec text (verdict/1 + trace fields)."""
+    return loader.canvaslint().lint_text(text)
+
+
+def canvaslint_lint_file(path: str) -> dict:
+    """Declaration lint of a file on disk."""
+    return loader.canvaslint().lint_file(path)
+
+
+def canvaslint_compare_ab(a: dict, b: dict) -> dict:
+    """A/B one-variable check over two metadata mappings."""
+    return loader.canvaslint().compare_ab(a, b)
+
+
+# =====================================================================
+# Stillframe wrappers
+# =====================================================================
+
+def stillframe_check(dsl: str) -> dict:
+    """Grammar/semantic check of a stillframe DSL declaration."""
+    return loader.stillframe_engine().check(dsl)
+
+
+def stillframe_evaluate(dsl: str) -> dict:
+    """Declaration judgement of a stillframe DSL (verdict/1 + palette)."""
+    return loader.stillframe_engine().evaluate(dsl)
+
+
+def stillframe_palette(dsl: str) -> list:
+    """Canonical palette [{name?, hex?, share, colorspace}] of a DSL."""
+    return loader.stillframe_engine().canonical_palette(dsl)
+
+
+# =====================================================================
+# stillgen wrappers
+# =====================================================================
+
+def _resolve_packs(skill_packs: dict | None) -> dict[str, str]:
+    """Explicit skill_packs, or the local commit pins when None."""
+    if skill_packs is not None:
+        return {str(k): str(v).lower() for k, v in dict(skill_packs).items()}
+    return loader.repo_pins()
+
+
+def stillgen_compile(dsl: str | None = None, character_lock: dict | None = None,
+                     skeleton: dict | None = None,
+                     negative: list[str] | None = None,
+                     trace_id: str | None = None,
+                     metadata: dict | None = None,
+                     skill_packs: dict | None = None,
+                     style_profile: dict | None = None,
+                     style_mode: str = "fill",
+                     vector_body: dict | None = None,
+                     extraction: dict | None = None,
+                     rearrange_ops: list | None = None) -> dict:
+    """stillframe DSL -> stillgen request + Canvaslint text + review spec.
+
+    Returns a bundle:
+      request        compile_request output (prompt fragments, negative,
+                     conditions, references, loss record in unsupported)
+      canvaslint_text  label-line declaration for Canvaslint
+      canvaslint     Canvaslint verdict of that text (trace_id/content_hash/
+                     skill_packs echoed)
+      framecheck_spec  stillgen export: declared_palette + dimensions +
+                     trace_id for Framecheck after generation
+      validate       stillgen validate_request verdict/1
+      parse_unsupported  DSL lines stillgen's parser does not consume
+
+    ``metadata`` takes model/seed/sampler/steps/guidance/condition_conflict.
+    Missing metadata is NOT invented: it is left out of the declaration and
+    Canvaslint reports it.  ``skill_packs`` defaults to the local repo
+    commit pins (pass ``{}`` to omit the line).
+    """
+    if dsl is None or not str(dsl).strip():
+        raise ValueError("stillgen_compile needs a stillframe DSL string")
+    sg = loader.stillgen()
+    spec = sg.parse_spec(dsl)
+    parse_unsupported = list(spec.get("unsupported") or [])
+    if style_profile is not None:
+        spec = sg.apply_style(spec, style_profile, mode=style_mode)
+    pins = _resolve_packs(skill_packs)
+    md = dict(metadata or {})
+    if not md.get("skill_packs") and pins:
+        md["skill_packs"] = pins
+    request = sg.compile_request(
+        spec, character_lock=character_lock, skeleton=skeleton,
+        negative=negative, trace_id=trace_id, vector_body=vector_body,
+        extraction=extraction, rearrange_ops=rearrange_ops,
+    )
+    text = sg.to_canvaslint_text(spec, request, md)
+    fc_spec = sg.to_framecheck_spec(spec, trace_id=trace_id)
+    lint = canvaslint_lint(text)
+    validate = sg.validate_request(
+        spec, character_lock=character_lock, skeleton=skeleton,
+        trace_id=trace_id, skill_packs=md.get("skill_packs") or {},
+        vector_body=vector_body, extraction=extraction,
+    )
+    return {
+        "schema": "stillgen-compile/1",
+        "tool": "film-pipeline",
+        "passed": bool(lint.get("passed")) and bool(validate.get("passed")),
+        "trace_id": trace_id,
+        "trace_schema": "trace/1",
+        "content_hash": lint.get("content_hash"),
+        "stillgen_content_hash": sg.content_hash(text),
+        "parse_unsupported": parse_unsupported,
+        "request": request,
+        "canvaslint_text": text,
+        "framecheck_spec": fc_spec,
+        "canvaslint": lint,
+        "validate": validate,
+        "metadata": md,
+        "skill_packs": md.get("skill_packs") or {},
+    }
+
+
+def stillgen_validate(dsl: str, character_lock: dict | None = None,
+                      skeleton: dict | None = None,
+                      trace_id: str | None = None,
+                      skill_packs: dict | None = None,
+                      vector_body: dict | None = None,
+                      extraction: dict | None = None) -> dict:
+    """Whole-request declaration judgement of a stillframe DSL (verdict/1)."""
+    sg = loader.stillgen()
+    spec = sg.parse_spec(dsl)
+    pins = _resolve_packs(skill_packs)
+    return sg.validate_request(
+        spec, character_lock=character_lock, skeleton=skeleton,
+        trace_id=trace_id, skill_packs=pins, vector_body=vector_body,
+        extraction=extraction,
+    )
+
+
+def stillgen_extract_style(source: dict) -> dict:
+    """stillgen extract_style: declared palette / pixel sample -> profile."""
+    return loader.stillgen().extract_style(source)
+
+
+# =====================================================================
+# choreo wrappers (stateful ones isolated per session_id)
+# =====================================================================
+
+_SESSIONS: dict[str, dict] = {}
+_SESSIONS_LOCK = threading.RLock()
+
+
+def _empty_session() -> dict:
+    return {"dsl": None, "result": None, "snapshots": {}}
+
+
+def _session(session_id: str) -> dict:
+    key = str(session_id or "default")
+    with _SESSIONS_LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None:
+            sess = _empty_session()
+            _SESSIONS[key] = sess
+        return sess
+
+
+def session_ids() -> list[str]:
+    with _SESSIONS_LOCK:
+        return sorted(_SESSIONS)
+
+
+def reset_sessions() -> None:
+    with _SESSIONS_LOCK:
+        _SESSIONS.clear()
+
+
+def _echo_trace(result: dict, trace_id: str | None) -> dict:
+    if trace_id is not None:
+        result = dict(result)
+        result["trace_id"] = trace_id
+        result["trace_schema"] = "trace/1"
+    return result
+
+
+def motion_eval(dsl: str, session_id: str = "default",
+                trace_id: str | None = None) -> dict:
+    """Run a choreo DSL + lint in its own session.
+
+    Atomic per session: when the result has blocking lint errors the
+    session keeps its previous committed state (committed=False,
+    rolled_back=True).  Other sessions are untouched.
+    """
+    ch = loader.choreo_engine()
+    sess = _session(session_id)
+    try:
+        result = ch.evaluate(ch.parse(dsl))
+    except Exception as exc:  # parse/evaluate error: state unchanged
+        out = {
+            "schema": "verdict/1", "tool": "choreo", "passed": False,
+            "error": str(exc), "committed": False, "rolled_back": True,
+        }
+        out["session_id"] = session_id
+        return _echo_trace(out, trace_id)
+    with _SESSIONS_LOCK:
+        if result.get("passed"):
+            sess["dsl"] = dsl
+            sess["result"] = copy.deepcopy(result)
+            out = {**result, "committed": True, "rolled_back": False}
+        else:
+            out = {**result, "committed": False, "rolled_back": True}
+    out["session_id"] = session_id
+    return _echo_trace(out, trace_id)
+
+
+def motion_check(dsl: str) -> dict:
+    """Grammar/semantic check only (no physics, no session state change)."""
+    return loader.choreo_engine().check(dsl)
+
+
+def motion_inspect(session_id: str = "default") -> dict:
+    """Committed scene state of one session (empty when nothing committed)."""
+    sess = _session(session_id)
+    with _SESSIONS_LOCK:
+        result = copy.deepcopy(sess["result"])
+    if result is None:
+        return {"empty": True, "session_id": session_id}
+    return {
+        "session_id": session_id,
+        "preset": result.get("preset"),
+        "entities": result.get("entities"),
+        "attachments": result.get("attachments"),
+        "passed": result.get("passed"),
+        "events": result.get("events"),
+        "lint": result.get("lint"),
+        "landing": result.get("landing"),
+    }
+
+
+def motion_tx(action: str, name: str = "", session_id: str = "default") -> dict:
+    """Snapshot management per session: action=snapshot|restore|list."""
+    sess = _session(session_id)
+    with _SESSIONS_LOCK:
+        if action == "list":
+            return {"snapshots": sorted(sess["snapshots"]),
+                    "session_id": session_id}
+        if action == "snapshot":
+            if sess["result"] is None:
+                return {"error": "no committed state", "session_id": session_id}
+            sess["snapshots"][name] = copy.deepcopy(
+                (sess["dsl"], sess["result"]))
+            return {"snapshot": name, "session_id": session_id}
+        if action == "restore":
+            if name not in sess["snapshots"]:
+                return {"error": f"no snapshot {name}",
+                        "session_id": session_id}
+            sess["dsl"], sess["result"] = copy.deepcopy(
+                sess["snapshots"][name])
+            return {"restored": name, "preset": sess["result"].get("preset"),
+                    "session_id": session_id}
+    return {"error": f"unknown action {action}", "session_id": session_id}
+
+
+def motion_export(session_id: str = "default", lens: str = "",
+                  style: str = "", passes: str = "",
+                  path: str = "", trace_id: str | None = None) -> dict:
+    """Export committed choreo timeline JSON (lens-projected frames).
+
+    Mirrors choreo's MCP ``export`` but per session, and stamps trace_id
+    when given (choreo's own export has no trace field).
+    """
+    sess = _session(session_id)
+    with _SESSIONS_LOCK:
+        result = copy.deepcopy(sess["result"])
+    if result is None:
+        return {"error": "no committed state", "session_id": session_id}
+    ch = loader.choreo_engine()
+    try:
+        projected = ch.build_frames(result, lens or None,
+                                    style_spec=style or None)
+        previz = (ch.build_previz(result, lens or None,
+                                  style_spec=style or None)
+                  if passes == "previz" else None)
+    except Exception as exc:
+        return {"error": str(exc), "session_id": session_id}
+    payload = {
+        "scene": "film-pipeline",
+        "session_id": session_id,
+        "preset": result.get("preset"),
+        "entities": result.get("entities"),
+        "attachments": result.get("attachments"),
+        "morphology": result.get("morphology"),
+        "style": projected.get("style"),
+        "events": result.get("events"),
+        "trajectory": result.get("trajectory", []),
+        "landing": result.get("landing"),
+        "lens": projected.get("lens"),
+        "camera": projected.get("camera"),
+        "frames": projected.get("frames"),
+        "lint": result.get("lint"),
+        "passed": result.get("passed"),
+    }
+    if previz is not None:
+        payload["previz"] = previz
+    payload = _echo_trace(payload, trace_id)
+    if path:
+        Path(path).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+        return {"written": path, "events": len(payload.get("events") or []),
+                "session_id": session_id,
+                **({"trace_id": trace_id,
+                    "trace_schema": "trace/1"} if trace_id is not None else {})}
+    return payload
+
+
+def motion_prompt_compile(spec: dict) -> dict:
+    """choreo compile_prompt: declaration -> visual prompt fragments + losses."""
+    return loader.choreo_prompt_compile().compile_prompt(spec)
+
+
+def motion_timeline_compile(spec: dict) -> dict:
+    """choreo timeline_compile: timeline-spec -> three-way compile + lint."""
+    return loader.choreo_prompt_compile().timeline_compile(spec)
+
+
+def motion_video_extract(frames: list, specs: list, fps: float = 24.0,
+                         trace_id: str | None = None) -> dict:
+    """choreo video_extract: frame sequence (PPM paths or pixel rows) -> vectors."""
+    ve = loader.choreo_video_extract()
+    loaded = []
+    for frame in frames:
+        if isinstance(frame, (str, Path)):
+            loaded.append(ve.read_ppm(str(frame)))
+        else:
+            loaded.append(frame)
+    return ve.extract_video(loaded, specs, fps=fps, trace_id=trace_id)
+
+
+# =====================================================================
+# Framecheck wrappers
+# =====================================================================
+
+def framecheck_palette(image: str, declared: list | None = None,
+                       tolerance: float | None = None,
+                       bits: int | None = None, top_n: int = 8,
+                       trace_id: str | None = None) -> dict:
+    """Declared-palette check; with declared=None, palette measurement only."""
+    fc = loader.framecheck()
+    tol = fc.DEFAULT_PALETTE_TOLERANCE if tolerance is None else tolerance
+    b = fc.DEFAULT_QUANTIZE_BITS if bits is None else bits
+    if declared is None:
+        return fc.extract_palette(image, top_n=top_n, bits=b,
+                                  trace_id=trace_id)
+    return fc.palette_check(image, declared, tolerance=tol, bits=b,
+                            top_n=top_n, trace_id=trace_id)
+
+
+def framecheck_dimensions(image: str, width: int | None = None,
+                          height: int | None = None,
+                          aspect=None, aspect_tolerance: float | None = None,
+                          trace_id: str | None = None) -> dict:
+    """Measured width/height/aspect vs declared (measured_only if none)."""
+    fc = loader.framecheck()
+    tol = (fc.DEFAULT_ASPECT_TOLERANCE if aspect_tolerance is None
+           else aspect_tolerance)
+    return fc.check_dimensions(image, expected_width=width,
+                               expected_height=height, expected_aspect=aspect,
+                               aspect_tolerance=tol, trace_id=trace_id)
+
+
+def framecheck_label(source: str, result: str, bbox: list,
+                     threshold: float | None = None,
+                     channel_tolerance: int = 0,
+                     trace_id: str | None = None) -> dict:
+    """Pixel identity inside a protected bbox (label/logo preservation)."""
+    fc = loader.framecheck()
+    th = fc.DEFAULT_LABEL_THRESHOLD if threshold is None else threshold
+    return fc.label_identity(source, result, tuple(bbox), threshold=th,
+                             channel_tolerance=channel_tolerance,
+                             trace_id=trace_id)
+
+
+def framecheck_text(expected: str, observed: str,
+                    trace_id: str | None = None) -> dict:
+    """Text match judgement between expected and observed (OCR) text."""
+    return loader.framecheck().compare_text(expected, observed,
+                                            trace_id=trace_id)
+
+
+def framecheck_ocr(image: str, expected: str | None = None,
+                   lang: str | None = None,
+                   trace_id: str | None = None) -> dict:
+    """External tesseract OCR (available:false when tesseract is missing)."""
+    fc = loader.framecheck()
+    out = fc.ocr_image(image, lang=lang, trace_id=trace_id)
+    if expected is not None and out.get("available") and out.get("text") is not None:
+        out = {**out,
+               "text_compare": fc.compare_text(expected, out["text"],
+                                               trace_id=trace_id)}
+    return out
+
+
+def framecheck_drift(source: str, result: str, threshold: float | None = None,
+                     trace_id: str | None = None) -> dict:
+    """Mean-colour drift between two images (upscale inspection)."""
+    fc = loader.framecheck()
+    th = fc.DEFAULT_DRIFT_THRESHOLD if threshold is None else threshold
+    return fc.color_drift(source, result, threshold=th, trace_id=trace_id)
+
+
+def framecheck_contact(image: str, colour_a: str, colour_b: str,
+                       tolerance: int | None = None,
+                       contact_threshold_px: float | None = None,
+                       expect_contact: bool = True,
+                       max_mask_share: float | None = None,
+                       trace_id: str | None = None) -> dict:
+    """Colour-mask contact proxy (human_review when a mask is missing)."""
+    fc = loader.framecheck()
+    return fc.blade_contact(
+        image, colour_a, colour_b,
+        tolerance=(fc.DEFAULT_MASK_TOLERANCE if tolerance is None
+                   else tolerance),
+        contact_threshold_px=(fc.DEFAULT_CONTACT_THRESHOLD_PX
+                              if contact_threshold_px is None
+                              else contact_threshold_px),
+        expect_contact=expect_contact,
+        max_mask_share=(fc.DEFAULT_MAX_MASK_SHARE if max_mask_share is None
+                        else max_mask_share),
+        trace_id=trace_id,
+    )
+
+
+def framecheck_penetration(image: str, attack_colour: str, torso_bbox: list,
+                           tolerance: int | None = None,
+                           allowed_depth_px: float = 0.0,
+                           max_mask_share: float | None = None,
+                           trace_id: str | None = None) -> dict:
+    """Attack-colour intrusion into a declared torso bbox (proxy)."""
+    fc = loader.framecheck()
+    return fc.penetration_proxy(
+        image, attack_colour, tuple(torso_bbox),
+        tolerance=(fc.DEFAULT_MASK_TOLERANCE if tolerance is None
+                   else tolerance),
+        allowed_depth_px=allowed_depth_px,
+        max_mask_share=(fc.DEFAULT_MAX_MASK_SHARE if max_mask_share is None
+                        else max_mask_share),
+        trace_id=trace_id,
+    )
+
+
+def framecheck_formation(image: str, slots, occupant_colour: str | None = None,
+                         background_colour: str | None = None,
+                         tolerance: int | None = None,
+                         slot_radius_px: float | None = None,
+                         expected_count: int | None = None,
+                         centroid_tolerance_px: float | None = None,
+                         max_mask_share: float | None = None,
+                         trace_id: str | None = None) -> dict:
+    """Per-slot occupancy of declared formation slots (proxy)."""
+    fc = loader.framecheck()
+    return fc.formation_proxy(
+        image, slots,
+        occupant_colour=occupant_colour,
+        background_colour=background_colour,
+        tolerance=(fc.DEFAULT_MASK_TOLERANCE if tolerance is None
+                   else tolerance),
+        slot_radius_px=(fc.DEFAULT_SLOT_RADIUS_PX if slot_radius_px is None
+                        else slot_radius_px),
+        expected_count=expected_count,
+        centroid_tolerance_px=centroid_tolerance_px,
+        max_mask_share=(fc.DEFAULT_MAX_MASK_SHARE if max_mask_share is None
+                        else max_mask_share),
+        trace_id=trace_id,
+    )
+
+
+def framecheck_motion(image: str, spec: dict,
+                      trace_id: str | None = None) -> dict:
+    """Run any combination of contact/penetration/formation from one spec."""
+    return loader.framecheck().motion_check(image, spec, trace_id=trace_id)
+
+
+def framecheck_video_time(frames: list, fps: float = 24.0,
+                          track_colour: str | None = None,
+                          contact_colours: list | None = None,
+                          torso_bbox: list | None = None,
+                          attack_colour: str | None = None,
+                          flicker_threshold: float | None = None,
+                          drift_threshold: float | None = None,
+                          trace_id: str | None = None) -> dict:
+    """Time-axis proxies over an ordered frame sequence (flicker/drift/...)."""
+    vc = loader.framecheck_video()
+    kwargs = {}
+    if track_colour is not None:
+        kwargs["track_colour"] = track_colour
+    if contact_colours is not None:
+        kwargs["contact_colours"] = list(contact_colours)
+    if torso_bbox is not None:
+        kwargs["torso_bbox"] = tuple(torso_bbox)
+    if attack_colour is not None:
+        kwargs["attack_colour"] = attack_colour
+    return vc.video_time_check(
+        frames, fps=fps,
+        flicker_threshold=(25.0 if flicker_threshold is None
+                           else flicker_threshold),
+        drift_threshold=(30.0 if drift_threshold is None
+                         else drift_threshold),
+        trace_id=trace_id, **kwargs,
+    )
+
+
+# =====================================================================
+# skills index tools
+# =====================================================================
+
+def skills_index(pack: str | None = None, query: str | None = None) -> dict:
+    """Index the 56 SKILL.md files across the 7 skill packs."""
+    return _skills.skills_index(pack=pack, query=query)
+
+
+def skill_get(skill_id: str | None = None, pack: str | None = None,
+              skill: str | None = None,
+              include_content: bool = True) -> dict:
+    """Fetch one skill's metadata and full SKILL.md text."""
+    return _skills.skill_get(skill_id=skill_id, pack=pack, skill=skill,
+                             include_content=include_content)
+
+
+# =====================================================================
+# Flow front-end: prepare_shot
+# =====================================================================
+
+def prepare_shot(declaration: dict | None = None,
+                 stillframe_dsl: str | None = None,
+                 beat: str | None = None,
+                 shot: str | None = None,
+                 dsl_slug: str | None = None,
+                 trace_id: str | None = None,
+                 timeline: dict | None = None,
+                 character_lock: dict | None = None,
+                 skeleton: dict | None = None,
+                 negative: list[str] | None = None,
+                 metadata: dict | None = None,
+                 skill_packs: dict | None = None,
+                 review_checks: dict | None = None) -> dict:
+    """Prepare one shot for the Flow generation step (Flow stays outside).
+
+    Inputs
+      declaration    choreo prompt_compile declaration dict (character_weights,
+                     facs, palette, timing, performance, negative, ...)
+      stillframe_dsl  stillframe DSL text (the image spec)
+      timeline       choreo timeline-spec dict (merged into declaration)
+      beat/shot/dsl_slug  trace/1 slug parts (used when trace_id is absent)
+      trace_id       explicit trace/1 chain; wins over the slug parts
+      character_lock / skeleton / negative / metadata  passed to stillgen
+      skill_packs    override the auto repo commit pins (default: all 12)
+      review_checks  extra Framecheck checks to embed in review_spec["checks"]
+                     (contact/penetration/formation/motion/label/drift/video_time)
+
+    Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
+    dimensions, review_spec (hand straight to review_output), Canvaslint
+    verdict with trace/1 fields, and every stage's output.
+    """
+    if declaration is None and timeline is None and not (
+            stillframe_dsl and str(stillframe_dsl).strip()):
+        raise ValueError(
+            "prepare_shot needs at least one of: stillframe_dsl, declaration, timeline")
+
+    tid = build_trace_id(trace_id=trace_id, beat=beat, shot=shot, dsl=dsl_slug)
+
+    if skill_packs is None:
+        pins = loader.repo_pins()
+        missing_pins = loader.missing_pins(pins)
+    else:
+        pins = {str(k): str(v).lower() for k, v in dict(skill_packs).items()}
+        missing_pins = []
+
+    # ----- choreo: compile_prompt (+ timeline_compile when timeline is given)
+    choreo_result = None
+    timeline_result = None
+    if declaration is not None or timeline is not None:
+        decl = dict(declaration or {})
+        if timeline is not None:
+            decl["timeline"] = timeline
+        if tid is not None:
+            decl["trace_id"] = tid
+        choreo_result = motion_prompt_compile(decl)
+        timeline_result = choreo_result.get("timeline_compile")
+
+    # ----- stillframe + stillgen + Canvaslint
+    sf_eval = sf_check = sf_palette = None
+    sg = None
+    lint = None
+    if stillframe_dsl is not None and str(stillframe_dsl).strip():
+        sf_eval = stillframe_evaluate(stillframe_dsl)
+        sf_check = stillframe_check(stillframe_dsl)
+        sf_palette = stillframe_palette(stillframe_dsl)
+        sg = stillgen_compile(
+            stillframe_dsl, character_lock=character_lock,
+            skeleton=skeleton, negative=negative, trace_id=tid,
+            metadata=metadata, skill_packs=pins,
+        )
+        lint = sg["canvaslint"]
+
+    # ----- Flow prompt assembly (stillgen fragments first, then choreo)
+    request = sg["request"] if sg else {}
+    sg_fragments = list(request.get("prompt_fragments") or [])
+    ch_fragments = list((choreo_result or {}).get("prompt_fragments") or [])
+    fragments: list[str] = []
+    for frag in sg_fragments + ch_fragments:
+        if isinstance(frag, str) and frag.strip() and frag not in fragments:
+            fragments.append(frag.strip())
+    prompt = ", ".join(fragments)
+
+    neg: list[str] = []
+    for item in list(request.get("negative") or []) + list(
+            (declaration or {}).get("negative") or []):
+        if isinstance(item, str) and item.strip() and item not in neg:
+            neg.append(item.strip())
+
+    palette = sf_palette if sf_palette is not None else list(
+        (declaration or {}).get("palette") or [])
+    review_spec = copy.deepcopy(sg["framecheck_spec"]) if sg else None
+    dimensions = None
+    if review_spec and review_spec.get("dimensions"):
+        dimensions = dict(review_spec["dimensions"])
+    elif request.get("dimensions"):
+        dimensions = dict(request["dimensions"])
+    if review_spec is not None and review_checks:
+        checks = dict(review_spec.get("checks") or {})
+        checks.update(review_checks)
+        review_spec["checks"] = checks
+        if tid is not None and not review_spec.get("trace_id"):
+            review_spec["trace_id"] = tid
+
+    stage_passed: dict[str, bool] = {}
+    if sf_eval is not None:
+        stage_passed["stillframe"] = bool(sf_eval.get("passed"))
+    if sg is not None:
+        stage_passed["stillgen"] = bool(sg["validate"].get("passed"))
+        stage_passed["canvaslint"] = bool(lint.get("passed"))
+    if timeline_result is not None:
+        stage_passed["timeline_compile"] = bool(
+            timeline_result.get("passed"))
+    passed = all(stage_passed.values()) if stage_passed else True
+
+    # ----- human_review / boundary notes (front-end side)
+    hr_items: list[dict] = []
+    for stage_name, verdict in (("stillframe", sf_eval),
+                                ("stillgen", sg["validate"] if sg else None),
+                                ("canvaslint", lint)):
+        if not verdict:
+            continue
+        warnings = verdict.get("warnings") or []
+        if warnings:
+            rules = []
+            for w in warnings:
+                rule = w.get("rule") if isinstance(w, dict) else str(w)
+                if rule and rule not in rules:
+                    rules.append(rule)
+            hr_items.append({
+                "check": stage_name,
+                "reason": f"{len(warnings)} warning(s): {', '.join(rules)}",
+            })
+    if timeline_result is not None and timeline_result.get("warnings"):
+        hr_items.append({
+            "check": "timeline_compile",
+            "reason": f"{len(timeline_result['warnings'])} warning(s)",
+        })
+
+    trace = {
+        "trace_schema": "trace/1",
+        "trace_id": tid,
+        "content_hash": lint.get("content_hash") if lint else None,
+        "skill_packs": pins,
+        "skill_packs_missing": missing_pins,
+    }
+
+    return {
+        "schema": "shot-pack/1",
+        "tool": "film-pipeline",
+        "passed": passed,
+        "stage_passed": stage_passed,
+        "trace": trace,
+        "trace_id": tid,
+        "flow": {
+            "prompt": prompt,
+            "prompt_fragments": fragments,
+            "negative": neg,
+            "palette": palette,
+            "dimensions": dimensions,
+            "references": list(request.get("references") or []),
+            "conditions": list(request.get("conditions") or []),
+        },
+        "review_spec": review_spec,
+        "canvaslint": lint,
+        "declarations": {
+            "canvaslint_text": sg["canvaslint_text"] if sg else None,
+            "framecheck_spec": review_spec,
+        },
+        "stages": {
+            "stillframe": ({"evaluate": sf_eval, "check": sf_check,
+                            "palette": sf_palette} if sf_eval else None),
+            "stillgen": ({
+                "validate": sg["validate"],
+                "request": sg["request"],
+                "parse_unsupported": sg["parse_unsupported"],
+            } if sg else None),
+            "choreo": choreo_result,
+            "timeline": timeline_result,
+        },
+        "human_review": {
+            "required": bool(hr_items) or not passed,
+            "items": hr_items,
+            "always_human": list(_HUMAN_REVIEW_ALWAYS),
+        },
+        "limit": ("declaration completeness + compiled prompt only; Flow/model "
+                  "compliance is not guaranteed and is not measured here"),
+    }
+
+
+# =====================================================================
+# Flow back-end: review_output
+# =====================================================================
+
+_SINGLE_FRAME_CHECKS = {"contact", "penetration", "formation", "motion",
+                        "label", "drift"}
+_KNOWN_REVIEW_CHECKS = {"palette", "dimensions", "video_time"} | _SINGLE_FRAME_CHECKS
+
+
+def review_output(frames, spec: dict | None = None,
+                  trace_id: str | None = None,
+                  extra_checks: dict | None = None) -> dict:
+    """Review generated frame(s) against a shot pack's review spec.
+
+    ``frames``  one image path or a list of frame paths (ordered, for
+                video_time checks).
+    ``spec``    the ``review_spec`` returned by prepare_shot (declared_palette,
+                dimensions, optional checks dict) or any equivalent dict.
+    ``trace_id`` wins over spec["trace_id"]; echoed into every Framecheck
+                result (trace_schema trace/1).
+    ``extra_checks`` merged over spec["checks"] (contact/penetration/
+                formation/motion/label/drift/video_time configs).
+
+    Returns review-output/1:
+      checks       per-check Framecheck results (verdict/1)
+      passed       True only when every check passed and nothing needs eyes
+      verdict      "pass" | "review_failed" | "human_review"
+      human_review {"required", "items": [...], "always_human": [...]}
+      suggestions  Framecheck inverse_suggestions (directional edit hints)
+    """
+    if isinstance(frames, (str, Path)):
+        frame_list = [str(frames)]
+    elif isinstance(frames, (list, tuple)):
+        if not frames:
+            raise ValueError("frames list is empty")
+        frame_list = [str(f) for f in frames]
+    else:
+        raise TypeError("frames must be an image path or a list of image paths")
+    for path in frame_list:
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"frame not found: {path}")
+
+    spec = dict(spec or {})
+    tid = trace_id if trace_id is not None else spec.get("trace_id")
+
+    checks_cfg: dict = {}
+    if isinstance(spec.get("checks"), dict):
+        checks_cfg.update(spec["checks"])
+    if extra_checks:
+        checks_cfg.update(extra_checks)
+
+    primary = frame_list[0]
+    results: dict[str, dict] = {}
+    skipped: list[dict] = []
+
+    # ----- dimensions
+    dims = spec.get("dimensions") if isinstance(spec.get("dimensions"), dict) else {}
+    dim_cfg = (checks_cfg.get("dimensions")
+               if isinstance(checks_cfg.get("dimensions"), dict) else {})
+    width = dim_cfg.get("width", dims.get("width"))
+    height = dim_cfg.get("height", dims.get("height"))
+    aspect = dim_cfg.get("aspect")
+    results["dimensions"] = framecheck_dimensions(
+        primary, width=width, height=height, aspect=aspect,
+        aspect_tolerance=dim_cfg.get("aspect_tolerance"), trace_id=tid)
+
+    # ----- palette (declared check, or measurement only)
+    declared_palette = spec.get("declared_palette")
+    pal_cfg = (checks_cfg.get("palette")
+               if isinstance(checks_cfg.get("palette"), dict) else {})
+    if isinstance(declared_palette, list) and declared_palette:
+        results["palette"] = framecheck_palette(
+            primary, declared=declared_palette,
+            tolerance=pal_cfg.get("tolerance"), bits=pal_cfg.get("bits"),
+            top_n=pal_cfg.get("top_n", 8), trace_id=tid)
+    else:
+        results["palette"] = framecheck_palette(
+            primary, declared=None, top_n=pal_cfg.get("top_n", 8),
+            trace_id=tid)
+
+    # ----- single-frame proxies / extra checks
+    if "contact" in checks_cfg:
+        cfg = dict(checks_cfg["contact"] or {})
+        cfg.setdefault("trace_id", tid)
+        results["contact"] = framecheck_contact(primary, **cfg)
+    if "penetration" in checks_cfg:
+        cfg = dict(checks_cfg["penetration"] or {})
+        cfg.setdefault("trace_id", tid)
+        results["penetration"] = framecheck_penetration(primary, **cfg)
+    if "formation" in checks_cfg:
+        cfg = dict(checks_cfg["formation"] or {})
+        cfg.setdefault("trace_id", tid)
+        results["formation"] = framecheck_formation(primary, **cfg)
+    if "motion" in checks_cfg:
+        results["motion"] = framecheck_motion(
+            primary, checks_cfg["motion"] or {}, trace_id=tid)
+    if "label" in checks_cfg:
+        cfg = dict(checks_cfg["label"] or {})
+        source = cfg.pop("source")
+        bbox = cfg.pop("bbox")
+        cfg.setdefault("trace_id", tid)
+        results["label"] = framecheck_label(source, primary, bbox, **cfg)
+    if "drift" in checks_cfg:
+        cfg = dict(checks_cfg["drift"] or {})
+        source = cfg.pop("source")
+        cfg.setdefault("trace_id", tid)
+        results["drift"] = framecheck_drift(source, primary, **cfg)
+
+    # ----- video_time (needs >= 2 frames)
+    if "video_time" in checks_cfg:
+        vt_cfg = checks_cfg["video_time"]
+        if len(frame_list) >= 2:
+            vt_cfg = dict(vt_cfg) if isinstance(vt_cfg, dict) else {}
+            fps = vt_cfg.pop("fps", 24)
+            vt_cfg.setdefault("trace_id", tid)
+            results["video_time"] = framecheck_video_time(
+                frame_list, fps=fps, **vt_cfg)
+        else:
+            skipped.append({
+                "check": "video_time",
+                "reason": "video_time needs >= 2 frames; only 1 given",
+            })
+
+    for key in checks_cfg:
+        if key not in _KNOWN_REVIEW_CHECKS:
+            skipped.append({"check": str(key),
+                            "reason": "unknown check key; not run"})
+
+    # ----- aggregate
+    failed: list[dict] = []
+    human_items: list[dict] = []
+    for name, res in results.items():
+        verdict = res.get("verdict")
+        if verdict == "human_review":
+            human_items.append({
+                "check": name,
+                "reason": res.get("human_review_reason")
+                          or "measurement not possible; a human must look first",
+            })
+        elif res.get("passed") is False:
+            failed.append({"check": name, "verdict": verdict})
+    for item in skipped:
+        human_items.append(item)
+
+    if human_items:
+        top_verdict = "human_review"
+    elif failed:
+        top_verdict = "review_failed"
+    else:
+        top_verdict = "pass"
+    passed = not human_items and not failed
+
+    # ----- inverse suggestions (directional only)
+    suggestions = None
+    vc = loader.framecheck_video()
+    pal_res = results.get("palette") or {}
+    declared_obs = (pal_res.get("declared_palette")
+                    if isinstance(pal_res.get("declared_palette"), list) else None)
+    observed = (pal_res.get("observed_top_colours")
+                if isinstance(pal_res.get("observed_top_colours"), list) else None)
+    sugg_result: dict = {}
+    for name in ("video_time", "contact", "penetration", "formation", "motion"):
+        res = results.get(name)
+        if isinstance(res, dict):
+            for key in ("flicker_frames", "penetration_frames",
+                        "contact_frames"):
+                if key in res and key not in sugg_result:
+                    sugg_result[key] = res[key]
+    if declared_obs and observed:
+        suggestions = vc.inverse_suggestions(
+            sugg_result,
+            declared_palette=[{"hex": e.get("hex"),
+                               "share": e.get("share")} for e in declared_obs],
+            observed_palette=[{"hex": e.get("hex"),
+                               "share": e.get("share")} for e in observed],
+        )
+    elif any(k in sugg_result for k in
+             ("flicker_frames", "penetration_frames", "contact_frames")):
+        suggestions = vc.inverse_suggestions(sugg_result)
+
+    out = {
+        "schema": "review-output/1",
+        "tool": "film-pipeline",
+        "passed": passed,
+        "verdict": top_verdict,
+        "frames": frame_list,
+        "checks": results,
+        "failed_checks": failed,
+        "skipped": skipped,
+        "human_review": {
+            "required": bool(human_items),
+            "items": human_items,
+            "always_human": list(_HUMAN_REVIEW_ALWAYS),
+        },
+        "suggestions": suggestions,
+        "limit": ("framecheck measures only the measurable pixel parts; a pass "
+                  "is not a judgement on model compliance, mood or aesthetics"),
+    }
+    if tid is not None:
+        out["trace_id"] = tid
+        out["trace_schema"] = "trace/1"
+    return out

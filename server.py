@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""film-pipeline MCP server (stdio) — thin MCP surface over pipeline.py.
+
+Run:  python3 server.py     (needs ``pip install -r requirements.txt``)
+
+Tools return structured JSON: every tool is annotated ``-> dict[str, object]``
+so the MCP SDK emits an ``outputSchema`` and ``structuredContent`` alongside
+the JSON text block.  The 7 skill packs (56 SKILL.md files) are exposed as
+``skill://...`` resources, plus two diagnostic resources:
+
+    skill://index                     skills_index() JSON
+    skill://{pack}/{skill}            raw SKILL.md markdown
+    film-pipeline://repos             repo paths + commit pins (trace/1)
+
+Every function delegates to pipeline.py; no orchestration logic lives here.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from mcp.server.mcpserver import MCPServer  # noqa: E402
+
+import loader  # noqa: E402
+import pipeline as P  # noqa: E402
+
+INSTRUCTIONS = (
+    "film-pipeline ties 12 video-skill repos behind one MCP server. "
+    "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
+    "and/or a choreo declaration -> returns the Flow prompt, palette and a "
+    "review_spec. Flow itself stays outside (generate there). Flow back-end: "
+    "call review_output with generated frame path(s) and that review_spec -> "
+    "Framecheck measurements + human_review. trace/1: trace_id "
+    "(beat>shot>dsl>frame>check), content_hash (Canvaslint), skill_packs "
+    "(repo@40-hex commits). Everything is declaration/measurement only: model "
+    "compliance, mood and aesthetics are human_review, and there is no "
+    "automatic regeneration loop."
+)
+
+mcp = MCPServer("film-pipeline", instructions=INSTRUCTIONS)
+
+
+# =====================================================================
+# Orchestration tools (Flow front / back)
+# =====================================================================
+
+@mcp.tool()
+def prepare_shot(declaration: dict | None = None,
+                 stillframe_dsl: str | None = None,
+                 beat: str | None = None,
+                 shot: str | None = None,
+                 dsl_slug: str | None = None,
+                 trace_id: str | None = None,
+                 timeline: dict | None = None,
+                 character_lock: dict | None = None,
+                 skeleton: dict | None = None,
+                 negative: list[str] | None = None,
+                 metadata: dict | None = None,
+                 skill_packs: dict | None = None,
+                 review_checks: dict | None = None) -> dict[str, object]:
+    """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
+
+    Runs choreo compile_prompt/timeline_compile, Stillframe evaluate, stillgen
+    compile, and Canvaslint (trace_id, content_hash, skill_packs) together.
+    Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
+    review_spec (pass straight to review_output), canvaslint verdict, trace.
+    """
+    return P.prepare_shot(
+        declaration=declaration, stillframe_dsl=stillframe_dsl,
+        beat=beat, shot=shot, dsl_slug=dsl_slug, trace_id=trace_id,
+        timeline=timeline, character_lock=character_lock, skeleton=skeleton,
+        negative=negative, metadata=metadata, skill_packs=skill_packs,
+        review_checks=review_checks,
+    )
+
+
+@mcp.tool()
+def review_output(frames: list[str] | str, spec: dict | None = None,
+                  trace_id: str | None = None,
+                  extra_checks: dict | None = None) -> dict[str, object]:
+    """Flow back-end: generated frame(s) + review spec -> Framecheck + human_review.
+
+    frames: one image path or an ordered list of frame paths. spec: the
+    review_spec from prepare_shot (declared_palette, dimensions, checks).
+    Returns review-output/1: per-check Framecheck verdicts, passed/verdict,
+    human_review items, and directional inverse suggestions.
+    """
+    return P.review_output(frames, spec=spec, trace_id=trace_id,
+                           extra_checks=extra_checks)
+
+
+# =====================================================================
+# Skills index tools
+# =====================================================================
+
+@mcp.tool()
+def skills_index(pack: str | None = None,
+                 query: str | None = None) -> dict[str, object]:
+    """Index the 56 SKILL.md files across the 7 skill packs (optional filter)."""
+    return P.skills_index(pack=pack, query=query)
+
+
+@mcp.tool()
+def skill_get(skill_id: str | None = None, pack: str | None = None,
+              skill: str | None = None,
+              include_content: bool = True) -> dict[str, object]:
+    """Fetch one skill by id '<pack>/<skill>' (or pack+skill). Full text included."""
+    return P.skill_get(skill_id=skill_id, pack=pack, skill=skill,
+                       include_content=include_content)
+
+
+# =====================================================================
+# Canvaslint tools
+# =====================================================================
+
+@mcp.tool()
+def canvaslint_lint(text: str) -> dict[str, object]:
+    """Canvaslint declaration lint (verdict/1 + trace_id/content_hash/skill_packs)."""
+    return P.canvaslint_lint(text)
+
+
+@mcp.tool()
+def canvaslint_lint_file(path: str) -> dict[str, object]:
+    """Canvaslint declaration lint of a file on disk."""
+    return P.canvaslint_lint_file(path)
+
+
+@mcp.tool()
+def canvaslint_compare_ab(a: dict, b: dict) -> dict[str, object]:
+    """Canvaslint A/B check: exactly one changed variable passes."""
+    return P.canvaslint_compare_ab(a, b)
+
+
+# =====================================================================
+# Stillframe tools
+# =====================================================================
+
+@mcp.tool()
+def stillframe_check(dsl: str) -> dict[str, object]:
+    """Stillframe grammar/semantic check of an image-spec DSL (no evaluation)."""
+    return P.stillframe_check(dsl)
+
+
+@mcp.tool()
+def stillframe_evaluate(dsl: str) -> dict[str, object]:
+    """Stillframe declaration judgement (verdict/1 + palette + summary)."""
+    return P.stillframe_evaluate(dsl)
+
+
+@mcp.tool()
+def stillframe_palette(dsl: str) -> dict[str, object]:
+    """Canonical palette of a stillframe DSL: [{name?, hex?, share, colorspace}]."""
+    return {"schema": "palette/1", "tool": "film-pipeline",
+            "palette": P.stillframe_palette(dsl)}
+
+
+# =====================================================================
+# stillgen tools
+# =====================================================================
+
+@mcp.tool()
+def stillgen_compile(dsl: str | None = None,
+                     character_lock: dict | None = None,
+                     skeleton: dict | None = None,
+                     negative: list[str] | None = None,
+                     trace_id: str | None = None,
+                     metadata: dict | None = None,
+                     skill_packs: dict | None = None,
+                     style_profile: dict | None = None,
+                     style_mode: str = "fill",
+                     vector_body: dict | None = None,
+                     extraction: dict | None = None,
+                     rearrange_ops: list | None = None) -> dict[str, object]:
+    """stillframe DSL -> generation request + Canvaslint text + framecheck spec.
+
+    skill_packs defaults to the local 12 repo commit pins. metadata needs
+    model/seed/sampler/steps/guidance (missing values are reported by
+    Canvaslint, never invented).
+    """
+    return P.stillgen_compile(
+        dsl=dsl, character_lock=character_lock, skeleton=skeleton,
+        negative=negative, trace_id=trace_id, metadata=metadata,
+        skill_packs=skill_packs, style_profile=style_profile,
+        style_mode=style_mode, vector_body=vector_body,
+        extraction=extraction, rearrange_ops=rearrange_ops,
+    )
+
+
+@mcp.tool()
+def stillgen_validate(dsl: str, character_lock: dict | None = None,
+                      skeleton: dict | None = None,
+                      trace_id: str | None = None,
+                      skill_packs: dict | None = None,
+                      vector_body: dict | None = None,
+                      extraction: dict | None = None) -> dict[str, object]:
+    """stillgen whole-request declaration judgement (verdict/1)."""
+    return P.stillgen_validate(
+        dsl, character_lock=character_lock, skeleton=skeleton,
+        trace_id=trace_id, skill_packs=skill_packs, vector_body=vector_body,
+        extraction=extraction,
+    )
+
+
+@mcp.tool()
+def stillgen_extract_style(source: dict) -> dict[str, object]:
+    """stillgen extract_style: declared palette or pixel sample -> style profile."""
+    return P.stillgen_extract_style(source)
+
+
+# =====================================================================
+# choreo (motion) tools — stateful ones isolated per session_id
+# =====================================================================
+
+@mcp.tool()
+def motion_eval(dsl: str, session_id: str = "default",
+                trace_id: str | None = None) -> dict[str, object]:
+    """Run choreo DSL + lint in an isolated session; blocking errors roll back."""
+    return P.motion_eval(dsl, session_id=session_id, trace_id=trace_id)
+
+
+@mcp.tool()
+def motion_check(dsl: str) -> dict[str, object]:
+    """choreo grammar/semantic check only (no physics, no state change)."""
+    return P.motion_check(dsl)
+
+
+@mcp.tool()
+def motion_inspect(session_id: str = "default") -> dict[str, object]:
+    """Committed scene state of one session (empty true when none)."""
+    return P.motion_inspect(session_id=session_id)
+
+
+@mcp.tool()
+def motion_tx(action: str, name: str = "",
+              session_id: str = "default") -> dict[str, object]:
+    """Per-session snapshots: action=snapshot|restore|list."""
+    return P.motion_tx(action=action, name=name, session_id=session_id)
+
+
+@mcp.tool()
+def motion_export(session_id: str = "default", lens: str = "",
+                  style: str = "", passes: str = "", path: str = "",
+                  trace_id: str | None = None) -> dict[str, object]:
+    """Export committed choreo timeline JSON (lens-projected frames, optional previz)."""
+    return P.motion_export(session_id=session_id, lens=lens, style=style,
+                           passes=passes, path=path, trace_id=trace_id)
+
+
+@mcp.tool()
+def motion_prompt_compile(spec: dict) -> dict[str, object]:
+    """choreo compile_prompt: declaration dict -> visual prompt fragments + losses."""
+    return P.motion_prompt_compile(spec)
+
+
+@mcp.tool()
+def motion_timeline_compile(spec: dict) -> dict[str, object]:
+    """choreo timeline_compile: timeline-spec -> three-way compile + lint."""
+    return P.motion_timeline_compile(spec)
+
+
+@mcp.tool()
+def motion_video_extract(frames: list, specs: list, fps: float = 24.0,
+                         trace_id: str | None = None) -> dict[str, object]:
+    """choreo video_extract: frame sequence (PPM paths or pixel rows) -> vectors."""
+    return P.motion_video_extract(frames, specs, fps=fps, trace_id=trace_id)
+
+
+# =====================================================================
+# Framecheck tools
+# =====================================================================
+
+@mcp.tool()
+def framecheck_palette(image: str, declared: list | None = None,
+                       tolerance: float | None = None,
+                       bits: int | None = None, top_n: int = 8,
+                       trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck palette check against declared palette (or measurement only)."""
+    return P.framecheck_palette(image, declared=declared, tolerance=tolerance,
+                                bits=bits, top_n=top_n, trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_dimensions(image: str, width: int | None = None,
+                          height: int | None = None,
+                          aspect: str | float | None = None,
+                          aspect_tolerance: float | None = None,
+                          trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck measured width/height/aspect vs declared."""
+    return P.framecheck_dimensions(image, width=width, height=height,
+                                   aspect=aspect,
+                                   aspect_tolerance=aspect_tolerance,
+                                   trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_label(source: str, result: str, bbox: list,
+                     threshold: float | None = None,
+                     channel_tolerance: int = 0,
+                     trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck pixel identity inside a protected bbox."""
+    return P.framecheck_label(source, result, bbox, threshold=threshold,
+                              channel_tolerance=channel_tolerance,
+                              trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_text(expected: str, observed: str,
+                    trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck expected vs observed (OCR) text match."""
+    return P.framecheck_text(expected, observed, trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_ocr(image: str, expected: str | None = None,
+                   lang: str | None = None,
+                   trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck OCR via external tesseract (available false if missing)."""
+    return P.framecheck_ocr(image, expected=expected, lang=lang,
+                            trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_drift(source: str, result: str,
+                     threshold: float | None = None,
+                     trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck mean-colour drift between two images."""
+    return P.framecheck_drift(source, result, threshold=threshold,
+                              trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_contact(image: str, colour_a: str, colour_b: str,
+                       tolerance: int | None = None,
+                       contact_threshold_px: float | None = None,
+                       expect_contact: bool = True,
+                       max_mask_share: float | None = None,
+                       trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck colour-mask contact proxy (human_review if mask missing)."""
+    return P.framecheck_contact(
+        image, colour_a, colour_b, tolerance=tolerance,
+        contact_threshold_px=contact_threshold_px,
+        expect_contact=expect_contact, max_mask_share=max_mask_share,
+        trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_penetration(image: str, attack_colour: str, torso_bbox: list,
+                           tolerance: int | None = None,
+                           allowed_depth_px: float = 0.0,
+                           max_mask_share: float | None = None,
+                           trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck attack-colour intrusion into a torso bbox (proxy)."""
+    return P.framecheck_penetration(
+        image, attack_colour, torso_bbox, tolerance=tolerance,
+        allowed_depth_px=allowed_depth_px, max_mask_share=max_mask_share,
+        trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_formation(image: str, slots: list | dict,
+                         occupant_colour: str | None = None,
+                         background_colour: str | None = None,
+                         tolerance: int | None = None,
+                         slot_radius_px: float | None = None,
+                         expected_count: int | None = None,
+                         centroid_tolerance_px: float | None = None,
+                         max_mask_share: float | None = None,
+                         trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck formation-slot occupancy proxy."""
+    return P.framecheck_formation(
+        image, slots, occupant_colour=occupant_colour,
+        background_colour=background_colour, tolerance=tolerance,
+        slot_radius_px=slot_radius_px, expected_count=expected_count,
+        centroid_tolerance_px=centroid_tolerance_px,
+        max_mask_share=max_mask_share, trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_motion(image: str, spec: dict,
+                      trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck combined motion proxies (contact/penetration/formation)."""
+    return P.framecheck_motion(image, spec, trace_id=trace_id)
+
+
+@mcp.tool()
+def framecheck_video_time(frames: list, fps: float = 24.0,
+                          track_colour: str | None = None,
+                          contact_colours: list | None = None,
+                          torso_bbox: list | None = None,
+                          attack_colour: str | None = None,
+                          flicker_threshold: float | None = None,
+                          drift_threshold: float | None = None,
+                          trace_id: str | None = None) -> dict[str, object]:
+    """Framecheck time-axis proxies over an ordered frame sequence."""
+    return P.framecheck_video_time(
+        frames, fps=fps, track_colour=track_colour,
+        contact_colours=contact_colours, torso_bbox=torso_bbox,
+        attack_colour=attack_colour, flicker_threshold=flicker_threshold,
+        drift_threshold=drift_threshold, trace_id=trace_id)
+
+
+# =====================================================================
+# Repo diagnostics
+# =====================================================================
+
+@mcp.tool()
+def repo_status() -> dict[str, object]:
+    """Where the 12 repos were found, their commit pins (trace/1), loaded modules."""
+    return loader.status()
+
+
+# =====================================================================
+# Resources: skill://... and film-pipeline://repos
+# =====================================================================
+
+@mcp.resource("skill://index", name="skills-index",
+              description="Index of the 56 SKILL.md files across the 7 skill packs",
+              mime_type="application/json")
+def skill_index_resource() -> dict:
+    return P.skills_index()
+
+
+@mcp.resource("skill://{pack}/{skill}", name="skill-doc",
+              description="Raw SKILL.md markdown of one skill (e.g. skill://affectskill/facial-facs)",
+              mime_type="text/markdown")
+def skill_doc_resource(pack: str, skill: str) -> str:
+    return P.skill_get(pack=pack, skill=skill, include_content=True)["content"]
+
+
+@mcp.resource("film-pipeline://repos", name="repo-pins",
+              description="Repo checkout paths, git commit pins (trace/1 skill_packs)",
+              mime_type="application/json")
+def repo_pins_resource() -> dict:
+    return loader.status()
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
