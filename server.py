@@ -5,7 +5,7 @@ Run:  python3 server.py     (needs ``pip install -r requirements.txt``)
 
 Tools return structured JSON: every tool is annotated ``-> dict[str, object]``
 so the MCP SDK emits an ``outputSchema`` and ``structuredContent`` alongside
-the JSON text block.  The 7 skill packs (57 SKILL.md files) are exposed as
+the JSON text block.  The 7 skill packs (59 SKILL.md files) are exposed as
 ``skill://...`` resources, plus two diagnostic resources:
 
     skill://index                     skills_index() JSON
@@ -33,8 +33,12 @@ INSTRUCTIONS = (
     "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
     "and/or a choreo declaration (+ optional vector_layers: style/background/"
     "camera state declaration or preset, optional entity_time overlay "
-    "{segments?, proxies?}, optional blocking action declaration) -> returns the Flow prompt, palette "
-    "and a review_spec. Flow itself stays outside (generate there). Flow "
+    "{segments?, proxies?}, optional blocking action declaration, optional "
+    "start_frame + character_refs I2V anchor and beat_window [start_s, "
+    "end_s] effective beat) -> returns the Flow prompt, palette "
+    "and a review_spec. Flow itself stays outside (generate there). Post-edit: "
+    "post_edit_concat (alias trim_beat_clips) trims each clip's beat window, "
+    "optionally retimes it and concatenates with ffmpeg. Flow "
     "back-end: call review_output with generated frame path(s) and that "
     "review_spec -> Framecheck measurements + human_review. trace/1: trace_id "
     "(beat>shot>dsl>frame>check), content_hash (Canvaslint), skill_packs "
@@ -66,7 +70,11 @@ def prepare_shot(declaration: dict | None = None,
                  skill_packs: dict | None = None,
                  review_checks: dict | None = None,
                  entity_time: dict | None = None,
-                 blocking: dict | None = None) -> dict[str, object]:
+                 blocking: dict | None = None,
+                 start_frame: str | dict | None = None,
+                 character_refs: list | str | None = None,
+                 beat_window: list | dict | None = None,
+                 require_i2v: bool = False) -> dict[str, object]:
     """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
 
     Runs choreo compile_prompt/timeline_compile/vector-layer compile, Stillframe
@@ -85,6 +93,12 @@ def prepare_shot(declaration: dict | None = None,
     (path, t_start/t_end)} -> choreo action_blocking validate + compile
     (3/4 diagonal layout, faction contrast, unannounced-move block) and
     timeline prose scan; adds stage_passed.blocking.
+    start_frame / character_refs / beat_window / require_i2v (2026-12-20):
+    harness principles 1+3 — stillgen start frame + character sheet I2V
+    anchor (Flow Frames/Ingredients; T2V-only is not the default) and the
+    [start_s, end_s] effective beat window (1.5-3.5 s ideal) for post-edit
+    trim. Missing anchors warn by default, error with require_i2v=True;
+    adds flow.start_frame/character_refs/beat_window and i2v_anchor.
     Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
     review_spec (pass straight to review_output), canvaslint verdict, trace.
     """
@@ -95,8 +109,58 @@ def prepare_shot(declaration: dict | None = None,
         character_lock=character_lock, skeleton=skeleton,
         negative=negative, metadata=metadata, skill_packs=skill_packs,
         review_checks=review_checks, entity_time=entity_time,
-        blocking=blocking,
+        blocking=blocking, start_frame=start_frame,
+        character_refs=character_refs, beat_window=beat_window,
+        require_i2v=require_i2v,
     )
+
+
+@mcp.tool()
+def post_edit_concat(clips: list,
+                     output: str,
+                     speed: float | None = None,
+                     execute: bool = False,
+                     ffmpeg: str = "ffmpeg",
+                     overwrite: bool = False,
+                     crf: int = 18,
+                     preset: str = "veryfast",
+                     video_codec: str = "libx264",
+                     audio_codec: str = "aac",
+                     audio_bitrate: str = "192k",
+                     fps: float | None = None,
+                     include_audio: bool = True,
+                     timeout_s: int = 300) -> dict[str, object]:
+    """Post-edit beat trim + optional speed + concat (harness principle 1).
+
+    clips: ordered [{input, start_s, end_s, speed?, audio?}] (start_s/end_s
+    also as beat_window [start_s, end_s] or clip_start_s/clip_end_s from
+    choreo recommended_beat_windows).  Builds the ffmpeg trim/atrim ->
+    setpts/atempo -> concat command; execute=True runs it and probes the
+    output duration.  Returns post-edit/1.
+    """
+    return P.post_edit_concat(
+        clips, output, speed=speed, execute=execute, ffmpeg=ffmpeg,
+        overwrite=overwrite, crf=crf, preset=preset,
+        video_codec=video_codec, audio_codec=audio_codec,
+        audio_bitrate=audio_bitrate, fps=fps, include_audio=include_audio,
+        timeout_s=timeout_s)
+
+
+@mcp.tool()
+def trim_beat_clips(clips: list,
+                    output: str,
+                    speed: float | None = None,
+                    execute: bool = False,
+                    overwrite: bool = False,
+                    crf: int = 18,
+                    preset: str = "veryfast",
+                    fps: float | None = None,
+                    include_audio: bool = True) -> dict[str, object]:
+    """Alias of post_edit_concat for trimming [start_s, end_s] beat windows
+    out of each clip and concatenating them in order."""
+    return P.trim_beat_clips(
+        clips, output, speed=speed, execute=execute, overwrite=overwrite,
+        crf=crf, preset=preset, fps=fps, include_audio=include_audio)
 
 
 @mcp.tool()
@@ -122,7 +186,7 @@ def review_output(frames: list[str] | str, spec: dict | None = None,
 @mcp.tool()
 def skills_index(pack: str | None = None,
                  query: str | None = None) -> dict[str, object]:
-    """Index the 57 SKILL.md files across the 7 skill packs (optional filter)."""
+    """Index the 59 SKILL.md files across the 7 skill packs (optional filter)."""
     return P.skills_index(pack=pack, query=query)
 
 
@@ -140,15 +204,16 @@ def skill_get(skill_id: str | None = None, pack: str | None = None,
 # =====================================================================
 
 @mcp.tool()
-def canvaslint_lint(text: str) -> dict[str, object]:
-    """Canvaslint declaration lint (verdict/1 + trace_id/content_hash/skill_packs)."""
-    return P.canvaslint_lint(text)
+def canvaslint_lint(text: str, require_i2v: bool = False) -> dict[str, object]:
+    """Canvaslint declaration lint (verdict/1 + trace_id/content_hash/skill_packs).
+    require_i2v=True makes missing start_frame/character_refs I2V anchors errors."""
+    return P.canvaslint_lint(text, require_i2v=require_i2v)
 
 
 @mcp.tool()
-def canvaslint_lint_file(path: str) -> dict[str, object]:
+def canvaslint_lint_file(path: str, require_i2v: bool = False) -> dict[str, object]:
     """Canvaslint declaration lint of a file on disk."""
-    return P.canvaslint_lint_file(path)
+    return P.canvaslint_lint_file(path, require_i2v=require_i2v)
 
 
 @mcp.tool()
@@ -562,7 +627,7 @@ def repo_status() -> dict[str, object]:
 # =====================================================================
 
 @mcp.resource("skill://index", name="skills-index",
-              description="Index of the 57 SKILL.md files across the 7 skill packs",
+              description="Index of the 59 SKILL.md files across the 7 skill packs",
               mime_type="application/json")
 def skill_index_resource() -> dict:
     return P.skills_index()

@@ -36,7 +36,11 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
+import shlex
+import shutil
+import subprocess
 import threading
 from pathlib import Path
 
@@ -44,7 +48,8 @@ import loader
 import skills_index as _skills
 
 __all__ = [
-    "prepare_shot", "review_output",
+    "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
+    "normalize_beat_window",
     "skills_index", "skill_get",
     "build_trace_id", "validate_trace_id",
     "canvaslint_lint", "canvaslint_lint_file", "canvaslint_compare_ab",
@@ -121,14 +126,18 @@ def repo_pins(refresh: bool = False) -> dict[str, str]:
 # Canvaslint wrappers
 # =====================================================================
 
-def canvaslint_lint(text: str) -> dict:
-    """Declaration lint of prompt/spec text (verdict/1 + trace fields)."""
-    return loader.canvaslint().lint_text(text)
+def canvaslint_lint(text: str, require_i2v: bool = False) -> dict:
+    """Declaration lint of prompt/spec text (verdict/1 + trace fields).
+
+    ``require_i2v=True`` makes missing start_frame / character_refs I2V
+    anchors errors instead of warnings (Canvaslint 2026-12-20).
+    """
+    return loader.canvaslint().lint_text(text, require_i2v=require_i2v)
 
 
-def canvaslint_lint_file(path: str) -> dict:
+def canvaslint_lint_file(path: str, require_i2v: bool = False) -> dict:
     """Declaration lint of a file on disk."""
-    return loader.canvaslint().lint_file(path)
+    return loader.canvaslint().lint_file(path, require_i2v=require_i2v)
 
 
 def canvaslint_compare_ab(a: dict, b: dict) -> dict:
@@ -881,6 +890,522 @@ def skill_get(skill_id: str | None = None, pack: str | None = None,
 
 
 # =====================================================================
+# Beat trim & I2V anchor (2026-12-20, harness principles 1 + 3)
+# =====================================================================
+# 4-reference-video analysis: (1) trim the 1.5-3.5 s effective beat out
+# of each 8 s Flow clip and assemble in post-edit; (3) never T2V-only —
+# pin a stillgen start_frame + character_refs through Flow Frames/
+# Ingredients (I2V).  Lengths are ASSUMED starting values shared with
+# Canvaslint beat_window rules and choreo prompt_compile.
+BEAT_WINDOW_RECOMMENDED = (1.5, 3.5)
+BEAT_WINDOW_WARN_BAND = (1.0, 4.0)
+BEAT_WINDOW_HARD_BAND = (0.5, 8.0)
+I2V_GENERATION_MODES = ("i2v", "frames", "ingredients", "image_to_video",
+                        "frames_ingredients", "f_i")
+T2V_GENERATION_MODES = ("t2v", "text_to_video", "text2video", "text_only",
+                        "text-only", "t2v_only")
+_START_FRAME_KEYS = ("ref", "image", "path", "url", "prompt", "id", "file")
+
+
+def _num(value, what):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{what} must be a number")
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{what} must be a finite number")
+    return value
+
+
+def normalize_beat_window(beat_window) -> tuple[float, float]:
+    """Validate ``beat_window`` -> ``(start_s, end_s)``.
+
+    Accepts ``[start_s, end_s]`` / ``(start_s, end_s)`` or
+    ``{"start_s": a, "end_s": b}`` (also ``start``/``end``).  Raises
+    ValueError on bad shape, ``start_s < 0``, ``end_s <= start_s`` or a
+    length outside the hard 0.5-8.0 s trim range.
+    """
+    if isinstance(beat_window, dict):
+        start = beat_window.get("start_s", beat_window.get("start"))
+        end = beat_window.get("end_s", beat_window.get("end"))
+    elif isinstance(beat_window, (list, tuple)) and len(beat_window) == 2:
+        start, end = beat_window[0], beat_window[1]
+    else:
+        raise ValueError(
+            "beat_window must be [start_s, end_s] or {start_s, end_s}")
+    start = _num(start, "beat_window start_s")
+    end = _num(end, "beat_window end_s")
+    if start < 0:
+        raise ValueError(f"beat_window start_s {start:g} must be >= 0")
+    if end <= start:
+        raise ValueError(
+            f"beat_window [{start:g}, {end:g}] needs end_s > start_s")
+    dur = end - start
+    if dur < BEAT_WINDOW_HARD_BAND[0] or dur > BEAT_WINDOW_HARD_BAND[1]:
+        raise ValueError(
+            f"beat_window length {dur:.2f}s is outside the hard trim range "
+            f"{BEAT_WINDOW_HARD_BAND[0]:g}-{BEAT_WINDOW_HARD_BAND[1]:g}s "
+            f"(recommended effective beat {BEAT_WINDOW_RECOMMENDED[0]:g}-"
+            f"{BEAT_WINDOW_RECOMMENDED[1]:g}s)")
+    return start, end
+
+
+def _beat_window_meta(start: float, end: float, source: str = "declared") -> dict:
+    dur = end - start
+    return {"start_s": round(start, 3), "end_s": round(end, 3),
+            "duration_s": round(dur, 3), "source": source,
+            "in_recommended_band": bool(
+                BEAT_WINDOW_RECOMMENDED[0] <= dur <= BEAT_WINDOW_RECOMMENDED[1])}
+
+
+def _frame_ref_usable(data: dict) -> bool:
+    return any(isinstance(v, str) and v.strip()
+               for k, v in data.items() if k in _START_FRAME_KEYS)
+
+
+def _normalize_start_frame(start_frame):
+    """Validate ``start_frame`` -> path/URL string or JSON object dict."""
+    if isinstance(start_frame, dict):
+        if not _frame_ref_usable(start_frame):
+            raise ValueError(
+                "start_frame object needs a non-empty one of "
+                + ", ".join(_START_FRAME_KEYS))
+        return copy.deepcopy(start_frame)
+    if not isinstance(start_frame, str):
+        raise TypeError("start_frame must be a path/URL string or dict")
+    text = start_frame.strip()
+    if not text:
+        raise ValueError("start_frame must not be empty")
+    if text.startswith("["):
+        raise ValueError("start_frame must be one frame reference, not a list")
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"start_frame is not valid JSON: {exc}")
+        if not isinstance(data, dict) or not _frame_ref_usable(data):
+            raise ValueError(
+                "start_frame object needs a non-empty one of "
+                + ", ".join(_START_FRAME_KEYS))
+        return data
+    return text
+
+
+def _normalize_character_refs(character_refs) -> list:
+    """Validate ``character_refs`` -> non-empty list of refs."""
+    if isinstance(character_refs, str):
+        refs = [p.strip() for p in re.split(r"[,;]", character_refs)
+                if p.strip()]
+    elif isinstance(character_refs, (list, tuple)):
+        refs = list(character_refs)
+    else:
+        raise TypeError(
+            "character_refs must be a list of references (or a string)")
+    if not refs:
+        raise ValueError("character_refs needs at least one reference")
+    clean = []
+    for i, ref in enumerate(refs):
+        if isinstance(ref, str):
+            if not ref.strip():
+                raise ValueError(f"character_refs[{i}] is empty")
+            clean.append(ref.strip())
+        elif isinstance(ref, dict):
+            if not _frame_ref_usable(ref):
+                raise ValueError(
+                    f"character_refs[{i}] object needs a non-empty one of "
+                    + ", ".join(_START_FRAME_KEYS))
+            clean.append(copy.deepcopy(ref))
+        else:
+            raise ValueError(
+                f"character_refs[{i}] must be a string or object")
+    return clean
+
+
+def _i2v_anchor_report(start_frame, character_refs, beat_window_meta, *,
+                       require_i2v: bool = False,
+                       timeline_windows: list | None = None) -> dict:
+    """Build the i2v_anchor block for a prepared shot (no side effects)."""
+    in_scope = bool(require_i2v or start_frame is not None
+                    or character_refs is not None
+                    or beat_window_meta is not None)
+    warnings: list[dict] = []
+    errors: list[dict] = []
+    bw = beat_window_meta
+    if in_scope and bw is None and timeline_windows:
+        first = timeline_windows[0]
+        if isinstance(first, dict) and "clip_start_s" in first:
+            clip_start = _num(first["clip_start_s"], "clip_start_s")
+            clip_end = _num(first["clip_end_s"], "clip_end_s")
+            bw = _beat_window_meta(clip_start, clip_end,
+                                   source="timeline_recommended")
+            bw["anchor_source"] = first.get("anchor_source")
+    if in_scope:
+        sev = "error" if require_i2v else "warning"
+        if start_frame is None:
+            (errors if require_i2v else warnings).append({
+                "rule": "i2v_start_frame_missing", "severity": sev,
+                "detail": "no start_frame: T2V-only generation is not the "
+                          "default — render a stillgen start frame image and "
+                          "pin it through Flow Frames/Ingredients (I2V)"})
+        if character_refs is None:
+            (errors if require_i2v else warnings).append({
+                "rule": "i2v_character_refs_missing", "severity": sev,
+                "detail": "no character_refs: pin the character sheet / "
+                          "identity references so outfits and weapons do not "
+                          "drift between cuts"})
+        if bw is None:
+            warnings.append({
+                "rule": "beat_window_missing", "severity": "warning",
+                "detail": "no beat_window: declare [start_s, end_s] of the "
+                          f"effective beat ({BEAT_WINDOW_RECOMMENDED[0]:g}-"
+                          f"{BEAT_WINDOW_RECOMMENDED[1]:g}s) for post-edit trim"})
+        elif bw.get("source") == "declared":
+            dur = bw["duration_s"]
+            if dur < BEAT_WINDOW_WARN_BAND[0] or dur > BEAT_WINDOW_WARN_BAND[1]:
+                warnings.append({
+                    "rule": "beat_window_length", "severity": "warning",
+                    "detail": f"beat_window length {dur:.2f}s is outside the "
+                              f"{BEAT_WINDOW_WARN_BAND[0]:g}-"
+                              f"{BEAT_WINDOW_WARN_BAND[1]:g}s recommended "
+                              f"band (ideal {BEAT_WINDOW_RECOMMENDED[0]:g}-"
+                              f"{BEAT_WINDOW_RECOMMENDED[1]:g}s)"})
+    passed = not errors
+    return {
+        "required": bool(require_i2v),
+        "in_scope": in_scope,
+        "mode": "i2v" if start_frame is not None else "unpinned",
+        "start_frame": copy.deepcopy(start_frame) if start_frame is not None else None,
+        "character_refs": copy.deepcopy(character_refs),
+        "beat_window": bw,
+        "complete": bool(start_frame is not None
+                         and character_refs is not None),
+        "passed": passed,
+        "warnings": warnings,
+        "errors": errors,
+        "limit": ("declaration check only — whether Flow or the model obeys "
+                  "the start frame and character references is not measured here"),
+    }
+
+
+# ---------------------------------------------------------------------
+# Post-edit trim & concat (harness principle 1 tool)
+# ---------------------------------------------------------------------
+
+def _fmt_num(value: float) -> str:
+    text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _atempo_chain(speed: float) -> list[str]:
+    """ffmpeg atempo filters for an arbitrary speed (each 0.5-2.0)."""
+    filters: list[str] = []
+    remaining = float(speed)
+    while remaining > 2.0:
+        filters.append("atempo=2.0")
+        remaining /= 2.0
+    while remaining < 0.5:
+        filters.append("atempo=0.5")
+        remaining /= 0.5
+    if abs(remaining - 1.0) > 1e-9:
+        filters.append(f"atempo={_fmt_num(remaining)}")
+    return filters
+
+
+def _clip_window(clip: dict, idx: int) -> tuple[float, float]:
+    start_s = clip.get("start_s")
+    end_s = clip.get("end_s")
+    if start_s is None and end_s is None:
+        bw = clip.get("beat_window")
+        if isinstance(bw, dict):
+            start_s = bw.get("start_s", bw.get("clip_start_s",
+                                             bw.get("start")))
+            end_s = bw.get("end_s", bw.get("clip_end_s", bw.get("end")))
+        elif isinstance(bw, (list, tuple)) and len(bw) == 2:
+            start_s, end_s = bw[0], bw[1]
+        elif clip.get("clip_start_s") is not None or \
+                clip.get("clip_end_s") is not None:
+            start_s, end_s = clip.get("clip_start_s"), clip.get("clip_end_s")
+    if start_s is None or end_s is None:
+        raise ValueError(
+            f"clips[{idx}] needs start_s and end_s (or beat_window "
+            "[start_s, end_s])")
+    start = _num(start_s, f"clips[{idx}].start_s")
+    end = _num(end_s, f"clips[{idx}].end_s")
+    if start < 0:
+        raise ValueError(f"clips[{idx}].start_s {start:g} must be >= 0")
+    if end <= start:
+        raise ValueError(
+            f"clips[{idx}] needs end_s > start_s (got {start:g}, {end:g})")
+    return start, end
+
+
+def _normalize_post_clip(clip, idx: int, default_speed: float) -> dict:
+    if not isinstance(clip, dict):
+        raise TypeError(f"clips[{idx}] must be an object")
+    src = clip.get("input", clip.get("path", clip.get("src", clip.get("file"))))
+    if not isinstance(src, str) or not src.strip():
+        raise ValueError(
+            f"clips[{idx}] needs a non-empty input (or path/src/file)")
+    start, end = _clip_window(clip, idx)
+    sp_raw = clip.get("speed", default_speed)
+    speed = _num(sp_raw, f"clips[{idx}].speed")
+    if speed <= 0:
+        raise ValueError(f"clips[{idx}].speed must be > 0")
+    if speed < 0.25 or speed > 4.0:
+        raise ValueError(
+            f"clips[{idx}].speed {speed:g} is outside the 0.25-4.0 range")
+    audio = clip.get("audio")
+    if audio is not None and not isinstance(audio, bool):
+        raise ValueError(f"clips[{idx}].audio must be true/false if given")
+    return {"input": src.strip(), "start_s": round(start, 3),
+            "end_s": round(end, 3), "duration_s": round(end - start, 3),
+            "speed": speed, "audio": audio}
+
+
+_PROBE_CACHE: dict[tuple[str, str], object] = {}
+
+
+def _probe_has_audio(path: str, ffprobe: str) -> bool | None:
+    key = ("audio", path, ffprobe)
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]  # type: ignore[return-value]
+    result: bool | None = None
+    if Path(path).is_file() and shutil.which(ffprobe):
+        try:
+            proc = subprocess.run(
+                [ffprobe, "-v", "error", "-select_streams", "a",
+                 "-show_entries", "stream=index", "-of", "csv=p=0", path],
+                capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0:
+                result = bool(proc.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            result = None
+    _PROBE_CACHE[key] = result
+    return result
+
+
+def _probe_duration(path: str, ffprobe: str) -> float | None:
+    key = ("duration", path, ffprobe)
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]  # type: ignore[return-value]
+    result: float | None = None
+    if Path(path).is_file() and shutil.which(ffprobe):
+        try:
+            proc = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries",
+                 "format=duration", "-of",
+                 "default=nokey=1:noprint_wrappers=1", path],
+                capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0:
+                result = float(proc.stdout.strip())
+        except (OSError, subprocess.SubprocessError, ValueError):
+            result = None
+    _PROBE_CACHE[key] = result
+    return result
+
+
+def post_edit_concat(clips: list,
+                     output: str,
+                     speed: float | None = None,
+                     execute: bool = False,
+                     ffmpeg: str = "ffmpeg",
+                     ffprobe: str = "ffprobe",
+                     overwrite: bool = False,
+                     crf: int = 18,
+                     preset: str = "veryfast",
+                     video_codec: str = "libx264",
+                     audio_codec: str = "aac",
+                     audio_bitrate: str = "192k",
+                     fps: float | None = None,
+                     include_audio: bool = True,
+                     timeout_s: int = 300) -> dict:
+    """Post-edit trim + optional speed + concat (harness principle 1).
+
+    ``clips``: ordered list of ``{input, start_s, end_s, speed?, audio?}``
+    (``start_s``/``end_s`` may be replaced by ``beat_window: [start_s,
+    end_s]`` or ``clip_start_s``/``clip_end_s`` from choreo
+    ``timeline_compile.recommended_beat_windows``).  Each clip is trimmed to
+    ``[start_s, end_s]``, optionally retimed by ``speed`` (default: the
+    top-level ``speed`` or 1.0; 0.25-4.0), and concatenated in order with
+    ffmpeg ``trim/atrim -> setpts/atempo -> concat``.
+
+    ``execute=False`` (default) only builds and returns the ffmpeg command;
+    ``execute=True`` runs it and probes the output duration.  Nothing is
+    generated: this is the assembly layer after Flow clips exist.
+    """
+    if not isinstance(clips, list) or not clips:
+        raise ValueError("clips must be a non-empty list")
+    if not isinstance(output, str) or not output.strip():
+        raise ValueError("output path must be a non-empty string")
+    output = output.strip()
+    default_speed = 1.0
+    if speed is not None:
+        default_speed = _num(speed, "speed")
+        if default_speed <= 0 or default_speed < 0.25 or default_speed > 4.0:
+            raise ValueError("speed must be within 0.25-4.0")
+    if fps is not None:
+        fps = _num(fps, "fps")
+        if fps <= 0:
+            raise ValueError("fps must be > 0")
+    norm = [_normalize_post_clip(c, i, default_speed)
+            for i, c in enumerate(clips)]
+    warnings: list[dict] = []
+    for i, c in enumerate(norm):
+        dur = c["duration_s"]
+        if dur < BEAT_WINDOW_WARN_BAND[0] or dur > BEAT_WINDOW_WARN_BAND[1]:
+            warnings.append({
+                "rule": "beat_window_length", "severity": "warning",
+                "detail": f"clips[{i}] trim length {dur:.2f}s is outside the "
+                          f"{BEAT_WINDOW_WARN_BAND[0]:g}-"
+                          f"{BEAT_WINDOW_WARN_BAND[1]:g}s recommended band "
+                          f"(ideal {BEAT_WINDOW_RECOMMENDED[0]:g}-"
+                          f"{BEAT_WINDOW_RECOMMENDED[1]:g}s)"})
+
+    # ---- audio plan: probe each clip when possible
+    audio_flags: list[bool] = []
+    if include_audio:
+        for c in norm:
+            if c["audio"] is not None:
+                audio_flags.append(bool(c["audio"]))
+            else:
+                probed = _probe_has_audio(c["input"], ffprobe)
+                audio_flags.append(True if probed is None else probed)
+    with_audio = bool(include_audio and any(audio_flags))
+    if include_audio and not with_audio:
+        warnings.append({
+            "rule": "post_edit_audio_dropped", "severity": "warning",
+            "detail": "no clip has an audio stream — concatenating video only"})
+
+    # ---- filter graph
+    graph_parts: list[str] = []
+    concat_inputs: list[str] = []
+    for i, c in enumerate(norm):
+        s, e, sp = c["start_s"], c["end_s"], c["speed"]
+        if abs(sp - 1.0) < 1e-9:
+            vfilter = f"[{i}:v:0]"
+            vfilter += (f"trim=start={_fmt_num(s)}:end={_fmt_num(e)},"
+                        "setpts=PTS-STARTPTS")
+        else:
+            vfilter = (f"[{i}:v:0]trim=start={_fmt_num(s)}:end={_fmt_num(e)},"
+                       f"setpts=(PTS-STARTPTS)/{_fmt_num(sp)}")
+        if fps is not None:
+            vfilter += f",fps={_fmt_num(fps)}"
+        vfilter += f"[v{i}]"
+        graph_parts.append(vfilter)
+        trimmed = (e - s) / sp
+        c["trimmed_duration_s"] = round(trimmed, 3)
+        c["speed_applied"] = abs(sp - 1.0) >= 1e-9
+        concat_inputs.append(f"[v{i}]")
+        if with_audio:
+            if audio_flags[i]:
+                afilter = (f"[{i}:a:0]atrim=start={_fmt_num(s)}:end={_fmt_num(e)},"
+                           "asetpts=PTS-STARTPTS")
+                chain = _atempo_chain(sp)
+                if chain:
+                    afilter += "," + ",".join(chain)
+                afilter += f"[a{i}]"
+            else:
+                afilter = ("anullsrc=r=48000:cl=stereo,"
+                           f"atrim=duration={_fmt_num(trimmed)},"
+                           f"asetpts=PTS-STARTPTS[a{i}]")
+            graph_parts.append(afilter)
+            concat_inputs.append(f"[a{i}]")
+    n = len(norm)
+    if with_audio:
+        graph_parts.append("".join(concat_inputs)
+                           + f"concat=n={n}:v=1:a=1[outv][outa]")
+    else:
+        graph_parts.append("".join(concat_inputs)
+                           + f"concat=n={n}:v=1:a=0[outv]")
+    filter_complex = ";".join(graph_parts)
+
+    argv: list[str] = [ffmpeg, "-hide_banner", "-loglevel", "error",
+                       "-y" if overwrite else "-n"]
+    for c in norm:
+        argv += ["-i", c["input"]]
+    argv += ["-filter_complex", filter_complex, "-map", "[outv]"]
+    if with_audio:
+        argv += ["-map", "[outa]"]
+    argv += ["-c:v", video_codec, "-preset", str(preset), "-crf", str(crf)]
+    if with_audio:
+        argv += ["-c:a", audio_codec, "-b:a", str(audio_bitrate)]
+    else:
+        argv += ["-an"]
+    argv += ["-movflags", "+faststart", output]
+
+    total = sum(c["trimmed_duration_s"] for c in norm)
+    executed = False
+    returncode = None
+    stderr_tail = ""
+    output_duration = None
+    errors: list[dict] = []
+    passed = True
+    if execute:
+        if not shutil.which(ffmpeg):
+            errors.append({"rule": "ffmpeg_missing", "severity": "error",
+                           "detail": f"ffmpeg executable not found: {ffmpeg}"})
+            passed = False
+        else:
+            try:
+                Path(output).expanduser().parent.mkdir(parents=True,
+                                                      exist_ok=True)
+                proc = subprocess.run(argv, capture_output=True, text=True,
+                                      timeout=timeout_s)
+                returncode = proc.returncode
+                stderr_tail = (proc.stderr or "")[-2000:]
+                executed = True
+                if proc.returncode != 0:
+                    passed = False
+                    errors.append({
+                        "rule": "ffmpeg_failed", "severity": "error",
+                        "detail": f"ffmpeg exited {proc.returncode}: "
+                                  f"{stderr_tail.strip()[-400:]}"})
+                else:
+                    output_duration = _probe_duration(output, ffprobe)
+            except FileNotFoundError:
+                passed = False
+                errors.append({"rule": "ffmpeg_missing", "severity": "error",
+                               "detail": f"ffmpeg executable not found: "
+                                         f"{ffmpeg}"})
+            except (OSError, subprocess.SubprocessError) as exc:
+                passed = False
+                errors.append({"rule": "ffmpeg_failed", "severity": "error",
+                               "detail": f"ffmpeg run error: {exc}"})
+    duration_ok = None
+    if output_duration is not None:
+        duration_ok = abs(output_duration - total) <= 0.25
+    return {
+        "schema": "post-edit/1", "tool": "film-pipeline",
+        "passed": passed,
+        "clip_count": n,
+        "clips": norm,
+        "total_duration_s": round(total, 3),
+        "speed": default_speed,
+        "include_audio": with_audio,
+        "ffmpeg_command": argv,
+        "ffmpeg_command_str": " ".join(shlex.quote(a) for a in argv),
+        "execute": bool(execute), "executed": executed,
+        "output": output, "returncode": returncode,
+        "stderr_tail": stderr_tail,
+        "output_duration_s": (round(output_duration, 3)
+                              if output_duration is not None else None),
+        "duration_matches_expected": duration_ok,
+        "warnings": warnings, "errors": errors,
+        "limit": ("trim/speed/concat assembly only — declaration+command "
+                  "layer; the trimmed beat is only as clean as the source clip"),
+    }
+
+
+def trim_beat_clips(clips: list,
+                    output: str,
+                    speed: float | None = None,
+                    execute: bool = False,
+                    **kwargs) -> dict:
+    """Alias of :func:`post_edit_concat` for beat-window trims."""
+    return post_edit_concat(clips, output, speed=speed, execute=execute,
+                            **kwargs)
+
+
+# =====================================================================
 # Flow front-end: prepare_shot
 # =====================================================================
 
@@ -899,7 +1424,11 @@ def prepare_shot(declaration: dict | None = None,
                  skill_packs: dict | None = None,
                  review_checks: dict | None = None,
                  entity_time: dict | None = None,
-                 blocking: dict | None = None) -> dict:
+                 blocking: dict | None = None,
+                 start_frame: str | dict | None = None,
+                 character_refs: list | str | None = None,
+                 beat_window: list | dict | None = None,
+                 require_i2v: bool = False) -> dict:
     """Prepare one shot for the Flow generation step (Flow stays outside).
 
     Inputs
@@ -940,6 +1469,20 @@ def prepare_shot(declaration: dict | None = None,
                      segment prose with the blocking principles and compiles
                      prompt fragments), otherwise compiled through choreo
                      compile_prompt.  Adds stage_passed.blocking.
+      start_frame / character_refs / beat_window / require_i2v
+                     harness principles 1+3 (2026-12-20): start_frame is the
+                     stillgen first frame (Flow Frames/Ingredients), path/URL
+                     string or {ref, prompt} object; character_refs is one or
+                     more character sheet / identity references; beat_window is
+                     [start_s, end_s] (or {start_s, end_s}) of the effective
+                     beat to trim in post-edit (1.5-3.5 s ideal, 1.0-4.0 s
+                     warns, 0.5-8.0 s hard).  When in scope (any of them given
+                     or require_i2v=True) the result carries an i2v_anchor
+                     block, flow.start_frame/character_refs/beat_window and
+                     stage_passed.i2v_anchor — missing anchors warn by
+                     default, error with require_i2v=True.  Without a
+                     beat_window the first choreo recommended_beat_window
+                     (clip_start_s/clip_end_s) is adopted.
 
     Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
     dimensions, review_spec (hand straight to review_output), Canvaslint
@@ -947,6 +1490,16 @@ def prepare_shot(declaration: dict | None = None,
     """
     if blocking is not None and not isinstance(blocking, dict):
         raise TypeError("blocking must be a dict declaration")
+    # validate & normalize the I2V anchor / beat window inputs up front
+    sf_norm = None if start_frame is None else _normalize_start_frame(start_frame)
+    refs_norm = (None if character_refs is None
+                 else _normalize_character_refs(character_refs))
+    bw_meta = None
+    if beat_window is not None:
+        bw_start, bw_end = normalize_beat_window(beat_window)
+        bw_meta = _beat_window_meta(bw_start, bw_end, source="declared")
+    if not isinstance(require_i2v, bool):
+        raise TypeError("require_i2v must be a bool")
     if declaration is None and timeline is None and vector_layers is None \
             and entity_time is None and blocking is None and not (
                 stillframe_dsl and str(stillframe_dsl).strip()):
@@ -1151,6 +1704,16 @@ def prepare_shot(declaration: dict | None = None,
             blocking_ok = blocking_ok and bool(
                 blocking_stage["text_lint"].get("passed"))
         stage_passed["blocking"] = blocking_ok
+
+    # ----- beat trim & I2V anchor (2026-12-20, harness principles 1 + 3)
+    timeline_bw = None
+    if timeline_result is not None:
+        timeline_bw = timeline_result.get("recommended_beat_windows") or None
+    i2v_anchor = _i2v_anchor_report(
+        sf_norm, refs_norm, bw_meta, require_i2v=require_i2v,
+        timeline_windows=timeline_bw)
+    if i2v_anchor["in_scope"]:
+        stage_passed["i2v_anchor"] = bool(i2v_anchor["passed"])
     passed = all(stage_passed.values()) if stage_passed else True
 
     # ----- human_review / boundary notes (front-end side)
@@ -1200,6 +1763,16 @@ def prepare_shot(declaration: dict | None = None,
                            f"{len(block_errors)} error(s): "
                            f"{', '.join(rules_seen)}"),
             })
+    if i2v_anchor["in_scope"] and (i2v_anchor["warnings"]
+                                    or i2v_anchor["errors"]):
+        i2v_rules = [x["rule"] for x in
+                     i2v_anchor["warnings"] + i2v_anchor["errors"]]
+        hr_items.append({
+            "check": "i2v_anchor",
+            "reason": (f"{len(i2v_anchor['warnings'])} warning(s), "
+                       f"{len(i2v_anchor['errors'])} error(s): "
+                       f"{', '.join(i2v_rules)}"),
+        })
 
     trace = {
         "trace_schema": "trace/1",
@@ -1224,7 +1797,11 @@ def prepare_shot(declaration: dict | None = None,
             "dimensions": dimensions,
             "references": list(request.get("references") or []),
             "conditions": list(request.get("conditions") or []),
+            "start_frame": i2v_anchor["start_frame"],
+            "character_refs": i2v_anchor["character_refs"],
+            "beat_window": i2v_anchor["beat_window"],
         },
+        "i2v_anchor": i2v_anchor,
         "review_spec": review_spec,
         "canvaslint": lint,
         "declarations": {

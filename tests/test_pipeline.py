@@ -18,6 +18,7 @@ import functools
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -325,14 +326,14 @@ class TestSkillsIndex(unittest.TestCase):
     def test_index_counts_and_entry_shape(self):
         idx = P.skills_index()
         self.assertEqual(idx["schema"], "skills-index/1")
-        self.assertEqual(idx["count"], 57)
+        self.assertEqual(idx["count"], 59)
         expected = {"affectskill": 4, "characterskill": 4, "danceskill": 10,
-                    "directingskill": 11, "scenarioskill": 4,
+                    "directingskill": 13, "scenarioskill": 4,
                     "swordskill": 20, "worldskill": 4}
         self.assertEqual({p: info["skill_count"]
                           for p, info in idx["packs"].items()}, expected)
         self.assertEqual(sum(info["skill_count"]
-                             for info in idx["packs"].values()), 57)
+                             for info in idx["packs"].values()), 59)
         ids = set()
         with_headings = 0
         for entry in idx["skills"]:
@@ -348,10 +349,12 @@ class TestSkillsIndex(unittest.TestCase):
             ids.add(entry["id"])
         # 3 short directingskill files are bullet lists without ## headings
         self.assertGreaterEqual(with_headings, 54)
-        self.assertEqual(len(ids), 57)
+        self.assertEqual(len(ids), 59)
         self.assertIn("affectskill/facial-facs", ids)
         self.assertIn("swordskill/kendo", ids)
         self.assertIn("directingskill/timeline-spec", ids)
+        self.assertIn("directingskill/post-edit-beat-trim", ids)
+        self.assertIn("directingskill/i2v-anchor", ids)
 
     def test_pack_filter_and_query(self):
         sword = P.skills_index(pack="swordskill")
@@ -1358,6 +1361,381 @@ class TestChoreoWrappers(unittest.TestCase):
 # MCP server smoke (skipped when mcp is not installed)
 # =====================================================================
 
+# =====================================================================
+# Beat trim & I2V anchor (2026-12-20, harness principles 1 + 3)
+# =====================================================================
+
+TIMELINE_8S = {
+    "stage": "execute",
+    "segments": [{
+        "t_start": 0, "t_end": 8, "subject": "검사", "scene": "골목",
+        "motion": "칼을 휘둘러 베기", "spatial": "화면 왼쪽",
+        "camera": {"lens_mm": 35, "move": "고정"},
+        "transition": "hard_cut",
+        "speed_ramp": [{"t": 0, "rate": 1}, {"t": 4.5, "rate": 0.5}],
+    }],
+}
+
+
+def i2v_rules(result: dict) -> list[str]:
+    return [i["rule"] for i in result["issues"]
+            if i["rule"].startswith(("beat_window", "i2v_",
+                                      "generation_mode"))]
+
+
+class TestBeatTrimAndI2VAnchor(unittest.TestCase):
+    def test_legacy_prepare_shot_out_of_scope(self):
+        pack = shot_pack()
+        anchor = pack["i2v_anchor"]
+        self.assertFalse(anchor["in_scope"])
+        self.assertTrue(anchor["passed"])
+        self.assertEqual(anchor["warnings"], [])
+        self.assertEqual(anchor["errors"], [])
+        self.assertIsNone(pack["flow"]["start_frame"])
+        self.assertIsNone(pack["flow"]["character_refs"])
+        self.assertIsNone(pack["flow"]["beat_window"])
+        # legacy stage_passed shape stays unchanged (exact-key test above)
+        self.assertNotIn("i2v_anchor", pack["stage_passed"])
+
+    def test_prepare_shot_with_i2v_anchor_and_beat_window(self):
+        pack = P.prepare_shot(
+            timeline=copy.deepcopy(TIMELINE_8S),
+            start_frame="frames/s01_start.png",
+            character_refs=["sheet-minsu.png", "sheet-taeho.png"],
+            beat_window=[2.0, 4.5],
+            trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertTrue(pack["stage_passed"]["i2v_anchor"])
+        anchor = pack["i2v_anchor"]
+        self.assertTrue(anchor["in_scope"] and anchor["complete"])
+        self.assertEqual(anchor["mode"], "i2v")
+        self.assertEqual(anchor["start_frame"], "frames/s01_start.png")
+        self.assertEqual(anchor["character_refs"],
+                         ["sheet-minsu.png", "sheet-taeho.png"])
+        self.assertEqual(anchor["warnings"], [])
+        self.assertEqual(anchor["errors"], [])
+        bw = anchor["beat_window"]
+        self.assertEqual(bw["start_s"], 2.0)
+        self.assertEqual(bw["end_s"], 4.5)
+        self.assertEqual(bw["duration_s"], 2.5)
+        self.assertEqual(bw["source"], "declared")
+        self.assertTrue(bw["in_recommended_band"])
+        self.assertEqual(pack["flow"]["start_frame"], "frames/s01_start.png")
+        self.assertEqual(pack["flow"]["character_refs"],
+                         ["sheet-minsu.png", "sheet-taeho.png"])
+        self.assertEqual(pack["flow"]["beat_window"]["start_s"], 2.0)
+        self.assertNotIn("i2v_anchor",
+                         [it["check"]
+                          for it in pack["human_review"]["items"]])
+
+    def test_beat_window_adopted_from_timeline_recommended(self):
+        pack = P.prepare_shot(
+            timeline=copy.deepcopy(TIMELINE_8S),
+            start_frame="frames/s01_start.png",
+            character_refs="sheet-minsu.png",
+            trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        rec = pack["stages"]["timeline"]["recommended_beat_windows"][0]
+        self.assertEqual(rec["anchor_source"], "speed_ramp[1].t")
+        bw = pack["i2v_anchor"]["beat_window"]
+        self.assertEqual(bw["source"], "timeline_recommended")
+        self.assertEqual(bw["start_s"], rec["clip_start_s"])
+        self.assertEqual(bw["end_s"], rec["clip_end_s"])
+        self.assertTrue(bw["in_recommended_band"])
+        self.assertEqual(pack["flow"]["character_refs"], ["sheet-minsu.png"])
+
+    def test_missing_anchor_warns_by_default_and_human_review(self):
+        pack = P.prepare_shot(timeline=copy.deepcopy(TIMELINE_8S),
+                              beat_window=[1.0, 3.0], trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        self.assertTrue(pack["stage_passed"]["i2v_anchor"])
+        anchor = pack["i2v_anchor"]
+        rules = [w["rule"] for w in anchor["warnings"]]
+        self.assertIn("i2v_start_frame_missing", rules)
+        self.assertIn("i2v_character_refs_missing", rules)
+        self.assertEqual(anchor["errors"], [])
+        self.assertFalse(anchor["complete"])
+        self.assertTrue(all(w["severity"] == "warning"
+                            for w in anchor["warnings"]))
+        checks = [it["check"] for it in pack["human_review"]["items"]]
+        self.assertIn("i2v_anchor", checks)
+
+    def test_require_i2v_errors_on_missing_anchor(self):
+        pack = P.prepare_shot(timeline=copy.deepcopy(TIMELINE_8S),
+                              require_i2v=True, trace_id=TRACE_ID)
+        self.assertFalse(pack["passed"])
+        self.assertFalse(pack["stage_passed"]["i2v_anchor"])
+        errs = {e["rule"]: e["severity"]
+                for e in pack["i2v_anchor"]["errors"]}
+        self.assertEqual(errs.get("i2v_start_frame_missing"), "error")
+        self.assertEqual(errs.get("i2v_character_refs_missing"), "error")
+        warns = [w["rule"] for w in pack["i2v_anchor"]["warnings"]]
+        self.assertNotIn("beat_window_missing", warns)  # adopted from timeline
+        # without a timeline there is no derived window -> warning
+        decl_only = P.prepare_shot(
+            declaration={"character_weights": {"confidence": 0.3}},
+            start_frame="frames/s01.png", character_refs=["sheet.png"],
+            require_i2v=True, trace_id=TRACE_ID)
+        self.assertTrue(decl_only["passed"], decl_only["stage_passed"])
+        self.assertIn("beat_window_missing",
+                      [w["rule"] for w in decl_only["i2v_anchor"]["warnings"]])
+        self.assertIsNone(decl_only["i2v_anchor"]["beat_window"])
+        # complete anchors pass even when required
+        ok = P.prepare_shot(
+            timeline=copy.deepcopy(TIMELINE_8S),
+            start_frame={"ref": "frames/s01.png", "prompt": "wide"},
+            character_refs=[{"ref": "sheet.png", "role": "identity"}],
+            beat_window={"start_s": 1.5, "end_s": 3.5},
+            require_i2v=True, trace_id=TRACE_ID)
+        self.assertTrue(ok["passed"], ok["stage_passed"])
+        self.assertTrue(ok["stage_passed"]["i2v_anchor"])
+        self.assertEqual(ok["i2v_anchor"]["errors"], [])
+        self.assertEqual(ok["i2v_anchor"]["warnings"], [])
+
+    def test_beat_window_length_warning(self):
+        # 4.5 s is inside the 0.5-8.0 hard range but outside 1.0-4.0 -> warn
+        pack = P.prepare_shot(
+            timeline=copy.deepcopy(TIMELINE_8S),
+            start_frame="frames/s01.png", character_refs=["sheet.png"],
+            beat_window=[1.0, 5.5], trace_id=TRACE_ID)
+        self.assertTrue(pack["passed"], pack["stage_passed"])
+        warns = [w["rule"] for w in pack["i2v_anchor"]["warnings"]]
+        self.assertIn("beat_window_length", warns)
+        self.assertFalse(
+            pack["i2v_anchor"]["beat_window"]["in_recommended_band"])
+        self.assertEqual(pack["i2v_anchor"]["errors"], [])
+
+    def test_invalid_i2v_inputs_raise(self):
+        tl = copy.deepcopy(TIMELINE_8S)
+        for bad_bw in ([3.0, 2.0], [-1.0, 2.0], [0.0, 0.3], [0.0, 8.5],
+                       "1.5-3.5", [1.0], {"start_s": 1.0}):
+            with self.assertRaises(ValueError, msg=repr(bad_bw)):
+                P.prepare_shot(timeline=copy.deepcopy(tl),
+                               beat_window=bad_bw)
+        with self.assertRaises(ValueError):
+            P.prepare_shot(timeline=copy.deepcopy(tl),
+                           start_frame="  ")
+        with self.assertRaises(ValueError):
+            P.prepare_shot(timeline=copy.deepcopy(tl),
+                           start_frame='{"foo": "bar"}')
+        with self.assertRaises(TypeError):
+            P.prepare_shot(timeline=copy.deepcopy(tl), start_frame=123)
+        with self.assertRaises(ValueError):
+            P.prepare_shot(timeline=copy.deepcopy(tl), character_refs=[])
+        with self.assertRaises(ValueError):
+            P.prepare_shot(timeline=copy.deepcopy(tl),
+                           character_refs=[" "])
+        with self.assertRaises(TypeError):
+            P.prepare_shot(timeline=copy.deepcopy(tl),
+                           character_refs=42)
+        with self.assertRaises(TypeError):
+            P.prepare_shot(timeline=copy.deepcopy(tl), require_i2v="yes")
+
+    def test_canvaslint_i2v_rules_through_wrapper(self):
+        sha = "a" * 40
+        base = STILLGEN_ONLY_TEXT.format(sha=sha)
+        clean = P.canvaslint_lint(base)
+        self.assertTrue(clean["passed"])
+        self.assertEqual(i2v_rules(clean), [])
+        self.assertFalse(clean["i2v_anchor"]["in_scope"])
+        decl = ("beat_window: [1.5, 3.5]\n"
+                "start_frame: frames/s01.png\n"
+                'character_refs: ["sheet.png"]\n'
+                "generation_mode: i2v\n")
+        ok = P.canvaslint_lint(base + decl, require_i2v=True)
+        self.assertTrue(ok["passed"], ok["issues"])
+        self.assertEqual(i2v_rules(ok), [])
+        self.assertTrue(ok["i2v_anchor"]["complete"])
+        strict = P.canvaslint_lint(base, require_i2v=True)
+        self.assertFalse(strict["passed"])
+        self.assertIn("i2v_start_frame_missing", i2v_rules(strict))
+        t2v = P.canvaslint_lint(base + decl.replace("i2v", "t2v"))
+        self.assertFalse(t2v["passed"])
+        self.assertIn("i2v_t2v_blocked", i2v_rules(t2v))
+
+    def test_new_directingskill_skills_indexed(self):
+        idx = P.skills_index(pack="directingskill")
+        self.assertIn("post-edit-beat-trim", idx["packs"]["directingskill"]["skills"])
+        self.assertIn("i2v-anchor", idx["packs"]["directingskill"]["skills"])
+        got = P.skill_get("directingskill/i2v-anchor", include_content=False)
+        self.assertTrue(got["title"])
+        found = P.skills_index(query="beat_window")
+        ids = [e["id"] for e in found["skills"]]
+        self.assertIn("directingskill/post-edit-beat-trim", ids)
+        self.assertIn("directingskill/timeline-spec", ids)
+
+
+# =====================================================================
+# post-edit trim + concat (harness principle 1 tool)
+# =====================================================================
+
+class TestPostEditConcat(unittest.TestCase):
+    def test_command_build_without_execute(self):
+        res = P.post_edit_concat([
+            {"input": "clips/s01.mp4", "start_s": 1.5, "end_s": 3.5,
+             "speed": 1.5},
+            {"input": "clips/s02.mp4", "beat_window": [2.0, 4.0]},
+        ], "out/beat.mp4")
+        self.assertEqual(res["schema"], "post-edit/1")
+        self.assertTrue(res["passed"])
+        self.assertFalse(res["executed"])
+        self.assertEqual(res["clip_count"], 2)
+        self.assertEqual(res["clips"][0]["trimmed_duration_s"], 1.333)
+        self.assertTrue(res["clips"][0]["speed_applied"])
+        self.assertFalse(res["clips"][1]["speed_applied"])
+        self.assertEqual(res["clips"][1]["start_s"], 2.0)
+        self.assertEqual(res["clips"][1]["end_s"], 4.0)
+        self.assertAlmostEqual(res["total_duration_s"], 3.333, places=3)
+        self.assertEqual(res["warnings"], [])
+        cmd = res["ffmpeg_command"]
+        self.assertEqual(cmd[0], "ffmpeg")
+        self.assertIn("-n", cmd)
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        self.assertIn("[0:v:0]trim=start=1.5:end=3.5,setpts=(PTS-STARTPTS)/1.5[v0]",
+                      graph)
+        self.assertIn("[1:v:0]trim=start=2:end=4,setpts=PTS-STARTPTS[v1]",
+                      graph)
+        self.assertIn("[0:a:0]atrim=start=1.5:end=3.5,asetpts=PTS-STARTPTS,atempo=1.5[a0]",
+                      graph)
+        self.assertIn("[1:a:0]atrim=start=2:end=4,asetpts=PTS-STARTPTS[a1]",
+                      graph)
+        self.assertIn("[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]", graph)
+        self.assertEqual(cmd[-1], "out/beat.mp4")
+        self.assertIn("ffmpeg", res["ffmpeg_command_str"])
+        self.assertIn("out/beat.mp4", res["ffmpeg_command_str"])
+        # alias returns the same shape
+        alias = P.trim_beat_clips(
+            [{"input": "clips/s01.mp4", "start_s": 1.5, "end_s": 3.5}],
+            "out/beat.mp4", speed=2.0, overwrite=True)
+        self.assertEqual(alias["schema"], "post-edit/1")
+        self.assertIn("-y", alias["ffmpeg_command"])
+        self.assertIn("setpts=(PTS-STARTPTS)/2[v0]",
+                      alias["ffmpeg_command"][
+                          alias["ffmpeg_command"].index("-filter_complex") + 1])
+
+    def test_clip_window_from_choreo_recommended(self):
+        tl = P.motion_timeline_compile(copy.deepcopy(TIMELINE_8S))
+        rec = tl["recommended_beat_windows"][0]
+        res = P.post_edit_concat([{
+            "input": "clips/s01.mp4",
+            "clip_start_s": rec["clip_start_s"],
+            "clip_end_s": rec["clip_end_s"],
+        }], "out/beat.mp4")
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["clips"][0]["start_s"], rec["clip_start_s"])
+        self.assertEqual(res["clips"][0]["end_s"], rec["clip_end_s"])
+        self.assertEqual(res["clips"][0]["duration_s"], rec["duration_s"])
+        self.assertTrue(rec["in_recommended_band"])
+
+    def test_warning_outside_recommended_band(self):
+        res = P.post_edit_concat(
+            [{"input": "a.mp4", "start_s": 0, "end_s": 8}], "out.mp4")
+        self.assertTrue(res["passed"])
+        self.assertEqual([w["rule"] for w in res["warnings"]],
+                         ["beat_window_length"])
+        short = P.post_edit_concat(
+            [{"input": "a.mp4", "start_s": 0, "end_s": 0.5}], "out.mp4")
+        self.assertEqual([w["rule"] for w in short["warnings"]],
+                         ["beat_window_length"])
+        ideal = P.post_edit_concat(
+            [{"input": "a.mp4", "start_s": 0, "end_s": 2.5}], "out.mp4")
+        self.assertEqual(ideal["warnings"], [])
+
+    def test_validation_errors(self):
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([], "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": 2,
+                                  "end_s": 2}], "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": -1,
+                                  "end_s": 2}], "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": 0}],
+                               "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"start_s": 0, "end_s": 2}], "out.mp4")
+        with self.assertRaises(TypeError):
+            P.post_edit_concat(["a.mp4"], "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": 0,
+                                  "end_s": 2, "speed": 9}], "out.mp4")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": 0,
+                                  "end_s": 2}], "")
+        with self.assertRaises(ValueError):
+            P.post_edit_concat([{"input": "a.mp4", "start_s": 0,
+                                  "end_s": 2}], "out.mp4", speed=0)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
+                         "ffmpeg/ffprobe not installed")
+    def test_execute_real_ffmpeg_trim_speed_concat(self):
+        with tempfile.TemporaryDirectory() as td:
+            clip1 = str(Path(td) / "c1.mp4")
+            clip2 = str(Path(td) / "c2.mp4")
+            silent = str(Path(td) / "silent.mp4")
+            for path, audio in ((clip1, True), (clip2, True),
+                                (silent, False)):
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+                       "-y", "-f", "lavfi", "-i",
+                       "testsrc=size=160x90:rate=24:duration=4"]
+                if audio:
+                    cmd += ["-f", "lavfi", "-i",
+                            "sine=frequency=440:sample_rate=48000:duration=4",
+                            "-c:a", "aac", "-shortest"]
+                cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-preset", "ultrafast", path]
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+            # trim 1-2s @2x (=0.5s) + trim 0.5-1.5s (=1.0s) -> 1.5s
+            out = str(Path(td) / "beat.mp4")
+            res = P.post_edit_concat([
+                {"input": clip1, "start_s": 1.0, "end_s": 2.0,
+                 "speed": 2.0},
+                {"input": clip2, "beat_window": [0.5, 1.5]},
+            ], out, execute=True, overwrite=True)
+            self.assertTrue(res["passed"], res["errors"])
+            self.assertTrue(res["executed"])
+            self.assertEqual(res["returncode"], 0)
+            self.assertTrue(Path(out).is_file())
+            self.assertTrue(res["include_audio"])
+            self.assertAlmostEqual(res["output_duration_s"], 1.5,
+                                   delta=0.25)
+            self.assertTrue(res["duration_matches_expected"])
+            # mixed audio / silent clip -> anullsrc padding keeps concat aligned
+            out2 = str(Path(td) / "mixed.mp4")
+            res2 = P.post_edit_concat([
+                {"input": silent, "start_s": 0.5, "end_s": 2.0},
+                {"input": clip1, "start_s": 1.0, "end_s": 2.0},
+            ], out2, execute=True)
+            self.assertTrue(res2["passed"], res2["errors"])
+            graph = res2["ffmpeg_command"][
+                res2["ffmpeg_command"].index("-filter_complex") + 1]
+            self.assertIn("anullsrc=r=48000:cl=stereo", graph)
+            self.assertAlmostEqual(res2["output_duration_s"], 2.5,
+                                   delta=0.25)
+            self.assertTrue(res2["duration_matches_expected"])
+            # video-only when no clip has audio
+            res3 = P.post_edit_concat(
+                [{"input": silent, "start_s": 0.5, "end_s": 2.0}],
+                str(Path(td) / "vonly.mp4"), execute=True)
+            self.assertTrue(res3["passed"], res3["errors"])
+            self.assertFalse(res3["include_audio"])
+            self.assertEqual([w["rule"] for w in res3["warnings"]],
+                             ["post_edit_audio_dropped"])
+            self.assertAlmostEqual(res3["output_duration_s"], 1.5,
+                                   delta=0.25)
+
+    def test_execute_missing_ffmpeg_fails_cleanly(self):
+        res = P.post_edit_concat(
+            [{"input": "a.mp4", "start_s": 0, "end_s": 2}], "out.mp4",
+            execute=True, ffmpeg="no-such-ffmpeg-binary")
+        self.assertFalse(res["passed"])
+        self.assertEqual([e["rule"] for e in res["errors"]],
+                         ["ffmpeg_missing"])
+        self.assertFalse(res["executed"])
+
+
 @unittest.skipUnless(HAVE_MCP, "mcp package not installed")
 class TestMcpServer(unittest.TestCase):
     def test_server_exposes_structured_tools_and_skill_resources(self):
@@ -1378,6 +1756,7 @@ class TestMcpServer(unittest.TestCase):
                 "framecheck_dimensions", "framecheck_contact",
                 "framecheck_motion", "framecheck_video_time",
                 "framecheck_vector_layers", "framecheck_entity_time",
+                "post_edit_concat", "trim_beat_clips",
                 "repo_status",
             }
             self.assertTrue(required <= names, required - names)
@@ -1388,7 +1767,7 @@ class TestMcpServer(unittest.TestCase):
 
             idx = await mcp.call_tool("skills_index", {})
             self.assertIsNotNone(idx.structured_content)
-            self.assertEqual(idx.structured_content["count"], 57)
+            self.assertEqual(idx.structured_content["count"], 59)
 
             got = await mcp.call_tool("skill_get", {
                 "skill_id": "affectskill/facial-facs",
@@ -1440,7 +1819,7 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(shot_bl.structured_content["stage_passed"]["blocking"])
 
             res = await mcp.read_resource("skill://index")
-            self.assertEqual(json.loads(res[0].content)["count"], 57)
+            self.assertEqual(json.loads(res[0].content)["count"], 59)
             doc = await mcp.read_resource("skill://swordskill/kendo")
             self.assertTrue(doc[0].content.startswith("# kendo"))
             self.assertEqual(doc[0].mime_type, "text/markdown")
@@ -1472,6 +1851,30 @@ class TestMcpServer(unittest.TestCase):
                     shot_et.structured_content["review_spec"]["checks"]
                     ["entity_time"]["freeze"]["protagonist_colour"],
                     "#FF0000")
+
+            # beat trim & I2V anchor: prepare_shot params + post_edit tool
+            shot_i2v = await mcp.call_tool("prepare_shot", {
+                "timeline": copy.deepcopy(TIMELINE_8S),
+                "start_frame": "frames/s01_start.png",
+                "character_refs": ["sheet-minsu.png"],
+                "beat_window": [1.5, 3.5],
+                "require_i2v": True,
+                "trace_id": TRACE_ID})
+            anchor = shot_i2v.structured_content["i2v_anchor"]
+            self.assertTrue(shot_i2v.structured_content["passed"])
+            self.assertTrue(anchor["complete"] and anchor["passed"])
+            self.assertEqual(
+                shot_i2v.structured_content["flow"]["beat_window"]
+                ["duration_s"], 2.0)
+            edit = await mcp.call_tool("post_edit_concat", {
+                "clips": [{"input": "a.mp4", "start_s": 1.5,
+                           "end_s": 3.5}],
+                "output": "out/beat.mp4"})
+            self.assertTrue(edit.structured_content["passed"])
+            self.assertEqual(edit.structured_content["schema"],
+                             "post-edit/1")
+            self.assertIn("trim=start=1.5:end=3.5",
+                          edit.structured_content["ffmpeg_command_str"])
 
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             asyncio.run(run())
