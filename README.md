@@ -28,7 +28,9 @@ Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 
 | 엔진 | `stillgen` (`stillgen`) | 명세 → 생성 요청 컴파일, canvaslint 선언 export, framecheck spec export |
 | 엔진 | `canvaslint` (`Canvaslint`) | 선언 lint, `trace/1` 검증, `content_hash`, `skill_packs` |
 | 엔진 | `framecheck` (`Framecheck`) | 생성 후 픽셀 검수(팔레트·치수·마스크 프록시·video_time) |
-| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(14) · `worldskill`(4) · `danceskill`(10) · `swordskill`(21) | `SKILL.md` **61개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(14) · `worldskill`(4) · `danceskill`(10) · `swordskill`(32) | `SKILL.md` **72개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+
+`swordskill`은 2026-12-22 `32f45ee`에서 무기·맨몸 11종(일반격투 `unarmed`·검방술 `sword-shield`·창술 `polearm`·총검술 `bayonet`·사격술 `firearms`·복싱 `boxing`·태권도 `taekwondo`·우슈 `wushu`·주짓수 `bjj`·영춘권 `wing-chun`·절권도 `jeet-kune-do`)이 추가되어 21→32개로 늘었다.
 
 레포 간 import는 없다(규약 재사용). 모든 모듈은 `loader.py`가
 `importlib.util.spec_from_file_location`으로 **고유 모듈 이름**(`film_pipeline_vendor_<repo>_<module>`)으로 로드한다.
@@ -61,7 +63,7 @@ git clone https://github.com/ymchominzzo/film-pipeline-mcp.git
 cd film-pipeline-mcp
 sh scripts/clone_repos.sh           # 12개 공개 레포를 vendor/<repo>에 shallow clone (--depth 1)
 pip install -r requirements.txt     # mcp>=2.3.0, Pillow
-python3 tests/test_pipeline.py      # ALL PASS (64 tests) 확인
+python3 tests/test_pipeline.py      # ALL PASS (87 tests) 확인
 python3 server.py                   # MCP stdio 서버 (stdin/stdout JSON-RPC)
 ```
 
@@ -449,7 +451,7 @@ python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서�
 # mcp 설치 환경에서는 87개 전부 실행 (서버 도구 45개·리소스·outputSchema 스모크 포함)
 ```
 
-포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 61·필터·조회,
+포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 72·필터·조회,
 컴팩트 기본 출력(`full=True` 동치)·`fix`/`did_you_mean`·`pre_gen_check`/`post_gen_check` 2단 게이트(블랙프레임·ffprobe 길이·무음),
 Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
 `prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers·entity_time·blocking 임베드),

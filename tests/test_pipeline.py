@@ -332,14 +332,14 @@ class TestSkillsIndex(unittest.TestCase):
     def test_index_counts_and_entry_shape(self):
         idx = P.skills_index()
         self.assertEqual(idx["schema"], "skills-index/1")
-        self.assertEqual(idx["count"], 61)
+        self.assertEqual(idx["count"], 72)
         expected = {"affectskill": 4, "characterskill": 4, "danceskill": 10,
                     "directingskill": 14, "scenarioskill": 4,
-                    "swordskill": 21, "worldskill": 4}
+                    "swordskill": 32, "worldskill": 4}
         self.assertEqual({p: info["skill_count"]
                           for p, info in idx["packs"].items()}, expected)
         self.assertEqual(sum(info["skill_count"]
-                             for info in idx["packs"].values()), 61)
+                             for info in idx["packs"].values()), 72)
         ids = set()
         with_headings = 0
         for entry in idx["skills"]:
@@ -355,7 +355,7 @@ class TestSkillsIndex(unittest.TestCase):
             ids.add(entry["id"])
         # 3 short directingskill files are bullet lists without ## headings
         self.assertGreaterEqual(with_headings, 54)
-        self.assertEqual(len(ids), 61)
+        self.assertEqual(len(ids), 72)
         self.assertIn("affectskill/facial-facs", ids)
         self.assertIn("swordskill/kendo", ids)
         self.assertIn("directingskill/timeline-spec", ids)
@@ -364,8 +364,8 @@ class TestSkillsIndex(unittest.TestCase):
 
     def test_pack_filter_and_query(self):
         sword = P.skills_index(pack="swordskill")
-        self.assertEqual(sword["count"], 21)
-        self.assertEqual(sword["packs"]["swordskill"]["skill_count"], 21)
+        self.assertEqual(sword["count"], 32)
+        self.assertEqual(sword["packs"]["swordskill"]["skill_count"], 32)
         self.assertEqual(sword["packs"]["worldskill"]["skill_count"], 0)
         facs = P.skills_index(query="FACS")
         self.assertIn("affectskill/facial-facs",
@@ -2099,7 +2099,7 @@ class TestMcpServer(unittest.TestCase):
 
             idx = await mcp.call_tool("skills_index", {})
             self.assertIsNotNone(idx.structured_content)
-            self.assertEqual(idx.structured_content["count"], 61)
+            self.assertEqual(idx.structured_content["count"], 72)
 
             got = await mcp.call_tool("skill_get", {
                 "skill_id": "affectskill/facial-facs",
@@ -2163,7 +2163,7 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(shot_bl.structured_content["stage_passed"]["blocking"])
 
             res = await mcp.read_resource("skill://index")
-            self.assertEqual(json.loads(res[0].content)["count"], 61)
+            self.assertEqual(json.loads(res[0].content)["count"], 72)
             doc = await mcp.read_resource("skill://swordskill/kendo")
             self.assertTrue(doc[0].content.startswith("# kendo"))
             self.assertEqual(doc[0].mime_type, "text/markdown")
