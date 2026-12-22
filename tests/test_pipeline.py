@@ -126,10 +126,16 @@ skill_packs: stillgen@{sha}
 """
 
 
+def prepare_shot_full(*args, **kwargs):
+    """Legacy full shot-pack/1 (detail=full) — pre-2026-12-22 default shape."""
+    kwargs["full"] = True
+    return P.prepare_shot(*args, **kwargs)
+
+
 @functools.lru_cache(maxsize=1)
 def shot_pack() -> dict:
     """Full prepare_shot pack used by several tests (built once)."""
-    return P.prepare_shot(
+    return prepare_shot_full(
         declaration=DECLARATION, stillframe_dsl=EXAMPLE_DSL,
         beat="duel", shot="wide-1", dsl_slug="knight-v1",
         character_lock=LOCK, skeleton=SKELETON, negative=["blurry"],
@@ -326,14 +332,14 @@ class TestSkillsIndex(unittest.TestCase):
     def test_index_counts_and_entry_shape(self):
         idx = P.skills_index()
         self.assertEqual(idx["schema"], "skills-index/1")
-        self.assertEqual(idx["count"], 59)
+        self.assertEqual(idx["count"], 61)
         expected = {"affectskill": 4, "characterskill": 4, "danceskill": 10,
-                    "directingskill": 13, "scenarioskill": 4,
-                    "swordskill": 20, "worldskill": 4}
+                    "directingskill": 14, "scenarioskill": 4,
+                    "swordskill": 21, "worldskill": 4}
         self.assertEqual({p: info["skill_count"]
                           for p, info in idx["packs"].items()}, expected)
         self.assertEqual(sum(info["skill_count"]
-                             for info in idx["packs"].values()), 59)
+                             for info in idx["packs"].values()), 61)
         ids = set()
         with_headings = 0
         for entry in idx["skills"]:
@@ -349,7 +355,7 @@ class TestSkillsIndex(unittest.TestCase):
             ids.add(entry["id"])
         # 3 short directingskill files are bullet lists without ## headings
         self.assertGreaterEqual(with_headings, 54)
-        self.assertEqual(len(ids), 59)
+        self.assertEqual(len(ids), 61)
         self.assertIn("affectskill/facial-facs", ids)
         self.assertIn("swordskill/kendo", ids)
         self.assertIn("directingskill/timeline-spec", ids)
@@ -358,8 +364,8 @@ class TestSkillsIndex(unittest.TestCase):
 
     def test_pack_filter_and_query(self):
         sword = P.skills_index(pack="swordskill")
-        self.assertEqual(sword["count"], 20)
-        self.assertEqual(sword["packs"]["swordskill"]["skill_count"], 20)
+        self.assertEqual(sword["count"], 21)
+        self.assertEqual(sword["packs"]["swordskill"]["skill_count"], 21)
         self.assertEqual(sword["packs"]["worldskill"]["skill_count"], 0)
         facs = P.skills_index(query="FACS")
         self.assertIn("affectskill/facial-facs",
@@ -431,7 +437,7 @@ class TestStillgenToCanvaslintE2E(unittest.TestCase):
     def setUpClass(cls):
         cls.bundle = P.stillgen_compile(
             EXAMPLE_DSL, negative=["blurry"], trace_id=TRACE_ID,
-            metadata=METADATA)
+            metadata=METADATA, full=True)
 
     def test_e2e_passes_with_zero_warnings(self):
         b = self.bundle
@@ -447,7 +453,7 @@ class TestStillgenToCanvaslintE2E(unittest.TestCase):
         self.assertEqual(lint["content_hash"], b["content_hash"])
         self.assertEqual(b["content_hash"], b["stillgen_content_hash"])
         # the same text re-linted (turned into a file-like string) is clean
-        self.assertEqual(P.canvaslint_lint(b["canvaslint_text"])["issues"], [])
+        self.assertEqual(P.canvaslint_lint(b["canvaslint_text"], full=True)["issues"], [])
         # stillgen's own declaration judgement agrees
         self.assertTrue(b["validate"]["passed"])
         self.assertEqual(b["validate"]["warnings"], [])
@@ -471,7 +477,7 @@ class TestStillgenToCanvaslintE2E(unittest.TestCase):
         # skill_packs_unknown in Canvaslint. Now: zero warnings.
         sha = "a" * 40
         text = STILLGEN_ONLY_TEXT.format(sha=sha)
-        result = P.canvaslint_lint(text)
+        result = P.canvaslint_lint(text, full=True)
         self.assertTrue(result["passed"])
         self.assertEqual(result["issues"], [])
         self.assertEqual(result["warnings"], [])
@@ -557,7 +563,7 @@ class TestPrepareShot(unittest.TestCase):
         self.assertIn("stillframe", names)
 
     def test_declaration_only_shot(self):
-        pack = P.prepare_shot(declaration={"character_weights":
+        pack = prepare_shot_full(declaration={"character_weights":
                                            {"confidence": 0.2}},
                               trace_id="beat:b1>shot:s1>dsl:d1")
         self.assertTrue(pack["passed"])
@@ -568,7 +574,7 @@ class TestPrepareShot(unittest.TestCase):
         self.assertEqual(pack["stages"]["choreo"]["schema"], "prompt-compile/1")
 
     def test_missing_trace_id_warns_but_passes(self):
-        pack = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, negative=["blurry"],
+        pack = prepare_shot_full(stillframe_dsl=EXAMPLE_DSL, negative=["blurry"],
                               metadata=METADATA)
         self.assertIsNotNone(pack["canvaslint"])
         self.assertTrue(pack["canvaslint"]["passed"])
@@ -591,10 +597,10 @@ class TestPrepareShot(unittest.TestCase):
 
     def test_no_input_raises(self):
         with self.assertRaises(ValueError):
-            P.prepare_shot()
+            prepare_shot_full()
 
     def test_review_checks_are_embedded(self):
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s", dsl_slug="d",
             negative=["blurry"], metadata=METADATA,
             review_checks={"contact": {"colour_a": "#FF00FF",
@@ -609,7 +615,7 @@ class TestPrepareShot(unittest.TestCase):
         decl["proxies"] = {"subject_colour": "#FF0000",
                            "background_layers": VECTOR_BG_LAYERS,
                            "camera_direction": 1}
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             stillframe_dsl=EXAMPLE_DSL, beat="duel", shot="wide-1",
             dsl_slug="knight-v1", negative=["blurry"], metadata=METADATA,
             vector_layers={"declaration": decl,
@@ -635,7 +641,7 @@ class TestPrepareShot(unittest.TestCase):
         self.assertEqual(pack["review_spec"]["trace_id"], TRACE_ID)
 
     def test_vector_layers_preset_name_and_blocked_declaration(self):
-        pack = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
+        pack = prepare_shot_full(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
                               dsl_slug="d", negative=["blurry"],
                               metadata=METADATA, vector_layers="chase")
         self.assertTrue(pack["passed"], pack["stage_passed"])
@@ -647,7 +653,7 @@ class TestPrepareShot(unittest.TestCase):
             {"from": "camera.velocity", "to": "style.intensity", "gain": 0.8},
             {"from": "style.intensity", "to": "camera.velocity", "gain": 0.8},
         ]}
-        pack2 = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
+        pack2 = prepare_shot_full(stillframe_dsl=EXAMPLE_DSL, beat="b", shot="s",
                                dsl_slug="d", negative=["blurry"],
                                metadata=METADATA, vector_layers=bad)
         self.assertFalse(pack2["passed"])
@@ -664,7 +670,7 @@ class TestPrepareShot(unittest.TestCase):
 
 class TestEntityTime(unittest.TestCase):
     def test_timeline_entity_time_in_prepare_shot(self):
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             stillframe_dsl=EXAMPLE_DSL, beat="duel", shot="wide-1",
             dsl_slug="knight-v1", negative=["blurry"], metadata=METADATA,
             timeline=copy.deepcopy(ET_FREEZE_TIMELINE),
@@ -721,7 +727,7 @@ class TestEntityTime(unittest.TestCase):
                     {"entity": "others", "rate": 1.0,
                      "color": "full"}]}],
             "proxies": {"freeze": {"protagonist_colour": "#FF0000"}}}
-        pack = P.prepare_shot(declaration={"subject": "카페"},
+        pack = prepare_shot_full(declaration={"subject": "카페"},
                               timeline=timeline, entity_time=overlay,
                               trace_id=TRACE_ID)
         self.assertTrue(pack["passed"], pack["stage_passed"])
@@ -736,12 +742,12 @@ class TestEntityTime(unittest.TestCase):
             ["protagonist_colour"], "#FF0000")
         self.assertEqual(pack["review_spec"]["trace_id"], TRACE_ID)
         with self.assertRaises(ValueError):
-            P.prepare_shot(timeline=timeline, trace_id=TRACE_ID, entity_time={
+            prepare_shot_full(timeline=timeline, trace_id=TRACE_ID, entity_time={
                 "segments": [{"t_start": 5, "t_end": 9, "entity_time": [
                     {"entity": "others", "rate": 1.0,
                      "color": "full"}]}]})
         # entity_time-only segments become the timeline (explore default)
-        pack2 = P.prepare_shot(entity_time={"segments": [
+        pack2 = prepare_shot_full(entity_time={"segments": [
             _et_seg(0, 4, motion="protagonist 돌진", entity_time=[
                 {"entity": "protagonist", "rate": 1.5, "color": "full"},
                 {"entity": "others", "rate": 0.8, "color": "full"}])]},
@@ -753,7 +759,7 @@ class TestEntityTime(unittest.TestCase):
         # entity_time lint errors flow into stage_passed
         bad = copy.deepcopy(ET_FREEZE_TIMELINE)
         bad["segments"][1]["entity_time"][0]["rate"] = -1
-        pack3 = P.prepare_shot(timeline=bad, trace_id=TRACE_ID)
+        pack3 = prepare_shot_full(timeline=bad, trace_id=TRACE_ID)
         self.assertFalse(pack3["passed"])
         self.assertFalse(pack3["stage_passed"]["timeline_compile"])
         self.assertIn("entity_time_rate",
@@ -763,7 +769,7 @@ class TestEntityTime(unittest.TestCase):
         tl = {"stage": "execute", "segments": [
             _et_seg(2, 8, motion="protagonist가 컵을 잡음"),
             _et_seg(8, 10, motion="사람들이 다시 움직임")]}
-        pack4 = P.prepare_shot(timeline=tl, trace_id=TRACE_ID, entity_time={
+        pack4 = prepare_shot_full(timeline=tl, trace_id=TRACE_ID, entity_time={
             "segments": [
                 {"t_start": 2, "t_end": 8,
                  "entity_time": [
@@ -846,7 +852,7 @@ BLOCKING_TIMELINE = {
 
 class TestActionBlocking(unittest.TestCase):
     def test_blocking_with_timeline_in_prepare_shot(self):
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             stillframe_dsl=EXAMPLE_DSL, beat="zombie", shot="s01",
             dsl_slug="trio-v1", negative=["blurry"], metadata=METADATA,
             timeline=copy.deepcopy(BLOCKING_TIMELINE),
@@ -869,7 +875,7 @@ class TestActionBlocking(unittest.TestCase):
         self.assertNotIn("blocking", BLOCKING_TIMELINE)
 
     def test_blocking_alone_compiles_through_compile_prompt(self):
-        pack = P.prepare_shot(blocking=copy.deepcopy(BLOCKING),
+        pack = prepare_shot_full(blocking=copy.deepcopy(BLOCKING),
                               trace_id=TRACE_ID)
         self.assertTrue(pack["passed"], pack["stage_passed"])
         self.assertIn("three-quarter diagonal staging", pack["flow"]["prompt"])
@@ -879,7 +885,7 @@ class TestActionBlocking(unittest.TestCase):
     def test_bad_blocking_fails_stage_and_reports(self):
         bad = copy.deepcopy(BLOCKING)
         bad["actions"][1]["target"] = "taeho"   # ally -> ally
-        pack = P.prepare_shot(timeline=copy.deepcopy(BLOCKING_TIMELINE),
+        pack = prepare_shot_full(timeline=copy.deepcopy(BLOCKING_TIMELINE),
                               blocking=bad, trace_id=TRACE_ID)
         self.assertFalse(pack["passed"])
         self.assertFalse(pack["stage_passed"]["blocking"])
@@ -893,7 +899,7 @@ class TestActionBlocking(unittest.TestCase):
         bad["cast"][3]["silhouette"] = bad["cast"][0]["silhouette"]
         bad["cast"][0].pop("off_hand")
         bad["actions"][1].pop("off_hand")
-        pack = P.prepare_shot(blocking=bad, trace_id=TRACE_ID)
+        pack = prepare_shot_full(blocking=bad, trace_id=TRACE_ID)
         self.assertFalse(pack["passed"])
         errs = {e["rule"] for e in pack["stages"]["blocking"]["validate"]["errors"]}
         self.assertIn("blocking_faction_contrast", errs)
@@ -906,7 +912,7 @@ class TestActionBlocking(unittest.TestCase):
             "scene": "밤 도심", "motion": text, "spatial": "화면 중앙",
             "camera": {"lens_mm": 35, "move": "고정"},
             "transition": "hard_cut"}]}
-        pack = P.prepare_shot(timeline=copy.deepcopy(tl), trace_id=TRACE_ID)
+        pack = prepare_shot_full(timeline=copy.deepcopy(tl), trace_id=TRACE_ID)
         self.assertFalse(pack["passed"])
         self.assertFalse(pack["stage_passed"]["blocking"])
         rules_seen = {e["rule"] for e in
@@ -919,7 +925,7 @@ class TestActionBlocking(unittest.TestCase):
              "t_start": 0.0, "t_end": 2.0},
             {"actor": "sujin", "kind": "weave", "path": "front arc",
              "t_start": 2.0, "t_end": 4.0}])
-        pack2 = P.prepare_shot(timeline=copy.deepcopy(tl), blocking=decl,
+        pack2 = prepare_shot_full(timeline=copy.deepcopy(tl), blocking=decl,
                                trace_id=TRACE_ID)
         self.assertTrue(pack2["passed"], pack2["stage_passed"])
 
@@ -937,7 +943,7 @@ class TestActionBlocking(unittest.TestCase):
         w = {i["rule"] for i in t["warnings"]}
         self.assertIn("blocking_prompt_exaggeration", w)
         with self.assertRaises(TypeError):
-            P.prepare_shot(blocking="not a dict")
+            prepare_shot_full(blocking="not a dict")
 
 
 # =====================================================================
@@ -1398,7 +1404,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
         self.assertNotIn("i2v_anchor", pack["stage_passed"])
 
     def test_prepare_shot_with_i2v_anchor_and_beat_window(self):
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             timeline=copy.deepcopy(TIMELINE_8S),
             start_frame="frames/s01_start.png",
             character_refs=["sheet-minsu.png", "sheet-taeho.png"],
@@ -1429,7 +1435,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
                           for it in pack["human_review"]["items"]])
 
     def test_beat_window_adopted_from_timeline_recommended(self):
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             timeline=copy.deepcopy(TIMELINE_8S),
             start_frame="frames/s01_start.png",
             character_refs="sheet-minsu.png",
@@ -1445,7 +1451,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
         self.assertEqual(pack["flow"]["character_refs"], ["sheet-minsu.png"])
 
     def test_missing_anchor_warns_by_default_and_human_review(self):
-        pack = P.prepare_shot(timeline=copy.deepcopy(TIMELINE_8S),
+        pack = prepare_shot_full(timeline=copy.deepcopy(TIMELINE_8S),
                               beat_window=[1.0, 3.0], trace_id=TRACE_ID)
         self.assertTrue(pack["passed"], pack["stage_passed"])
         self.assertTrue(pack["stage_passed"]["i2v_anchor"])
@@ -1461,7 +1467,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
         self.assertIn("i2v_anchor", checks)
 
     def test_require_i2v_errors_on_missing_anchor(self):
-        pack = P.prepare_shot(timeline=copy.deepcopy(TIMELINE_8S),
+        pack = prepare_shot_full(timeline=copy.deepcopy(TIMELINE_8S),
                               require_i2v=True, trace_id=TRACE_ID)
         self.assertFalse(pack["passed"])
         self.assertFalse(pack["stage_passed"]["i2v_anchor"])
@@ -1472,7 +1478,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
         warns = [w["rule"] for w in pack["i2v_anchor"]["warnings"]]
         self.assertNotIn("beat_window_missing", warns)  # adopted from timeline
         # without a timeline there is no derived window -> warning
-        decl_only = P.prepare_shot(
+        decl_only = prepare_shot_full(
             declaration={"character_weights": {"confidence": 0.3}},
             start_frame="frames/s01.png", character_refs=["sheet.png"],
             require_i2v=True, trace_id=TRACE_ID)
@@ -1481,7 +1487,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
                       [w["rule"] for w in decl_only["i2v_anchor"]["warnings"]])
         self.assertIsNone(decl_only["i2v_anchor"]["beat_window"])
         # complete anchors pass even when required
-        ok = P.prepare_shot(
+        ok = prepare_shot_full(
             timeline=copy.deepcopy(TIMELINE_8S),
             start_frame={"ref": "frames/s01.png", "prompt": "wide"},
             character_refs=[{"ref": "sheet.png", "role": "identity"}],
@@ -1494,7 +1500,7 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
 
     def test_beat_window_length_warning(self):
         # 4.5 s is inside the 0.5-8.0 hard range but outside 1.0-4.0 -> warn
-        pack = P.prepare_shot(
+        pack = prepare_shot_full(
             timeline=copy.deepcopy(TIMELINE_8S),
             start_frame="frames/s01.png", character_refs=["sheet.png"],
             beat_window=[1.0, 5.5], trace_id=TRACE_ID)
@@ -1510,31 +1516,31 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
         for bad_bw in ([3.0, 2.0], [-1.0, 2.0], [0.0, 0.3], [0.0, 8.5],
                        "1.5-3.5", [1.0], {"start_s": 1.0}):
             with self.assertRaises(ValueError, msg=repr(bad_bw)):
-                P.prepare_shot(timeline=copy.deepcopy(tl),
+                prepare_shot_full(timeline=copy.deepcopy(tl),
                                beat_window=bad_bw)
         with self.assertRaises(ValueError):
-            P.prepare_shot(timeline=copy.deepcopy(tl),
+            prepare_shot_full(timeline=copy.deepcopy(tl),
                            start_frame="  ")
         with self.assertRaises(ValueError):
-            P.prepare_shot(timeline=copy.deepcopy(tl),
+            prepare_shot_full(timeline=copy.deepcopy(tl),
                            start_frame='{"foo": "bar"}')
         with self.assertRaises(TypeError):
-            P.prepare_shot(timeline=copy.deepcopy(tl), start_frame=123)
+            prepare_shot_full(timeline=copy.deepcopy(tl), start_frame=123)
         with self.assertRaises(ValueError):
-            P.prepare_shot(timeline=copy.deepcopy(tl), character_refs=[])
+            prepare_shot_full(timeline=copy.deepcopy(tl), character_refs=[])
         with self.assertRaises(ValueError):
-            P.prepare_shot(timeline=copy.deepcopy(tl),
+            prepare_shot_full(timeline=copy.deepcopy(tl),
                            character_refs=[" "])
         with self.assertRaises(TypeError):
-            P.prepare_shot(timeline=copy.deepcopy(tl),
+            prepare_shot_full(timeline=copy.deepcopy(tl),
                            character_refs=42)
         with self.assertRaises(TypeError):
-            P.prepare_shot(timeline=copy.deepcopy(tl), require_i2v="yes")
+            prepare_shot_full(timeline=copy.deepcopy(tl), require_i2v="yes")
 
     def test_canvaslint_i2v_rules_through_wrapper(self):
         sha = "a" * 40
         base = STILLGEN_ONLY_TEXT.format(sha=sha)
-        clean = P.canvaslint_lint(base)
+        clean = P.canvaslint_lint(base, full=True)
         self.assertTrue(clean["passed"])
         self.assertEqual(i2v_rules(clean), [])
         self.assertFalse(clean["i2v_anchor"]["in_scope"])
@@ -1542,14 +1548,14 @@ class TestBeatTrimAndI2VAnchor(unittest.TestCase):
                 "start_frame: frames/s01.png\n"
                 'character_refs: ["sheet.png"]\n'
                 "generation_mode: i2v\n")
-        ok = P.canvaslint_lint(base + decl, require_i2v=True)
+        ok = P.canvaslint_lint(base + decl, require_i2v=True, full=True)
         self.assertTrue(ok["passed"], ok["issues"])
         self.assertEqual(i2v_rules(ok), [])
         self.assertTrue(ok["i2v_anchor"]["complete"])
-        strict = P.canvaslint_lint(base, require_i2v=True)
+        strict = P.canvaslint_lint(base, require_i2v=True, full=True)
         self.assertFalse(strict["passed"])
         self.assertIn("i2v_start_frame_missing", i2v_rules(strict))
-        t2v = P.canvaslint_lint(base + decl.replace("i2v", "t2v"))
+        t2v = P.canvaslint_lint(base + decl.replace("i2v", "t2v"), full=True)
         self.assertFalse(t2v["passed"])
         self.assertIn("i2v_t2v_blocked", i2v_rules(t2v))
 
@@ -1736,6 +1742,331 @@ class TestPostEditConcat(unittest.TestCase):
         self.assertFalse(res["executed"])
 
 
+# =====================================================================
+# Compact output + 2-stage gates + fix / did-you-mean (2026-12-22)
+# =====================================================================
+
+def json_size(obj) -> int:
+    return len(json.dumps(obj, ensure_ascii=False))
+
+
+class TestCompactAndFixHints(unittest.TestCase):
+    def test_prepare_shot_compact_default_drops_stages(self):
+        full = shot_pack()
+        comp = P.prepare_shot(
+            declaration=DECLARATION, stillframe_dsl=EXAMPLE_DSL,
+            beat="duel", shot="wide-1", dsl_slug="knight-v1",
+            character_lock=LOCK, skeleton=SKELETON, negative=["blurry"],
+            metadata=METADATA)
+        self.assertEqual(comp["schema"], "shot-pack/1")
+        self.assertEqual(comp["detail"], "compact")
+        self.assertTrue(comp["passed"], comp["stage_passed"])
+        # heavy bodies omitted
+        self.assertNotIn("stages", comp)
+        self.assertNotIn("declarations", comp)
+        self.assertNotIn("skill_packs", comp["trace"])
+        self.assertEqual(comp["trace"]["skill_packs_count"], 12)
+        self.assertEqual(comp["trace"]["packs_hash"],
+                         P.packs_hash(loader.repo_pins()))
+        # core kept
+        self.assertEqual(comp["flow"]["prompt"], full["flow"]["prompt"])
+        self.assertEqual(comp["review_spec"], full["review_spec"])
+        self.assertEqual(comp["trace"]["content_hash"],
+                         full["trace"]["content_hash"])
+        self.assertEqual(comp["trace_id"], TRACE_ID)
+        self.assertEqual(comp["stage_passed"], full["stage_passed"])
+        self.assertEqual(comp["counts"]["errors"], 0)
+        self.assertGreaterEqual(comp["counts"]["warnings"], 1)
+        # the compact shot-pack is far smaller than the full one
+        self.assertLess(json_size(comp), json_size(full) * 0.25,
+                        (json_size(comp), json_size(full)))
+
+    def test_prepare_shot_full_opt_in_is_untouched(self):
+        full = P.prepare_shot(
+            declaration=DECLARATION, stillframe_dsl=EXAMPLE_DSL,
+            beat="duel", shot="wide-1", dsl_slug="knight-v1",
+            character_lock=LOCK, skeleton=SKELETON, negative=["blurry"],
+            metadata=METADATA, full=True)
+        self.assertNotIn("detail", full)
+        self.assertEqual(set(full), {
+            "schema", "tool", "passed", "stage_passed", "trace", "trace_id",
+            "flow", "i2v_anchor", "review_spec", "canvaslint",
+            "declarations", "stages", "human_review", "limit"})
+        self.assertEqual(len(full["trace"]["skill_packs"]), 12)
+        for stage in ("stillframe", "stillgen", "choreo", "timeline"):
+            self.assertIn(stage, full["stages"])
+
+    def test_compact_warnings_and_errors_carry_fix_and_stage(self):
+        comp = P.prepare_shot(
+            stillframe_dsl=EXAMPLE_DSL, beat="duel", shot="wide-1",
+            dsl_slug="knight-v1", negative=["blurry"], metadata=METADATA)
+        self.assertTrue(comp["warnings"])
+        for warn in comp["warnings"]:
+            self.assertIn("stage", warn)
+            self.assertTrue(warn.get("fix"), warn)
+        self.assertFalse(comp["passed"] is False and not comp.get("errors"))
+
+    def test_compact_vector_error_has_rule_stage_and_fix(self):
+        bad = {"couplings": [
+            {"from": "camera.velocity", "to": "style.intensity", "gain": 0.8},
+            {"from": "style.intensity", "to": "camera.velocity", "gain": 0.8},
+        ]}
+        comp = P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, beat="b",
+                              shot="s", dsl_slug="d", negative=["blurry"],
+                              metadata=METADATA, vector_layers=bad)
+        self.assertFalse(comp["passed"])
+        self.assertNotIn("stages", comp)
+        errs = comp["errors"]
+        self.assertTrue(any(e["rule"] == "coupling_cycle_divergence"
+                            and e["stage"] == "vector_layers"
+                            and e.get("fix") for e in errs), errs)
+
+    def test_canvaslint_lint_compact_and_full(self):
+        text = STILLGEN_ONLY_TEXT.format(sha="a" * 40)
+        comp = P.canvaslint_lint(text)
+        full = P.canvaslint_lint(text, full=True)
+        self.assertTrue(comp["passed"])
+        self.assertNotIn("issues", comp)
+        self.assertNotIn("lint", comp)
+        self.assertNotIn("skill_packs", comp)
+        self.assertEqual(comp["skill_packs_count"], 1)
+        self.assertEqual(comp["packs_hash"], P.packs_hash({"stillgen": "a" * 40}))
+        self.assertEqual(comp["content_hash"], full["content_hash"])
+        self.assertEqual(comp["counts"], {"errors": 0, "warnings": 0})
+        self.assertIn("issues", full)
+        self.assertIn("lint", full)
+        self.assertLess(json_size(comp), json_size(full))
+        # failing lint: only the failures stay, with fix hints
+        bad = text.replace("subject: a single cat\n", "")
+        fail = P.canvaslint_lint(bad)
+        self.assertFalse(fail["passed"])
+        self.assertTrue(fail.get("errors"))
+        self.assertTrue(all("fix" in e for e in fail["errors"]))
+        self.assertIn("five_field_missing",
+                      [e["rule"] for e in fail["errors"]])
+        warn = P.canvaslint_lint(text.replace("negative: blurry\n", ""))
+        self.assertTrue(warn["passed"])
+        self.assertEqual([w["rule"] for w in warn["warnings"]],
+                         ["negative_missing"])
+        self.assertIn("fix", warn["warnings"][0])
+
+    def test_stillgen_compile_compact_and_full(self):
+        comp = P.stillgen_compile(EXAMPLE_DSL, negative=["blurry"],
+                                  trace_id=TRACE_ID, metadata=METADATA)
+        full = P.stillgen_compile(EXAMPLE_DSL, negative=["blurry"],
+                                  trace_id=TRACE_ID, metadata=METADATA,
+                                  full=True)
+        self.assertEqual(comp["detail"], "compact")
+        self.assertTrue(comp["passed"])
+        self.assertNotIn("canvaslint_text", comp)
+        self.assertNotIn("skill_packs", comp)
+        self.assertIn("packs_hash", comp)
+        self.assertNotIn("issues", comp["canvaslint"])
+        self.assertNotIn("lint", comp["validate"])
+        self.assertIn("canvaslint_text", full)
+        self.assertEqual(len(full["skill_packs"]), 12)
+        self.assertLess(json_size(comp), json_size(full) * 0.6)
+
+    def test_packs_hash_is_order_independent(self):
+        a = {"choreo": "A" * 40, "stillgen": "b" * 40}
+        b = {"stillgen": "B" * 40, "choreo": "a" * 40}
+        self.assertEqual(P.packs_hash(a), P.packs_hash(b))
+        self.assertRegex(P.packs_hash(a), r"^[0-9a-f]{12}$")
+        self.assertIsNone(P.packs_hash({}))
+
+    def test_did_you_mean_vector_preset(self):
+        with self.assertRaises(ValueError) as ctx:
+            P.motion_vector_presets("swrd_clash")
+        self.assertIn("did you mean 'sword_clash'", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx2:
+            P.prepare_shot(stillframe_dsl=EXAMPLE_DSL, vector_layers="chse")
+        self.assertIn("did you mean 'chase'", str(ctx2.exception))
+
+    def test_did_you_mean_on_unknown_dial_violation(self):
+        verdict = P.motion_vector_lint({}, dial="realistc")
+        comp = P.compact_verdict(verdict)
+        err = [e for e in comp["errors"] if e["rule"] == "dial_unknown"][0]
+        self.assertEqual(err["did_you_mean"], "realistic")
+        self.assertIn("fix", err)
+
+    def test_did_you_mean_motion_tx_action(self):
+        out = P.motion_tx("snapshoot")
+        self.assertEqual(out["did_you_mean"], "snapshot")
+
+    def test_did_you_mean_review_output_unknown_check(self):
+        with tempfile.TemporaryDirectory() as td:
+            good = make_bands_png(str(Path(td) / "g.png"))
+            out = P.review_output(good, shot_pack()["review_spec"],
+                                  extra_checks={"palete": {}})
+        skip = [s for s in out["skipped"] if s["check"] == "palete"][0]
+        self.assertEqual(skip["did_you_mean"], "palette")
+
+    def test_verify_closest_threshold(self):
+        v = P.verify
+        self.assertEqual(v.levenshtein("kitten", "sitting"), 3)
+        self.assertEqual(v.closest("swrd_clash", ["sword_clash", "chase"]),
+                         "sword_clash")
+        self.assertIsNone(v.closest("zzzzzzzzzz", ["sword_clash", "chase"]))
+        self.assertIsNone(v.closest("chase", ["chase"]))  # exact = no hint
+
+
+class TestPreGenCheck(unittest.TestCase):
+    def test_pass_returns_prompt_and_review_spec(self):
+        gate = P.pre_gen_check(
+            declaration=DECLARATION, stillframe_dsl=EXAMPLE_DSL,
+            beat="duel", shot="wide-1", dsl_slug="knight-v1",
+            character_lock=LOCK, skeleton=SKELETON, negative=["blurry"],
+            metadata=METADATA)
+        self.assertEqual(gate["schema"], "gate/1")
+        self.assertEqual(gate["gate"], "pre_gen")
+        self.assertTrue(gate["passed"], gate.get("errors"))
+        self.assertEqual(gate["paid_calls"], 0)
+        self.assertTrue(gate["prompt"])
+        self.assertIn("review_spec", gate)
+        self.assertEqual(gate["trace_id"], TRACE_ID)
+        self.assertIn("packs_hash", gate)
+        self.assertEqual(gate["stage_passed"]["canvaslint"], True)
+        self.assertTrue(all("fix" in w for w in gate.get("warnings", [])))
+
+    def test_fail_lists_errors_with_fix_and_blocks_generator(self):
+        bad = copy.deepcopy(BLOCKING)
+        bad["actions"][1]["target"] = "taeho"   # ally -> ally
+        gate = P.pre_gen_check(timeline=copy.deepcopy(BLOCKING_TIMELINE),
+                               blocking=bad, trace_id=TRACE_ID)
+        self.assertFalse(gate["passed"])
+        rules = {e["rule"] for e in gate["errors"]}
+        self.assertIn("blocking_friendly_fire", rules)
+        for err in gate["errors"]:
+            self.assertTrue(err.get("fix"), err)
+            self.assertIn("stage", err)
+        self.assertNotIn("prompt", gate)
+        self.assertIn("do not call the generator", gate["next"])
+
+    def test_input_error_is_a_gate_failure_with_did_you_mean(self):
+        gate = P.pre_gen_check(stillframe_dsl=EXAMPLE_DSL,
+                               vector_layers="swrd_clash")
+        self.assertFalse(gate["passed"])
+        err = gate["errors"][0]
+        self.assertEqual(err["rule"], "input_invalid")
+        self.assertEqual(err["did_you_mean"], "sword_clash")
+        self.assertIn("fix", err)
+
+    def test_forbidden_word_scan(self):
+        gate = P.pre_gen_check(
+            declaration=DECLARATION, stillframe_dsl=EXAMPLE_DSL,
+            beat="duel", shot="wide-1", dsl_slug="knight-v1",
+            negative=["blurry"], metadata=METADATA,
+            forbidden=["watermark"])
+        self.assertFalse(gate["passed"])
+        hits = [e for e in gate["errors"] if e["rule"] == "forbidden_word"]
+        self.assertTrue(hits)
+        self.assertIn("watermark", hits[0]["detail"])
+        self.assertIn("fix", hits[0])
+
+    def test_clean_pack_without_forbidden_passes(self):
+        gate = P.pre_gen_check(timeline=copy.deepcopy(BLOCKING_TIMELINE),
+                               blocking=copy.deepcopy(BLOCKING),
+                               trace_id=TRACE_ID)
+        self.assertTrue(gate["passed"], gate.get("errors"))
+        self.assertEqual(gate["counts"]["errors"], 0)
+
+
+class TestPostGenCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.spec = shot_pack()["review_spec"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_good_frame_passes_with_zero_paid_calls(self):
+        good = make_bands_png(str(self.dir / "good.png"))
+        gate = P.post_gen_check(good, self.spec)
+        self.assertEqual(gate["schema"], "gate/1")
+        self.assertEqual(gate["gate"], "post_gen")
+        self.assertTrue(gate["passed"], gate.get("errors"))
+        self.assertEqual(gate["verdict"], "pass")
+        self.assertEqual(gate["paid_calls"], 0)
+        fc = gate["file_checks"]["frames"][0]
+        self.assertTrue(fc["ok"])
+        self.assertEqual((fc["width"], fc["height"]), (1024, 576))
+        self.assertLess(fc["black_ratio"], 0.05)
+        self.assertTrue(gate["framecheck"]["passed"])
+        self.assertEqual(gate["framecheck"]["checks"]["palette"], "pass")
+        self.assertFalse(gate["human_review"]["required"])
+
+    def test_black_frame_and_dimension_mismatch_fail(self):
+        from PIL import Image as _Image
+        black = self.dir / "black.png"
+        _Image.new("RGB", (1024, 576), (0, 0, 0)).save(black)
+        gate = P.post_gen_check(str(black), self.spec)
+        self.assertFalse(gate["passed"])
+        self.assertEqual(gate["verdict"], "fail")
+        rules = {e["rule"] for e in gate["errors"]}
+        self.assertIn("black_frame", rules)
+        self.assertTrue(all("fix" in e for e in gate["errors"]))
+
+        small = make_bands_png(str(self.dir / "small.png"), 640, 360)
+        gate2 = P.post_gen_check(small, self.spec)
+        self.assertFalse(gate2["passed"])
+        self.assertIn("dimensions_mismatch",
+                      {e["rule"] for e in gate2["errors"]})
+
+    def test_missing_frame_fails_once(self):
+        gate = P.post_gen_check(str(self.dir / "nope.png"), self.spec)
+        self.assertFalse(gate["passed"])
+        rules = [e["rule"] for e in gate["errors"]]
+        self.assertEqual(rules, ["file_missing"])
+        self.assertNotIn("framecheck", gate)
+
+    def test_human_review_items_remain_for_eyes(self):
+        good = make_bands_png(str(self.dir / "good2.png"))
+        spec = copy.deepcopy(self.spec)
+        spec["checks"] = {"contact": {"colour_a": "#FF00FF",
+                                      "colour_b": "#00FFFF"}}
+        gate = P.post_gen_check(good, spec)
+        self.assertTrue(gate["passed"])        # code gate itself is clean
+        self.assertEqual(gate["verdict"], "human_review")
+        self.assertTrue(gate["human_review"]["required"])
+        self.assertIn("contact",
+                      [i["check"] for i in gate["human_review"]["items"]])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
+                         "ffmpeg/ffprobe not installed")
+    def test_video_duration_audio_and_silence(self):
+        good = make_bands_png(str(self.dir / "v.png"))
+        mp4 = self.dir / "clip.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", good,
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-t", "2",
+             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
+             str(mp4)], check=True)
+        gate = P.post_gen_check(video=str(mp4), spec=self.spec,
+                                min_duration_s=1.0, max_duration_s=3.0,
+                                require_audio=True)
+        self.assertTrue(gate["passed"], gate.get("errors"))
+        vp = gate["file_checks"]["video"]
+        self.assertTrue(vp["has_video"] and vp["has_audio"])
+        self.assertAlmostEqual(vp["duration_s"], 2.0, delta=0.2)
+        self.assertEqual(gate["file_checks"]["audio"]["measured"], True)
+        # duration bound is enforced
+        gate_long = P.post_gen_check(video=str(mp4), max_duration_s=1.0)
+        self.assertIn("duration_out_of_range",
+                      {e["rule"] for e in gate_long["errors"]})
+        # silent audio track -> error when audio is required
+        silent = self.dir / "silent.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", good,
+             "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2",
+             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
+             str(silent)], check=True)
+        gate_silent = P.post_gen_check(video=str(silent), require_audio=True)
+        self.assertFalse(gate_silent["passed"])
+        self.assertIn("audio_silent",
+                      {e["rule"] for e in gate_silent["errors"]})
+
+
 @unittest.skipUnless(HAVE_MCP, "mcp package not installed")
 class TestMcpServer(unittest.TestCase):
     def test_server_exposes_structured_tools_and_skill_resources(self):
@@ -1757,6 +2088,7 @@ class TestMcpServer(unittest.TestCase):
                 "framecheck_motion", "framecheck_video_time",
                 "framecheck_vector_layers", "framecheck_entity_time",
                 "post_edit_concat", "trim_beat_clips",
+                "pre_gen_check", "post_gen_check",
                 "repo_status",
             }
             self.assertTrue(required <= names, required - names)
@@ -1767,7 +2099,7 @@ class TestMcpServer(unittest.TestCase):
 
             idx = await mcp.call_tool("skills_index", {})
             self.assertIsNotNone(idx.structured_content)
-            self.assertEqual(idx.structured_content["count"], 59)
+            self.assertEqual(idx.structured_content["count"], 61)
 
             got = await mcp.call_tool("skill_get", {
                 "skill_id": "affectskill/facial-facs",
@@ -1782,9 +2114,21 @@ class TestMcpServer(unittest.TestCase):
             })
             pack = shot.structured_content
             self.assertEqual(pack["schema"], "shot-pack/1")
+            self.assertEqual(pack["detail"], "compact")
             self.assertTrue(pack["passed"], pack["stage_passed"])
-            self.assertEqual(pack["canvaslint"]["issues"], [])
+            self.assertEqual(pack["counts"]["errors"], 0)
+            self.assertNotIn("stages", pack)
             self.assertEqual(pack["trace"]["trace_id"], TRACE_ID)
+
+            shot_full = await mcp.call_tool("prepare_shot", {
+                "stillframe_dsl": EXAMPLE_DSL,
+                "beat": "duel", "shot": "wide-1", "dsl_slug": "knight-v1",
+                "negative": ["blurry"], "metadata": METADATA,
+                "full": True,
+            })
+            pack_full = shot_full.structured_content
+            self.assertEqual(pack_full["canvaslint"]["issues"], [])
+            self.assertIn("stages", pack_full)
 
             move = await mcp.call_tool("motion_eval", {
                 "dsl": DSL_PASS, "session_id": "mcp-test"})
@@ -1819,7 +2163,7 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(shot_bl.structured_content["stage_passed"]["blocking"])
 
             res = await mcp.read_resource("skill://index")
-            self.assertEqual(json.loads(res[0].content)["count"], 59)
+            self.assertEqual(json.loads(res[0].content)["count"], 61)
             doc = await mcp.read_resource("skill://swordskill/kendo")
             self.assertTrue(doc[0].content.startswith("# kendo"))
             self.assertEqual(doc[0].mime_type, "text/markdown")
@@ -1875,6 +2219,39 @@ class TestMcpServer(unittest.TestCase):
                              "post-edit/1")
             self.assertIn("trim=start=1.5:end=3.5",
                           edit.structured_content["ffmpeg_command_str"])
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            asyncio.run(run())
+
+
+    def test_gate_tools_over_mcp_and_compact_defaults(self):
+        async def run():
+            tools = await mcp_server.mcp.list_tools()
+            names = {t.name for t in tools}
+            self.assertTrue({"pre_gen_check", "post_gen_check"} <= names)
+            gate = await mcp_server.mcp.call_tool("pre_gen_check", {
+                "stillframe_dsl": EXAMPLE_DSL, "beat": "duel",
+                "shot": "wide-1", "dsl_slug": "knight-v1",
+                "negative": ["blurry"], "metadata": METADATA})
+            g = gate.structured_content
+            self.assertEqual(g["schema"], "gate/1")
+            self.assertTrue(g["passed"], g.get("errors"))
+            self.assertEqual(g["paid_calls"], 0)
+            self.assertTrue(g["prompt"])
+            with tempfile.TemporaryDirectory() as td:
+                good = make_bands_png(str(Path(td) / "g.png"))
+                pg = await mcp_server.mcp.call_tool("post_gen_check", {
+                    "frames": good, "spec": g["review_spec"]})
+                pgg = pg.structured_content
+                self.assertTrue(pgg["passed"], pgg.get("errors"))
+                self.assertEqual(pgg["verdict"], "pass")
+                self.assertEqual(pgg["paid_calls"], 0)
+            lint = await mcp_server.mcp.call_tool("canvaslint_lint", {
+                "text": STILLGEN_ONLY_TEXT.format(sha="a" * 40)})
+            self.assertEqual(lint.structured_content["counts"],
+                             {"errors": 0, "warnings": 0})
+            self.assertIn("packs_hash", lint.structured_content)
+            self.assertNotIn("issues", lint.structured_content)
 
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             asyncio.run(run())

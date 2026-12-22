@@ -8,6 +8,14 @@ installed:
                         prompt fragments, canonical palette and the
                         post-generation review spec, tied together by a
                         trace/1 id, content_hash and skill-pack commits.
+                        Compact by default (failures only with fix /
+                        did_you_mean, packs_hash instead of the 12-pin map);
+                        full=True returns the original full shot-pack/1.
+    pre_gen_check(...)  ① 0-cost pre-generation gate: prepare_shot +
+                        forbidden-word scan -> gate/1 go/no-go.
+    post_gen_check(...) ② 0-cost post-generation gate: file/format/black
+                        frame/ffprobe/audio gate + measurable Framecheck
+                        proxies -> gate/1, remaining items human_review.
     review_output(...)  Flow back-end: generated frame(s) + review spec ->
                         Framecheck measurements, human_review list and
                         inverse edit suggestions.
@@ -46,9 +54,11 @@ from pathlib import Path
 
 import loader
 import skills_index as _skills
+import verify
 
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
+    "pre_gen_check", "post_gen_check", "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
     "build_trace_id", "validate_trace_id",
@@ -126,18 +136,36 @@ def repo_pins(refresh: bool = False) -> dict[str, str]:
 # Canvaslint wrappers
 # =====================================================================
 
-def canvaslint_lint(text: str, require_i2v: bool = False) -> dict:
+def compact_verdict(verdict: dict, stage: str | None = None) -> dict:
+    """Compact verdict/1 (errors/warnings only, ``packs_hash``, ``fix``)."""
+    return verify.compact_verdict(verdict, stage)
+
+
+def packs_hash(pins: dict | None) -> str | None:
+    """12-hex hash of the skill-pack commit pins (compact trace/1 form)."""
+    return verify.packs_hash(pins)
+
+
+def canvaslint_lint(text: str, require_i2v: bool = False,
+                    full: bool = False) -> dict:
     """Declaration lint of prompt/spec text (verdict/1 + trace fields).
 
     ``require_i2v=True`` makes missing start_frame / character_refs I2V
     anchors errors instead of warnings (Canvaslint 2026-12-20).
+
+    Returns the compact verdict by default (failures only with ``fix`` /
+    ``did_you_mean``, 12-pin ``skill_packs`` -> ``packs_hash``);
+    ``full=True`` returns the untouched Canvaslint verdict/1.
     """
-    return loader.canvaslint().lint_text(text, require_i2v=require_i2v)
+    verdict = loader.canvaslint().lint_text(text, require_i2v=require_i2v)
+    return verdict if full else verify.compact_verdict(verdict, "canvaslint")
 
 
-def canvaslint_lint_file(path: str, require_i2v: bool = False) -> dict:
-    """Declaration lint of a file on disk."""
-    return loader.canvaslint().lint_file(path, require_i2v=require_i2v)
+def canvaslint_lint_file(path: str, require_i2v: bool = False,
+                         full: bool = False) -> dict:
+    """Declaration lint of a file on disk (compact unless ``full=True``)."""
+    verdict = loader.canvaslint().lint_file(path, require_i2v=require_i2v)
+    return verdict if full else verify.compact_verdict(verdict, "canvaslint")
 
 
 def canvaslint_compare_ab(a: dict, b: dict) -> dict:
@@ -185,7 +213,8 @@ def stillgen_compile(dsl: str | None = None, character_lock: dict | None = None,
                      style_mode: str = "fill",
                      vector_body: dict | None = None,
                      extraction: dict | None = None,
-                     rearrange_ops: list | None = None) -> dict:
+                     rearrange_ops: list | None = None,
+                     full: bool = False) -> dict:
     """stillframe DSL -> stillgen request + Canvaslint text + review spec.
 
     Returns a bundle:
@@ -203,6 +232,11 @@ def stillgen_compile(dsl: str | None = None, character_lock: dict | None = None,
     Missing metadata is NOT invented: it is left out of the declaration and
     Canvaslint reports it.  ``skill_packs`` defaults to the local repo
     commit pins (pass ``{}`` to omit the line).
+
+    Compact by default: ``canvaslint`` / ``validate`` are compact verdicts,
+    the 12-pin map collapses to ``packs_hash`` and ``canvaslint_text`` /
+    ``metadata.skill_packs`` are omitted.  ``full=True`` restores the
+    original bundle.
     """
     if dsl is None or not str(dsl).strip():
         raise ValueError("stillgen_compile needs a stillframe DSL string")
@@ -222,13 +256,13 @@ def stillgen_compile(dsl: str | None = None, character_lock: dict | None = None,
     )
     text = sg.to_canvaslint_text(spec, request, md)
     fc_spec = sg.to_framecheck_spec(spec, trace_id=trace_id)
-    lint = canvaslint_lint(text)
+    lint = canvaslint_lint(text, full=True)
     validate = sg.validate_request(
         spec, character_lock=character_lock, skeleton=skeleton,
         trace_id=trace_id, skill_packs=md.get("skill_packs") or {},
         vector_body=vector_body, extraction=extraction,
     )
-    return {
+    bundle = {
         "schema": "stillgen-compile/1",
         "tool": "film-pipeline",
         "passed": bool(lint.get("passed")) and bool(validate.get("passed")),
@@ -245,6 +279,27 @@ def stillgen_compile(dsl: str | None = None, character_lock: dict | None = None,
         "metadata": md,
         "skill_packs": md.get("skill_packs") or {},
     }
+    if full:
+        return bundle
+    pins_out = bundle["skill_packs"]
+    return {
+        "schema": "stillgen-compile/1",
+        "tool": "film-pipeline",
+        "detail": "compact",
+        "passed": bundle["passed"],
+        "trace_id": bundle["trace_id"],
+        "trace_schema": "trace/1",
+        "content_hash": bundle["content_hash"],
+        "stillgen_content_hash": bundle["stillgen_content_hash"],
+        "parse_unsupported": parse_unsupported,
+        "request": request,
+        "framecheck_spec": fc_spec,
+        "canvaslint": verify.compact_verdict(lint, "canvaslint"),
+        "validate": verify.compact_verdict(validate, "stillgen"),
+        "metadata": {k: v for k, v in md.items() if k != "skill_packs"},
+        "packs_hash": verify.packs_hash(pins_out),
+        "skill_packs_count": len(pins_out),
+    }
 
 
 def stillgen_validate(dsl: str, character_lock: dict | None = None,
@@ -252,16 +307,21 @@ def stillgen_validate(dsl: str, character_lock: dict | None = None,
                       trace_id: str | None = None,
                       skill_packs: dict | None = None,
                       vector_body: dict | None = None,
-                      extraction: dict | None = None) -> dict:
-    """Whole-request declaration judgement of a stillframe DSL (verdict/1)."""
+                      extraction: dict | None = None,
+                      full: bool = False) -> dict:
+    """Whole-request declaration judgement of a stillframe DSL (verdict/1).
+
+    Compact verdict by default; ``full=True`` returns stillgen's own verdict.
+    """
     sg = loader.stillgen()
     spec = sg.parse_spec(dsl)
     pins = _resolve_packs(skill_packs)
-    return sg.validate_request(
+    verdict = sg.validate_request(
         spec, character_lock=character_lock, skeleton=skeleton,
         trace_id=trace_id, skill_packs=pins, vector_body=vector_body,
         extraction=extraction,
     )
+    return verdict if full else verify.compact_verdict(verdict, "stillgen")
 
 
 def stillgen_extract_style(source: dict) -> dict:
@@ -378,13 +438,21 @@ def motion_tx(action: str, name: str = "", session_id: str = "default") -> dict:
             return {"snapshot": name, "session_id": session_id}
         if action == "restore":
             if name not in sess["snapshots"]:
-                return {"error": f"no snapshot {name}",
-                        "session_id": session_id}
+                out = {"error": f"no snapshot {name}",
+                       "session_id": session_id}
+                dym = verify.closest(name, sess["snapshots"].keys())
+                if dym:
+                    out["did_you_mean"] = dym
+                return out
             sess["dsl"], sess["result"] = copy.deepcopy(
                 sess["snapshots"][name])
             return {"restored": name, "preset": sess["result"].get("preset"),
                     "session_id": session_id}
-    return {"error": f"unknown action {action}", "session_id": session_id}
+    out = {"error": f"unknown action {action}", "session_id": session_id}
+    dym = verify.closest(action, ("snapshot", "restore", "list"))
+    if dym:
+        out["did_you_mean"] = dym
+    return out
 
 
 def motion_export(session_id: str = "default", lens: str = "",
@@ -463,17 +531,32 @@ def motion_video_extract(frames: list, specs: list, fps: float = 24.0,
     return ve.extract_video(loaded, specs, fps=fps, trace_id=trace_id)
 
 
+def _vector_preset(name: str) -> dict:
+    """Vector-layer preset by name, with a did-you-mean on typos."""
+    vl = loader.choreo_vector_layers()
+    try:
+        return vl.presets(name)
+    except ValueError:
+        valid = list(getattr(vl, "PRESET_NAMES", ()) or ())
+        msg = verify.did_you_mean_message(str(name), valid, "preset")
+        if msg:
+            raise ValueError(msg) from None
+        raise
+
+
 def _resolve_vector_declaration(declaration: dict | None,
                                 preset: str | None = None) -> dict:
     if declaration is not None:
         return declaration
     if preset:
-        return loader.choreo_vector_layers().presets(preset)
+        return _vector_preset(preset)
     raise ValueError("needs a vector_layers declaration or a preset name")
 
 
 def motion_vector_presets(name: str | None = None) -> dict:
     """Vector-layer genre presets (sword_clash, chase, static_dialogue)."""
+    if name:
+        return _vector_preset(name)
     return loader.choreo_vector_layers().presets(name)
 
 
@@ -1428,7 +1511,8 @@ def prepare_shot(declaration: dict | None = None,
                  start_frame: str | dict | None = None,
                  character_refs: list | str | None = None,
                  beat_window: list | dict | None = None,
-                 require_i2v: bool = False) -> dict:
+                 require_i2v: bool = False,
+                 full: bool = False) -> dict:
     """Prepare one shot for the Flow generation step (Flow stays outside).
 
     Inputs
@@ -1484,9 +1568,13 @@ def prepare_shot(declaration: dict | None = None,
                      beat_window the first choreo recommended_beat_window
                      (clip_start_s/clip_end_s) is adopted.
 
-    Returns a shot-pack/1 dict: flow prompt + negative + canonical palette +
-    dimensions, review_spec (hand straight to review_output), Canvaslint
-    verdict with trace/1 fields, and every stage's output.
+    Returns a compact shot-pack/1 dict by default: flow prompt + negative +
+    canonical palette + dimensions, review_spec (hand straight to
+    review_output / post_gen_check), trace/1 with ``packs_hash`` and the
+    failures only (``errors`` / ``warnings`` with ``fix`` / ``did_you_mean``),
+    counts, ``stage_passed`` and ``i2v_anchor``.  The heavy stage bodies
+    (``stages`` / ``declarations`` / the 12 x 40-hex ``skill_packs`` map) are
+    omitted; ``full=True`` returns the original full shot-pack/1 unchanged.
     """
     if blocking is not None and not isinstance(blocking, dict):
         raise TypeError("blocking must be a dict declaration")
@@ -1600,7 +1688,7 @@ def prepare_shot(declaration: dict | None = None,
     if vector_layers is not None:
         vl = loader.choreo_vector_layers()
         if isinstance(vector_layers, str):
-            vector_decl = vl.presets(vector_layers)
+            vector_decl = _vector_preset(vector_layers)
             vector_scene = {}
         elif isinstance(vector_layers, dict):
             if "declaration" in vector_layers or "scene" in vector_layers:
@@ -1626,7 +1714,7 @@ def prepare_shot(declaration: dict | None = None,
         sg = stillgen_compile(
             stillframe_dsl, character_lock=character_lock,
             skeleton=skeleton, negative=negative, trace_id=tid,
-            metadata=metadata, skill_packs=pins,
+            metadata=metadata, skill_packs=pins, full=True,
         )
         lint = sg["canvaslint"]
 
@@ -1782,7 +1870,7 @@ def prepare_shot(declaration: dict | None = None,
         "skill_packs_missing": missing_pins,
     }
 
-    return {
+    pack = {
         "schema": "shot-pack/1",
         "tool": "film-pipeline",
         "passed": passed,
@@ -1829,6 +1917,471 @@ def prepare_shot(declaration: dict | None = None,
         "limit": ("declaration completeness + compiled prompt only; Flow/model "
                   "compliance is not guaranteed and is not measured here"),
     }
+    if full:
+        return pack
+    return _compact_shot_pack(pack)
+
+
+# =====================================================================
+# Compact shot-pack + two-stage gates (pre_gen_check / post_gen_check)
+# =====================================================================
+
+def _collect_pack_violations(pack: dict) -> list[dict]:
+    """Flat list of compact issues across every stage of a full shot-pack."""
+    stages = pack.get("stages") or {}
+    out: list[dict] = []
+
+    def add(items, stage):
+        for it in items or []:
+            if isinstance(it, dict):
+                out.append(verify.compact_issue(it, stage))
+
+    sf = stages.get("stillframe") or {}
+    if sf.get("evaluate"):
+        add(sf["evaluate"].get("errors"), "stillframe")
+        add(sf["evaluate"].get("warnings"), "stillframe")
+    sg = stages.get("stillgen") or {}
+    if sg.get("validate"):
+        add(sg["validate"].get("errors"), "stillgen")
+        add(sg["validate"].get("warnings"), "stillgen")
+    if pack.get("canvaslint"):
+        add(pack["canvaslint"].get("errors"), "canvaslint")
+        add(pack["canvaslint"].get("warnings"), "canvaslint")
+    tl = stages.get("timeline")
+    if tl:
+        add(tl.get("errors"), "timeline_compile")
+        add(tl.get("warnings"), "timeline_compile")
+    vl = stages.get("vector_layers")
+    if vl:
+        add(vl.get("errors"), "vector_layers")
+        add(vl.get("warnings"), "vector_layers")
+    bl = stages.get("blocking")
+    if bl:
+        for key in ("validate", "text_lint"):
+            sub = bl.get(key)
+            if sub:
+                add(sub.get("errors"), "blocking")
+                add(sub.get("warnings"), "blocking")
+    anc = pack.get("i2v_anchor")
+    if anc:
+        add(anc.get("errors"), "i2v_anchor")
+        add(anc.get("warnings"), "i2v_anchor")
+    return out
+
+
+def _pack_losses(pack: dict) -> int:
+    """Count the declared→compiled loss records (unsupported[]) across stages."""
+    stages = pack.get("stages") or {}
+    n = 0
+    sg = stages.get("stillgen") or {}
+    n += len(sg.get("parse_unsupported") or [])
+    req = sg.get("request") or {}
+    n += len(req.get("unsupported") or [])
+    ch = stages.get("choreo") or {}
+    n += len(ch.get("unsupported") or [])
+    tl = stages.get("timeline") or {}
+    n += len(tl.get("unsupported") or [])
+    return n
+
+
+def _compact_trace(trace: dict | None) -> dict:
+    trace = dict(trace or {})
+    pins = trace.pop("skill_packs", None)
+    out = {
+        "trace_schema": trace.get("trace_schema"),
+        "trace_id": trace.get("trace_id"),
+        "content_hash": trace.get("content_hash"),
+        "packs_hash": verify.packs_hash(pins) if pins is not None else None,
+        "skill_packs_count": len(pins) if isinstance(pins, dict) else None,
+        "skill_packs_missing": trace.get("skill_packs_missing") or [],
+    }
+    return out
+
+
+def _compact_shot_pack(pack: dict) -> dict:
+    """Default shot-pack/1 view: summary + violations + core prompt only."""
+    violations = _collect_pack_violations(pack)
+    errors = [v for v in violations if v.get("severity") == "error"]
+    warnings = [v for v in violations if v.get("severity") != "error"]
+    flow = pack.get("flow") or {}
+    c_flow = {k: flow.get(k) for k in (
+        "prompt", "negative", "palette", "dimensions", "start_frame",
+        "character_refs", "beat_window")}
+    out: dict = {
+        "schema": "shot-pack/1",
+        "tool": "film-pipeline",
+        "detail": "compact",
+        "passed": bool(pack.get("passed")),
+        "stage_passed": pack.get("stage_passed"),
+        "trace": _compact_trace(pack.get("trace")),
+        "trace_id": pack.get("trace_id"),
+        "flow": c_flow,
+        "counts": {"errors": len(errors), "warnings": len(warnings),
+                   "losses": _pack_losses(pack)},
+    }
+    if errors:
+        out["errors"] = errors
+    if warnings:
+        out["warnings"] = warnings
+    if pack.get("i2v_anchor") is not None:
+        out["i2v_anchor"] = pack["i2v_anchor"]
+    if pack.get("review_spec") is not None:
+        out["review_spec"] = pack["review_spec"]
+    if pack.get("canvaslint") is not None:
+        out["canvaslint"] = verify.compact_verdict(pack["canvaslint"],
+                                                   "canvaslint")
+    hr = pack.get("human_review") or {}
+    out["human_review"] = {"required": bool(hr.get("required")),
+                           "items": hr.get("items") or []}
+    out["full_hint"] = ("compact shot-pack: pass full=True for stages / "
+                        "declarations / the full skill_packs map")
+    out["limit"] = pack.get("limit")
+    return out
+
+
+_GATE_LIMIT = (
+    "0-cost code gate only: declaration/schema/hard constraints/forbidden "
+    "words (pre_gen) or file/format/histogram/ffprobe/measurable pixel "
+    "proxies (post_gen). Model compliance, mood and aesthetics stay with "
+    "human_review"
+)
+
+
+def pre_gen_check(declaration: dict | None = None,
+                  stillframe_dsl: str | None = None,
+                  beat: str | None = None,
+                  shot: str | None = None,
+                  dsl_slug: str | None = None,
+                  trace_id: str | None = None,
+                  timeline: dict | None = None,
+                  vector_layers: dict | str | None = None,
+                  character_lock: dict | None = None,
+                  skeleton: dict | None = None,
+                  negative: list[str] | None = None,
+                  metadata: dict | None = None,
+                  skill_packs: dict | None = None,
+                  review_checks: dict | None = None,
+                  entity_time: dict | None = None,
+                  blocking: dict | None = None,
+                  start_frame: str | dict | None = None,
+                  character_refs: list | str | None = None,
+                  beat_window: list | dict | None = None,
+                  require_i2v: bool = False,
+                  forbidden: list[str] | None = None) -> dict:
+    """① Pre-generation code gate (0 paid calls) — the [레포 계산] check.
+
+    Runs the full prepare_shot pipeline (choreo compile/timeline_compile,
+    Stillframe, stillgen, Canvaslint, vector layers, blocking, I2V anchor)
+    plus a forbidden-word scan of the compiled prompt, and returns a
+    compact gate/1 verdict: ``passed``, ``stage_passed``, ``errors`` /
+    ``warnings`` (each with ``fix`` and ``did_you_mean``), ``counts``,
+    trace fields.  When passed it carries the ready-to-generate ``prompt``,
+    ``negative`` and ``review_spec`` so the caller goes straight to the
+    paid step; when it fails the caller fixes ``errors[]`` in [레포 계산]
+    and reruns — the generator is not called.
+    """
+    try:
+        pack = prepare_shot(
+            declaration=declaration, stillframe_dsl=stillframe_dsl,
+            beat=beat, shot=shot, dsl_slug=dsl_slug, trace_id=trace_id,
+            timeline=timeline, vector_layers=vector_layers,
+            character_lock=character_lock, skeleton=skeleton,
+            negative=negative, metadata=metadata, skill_packs=skill_packs,
+            review_checks=review_checks, entity_time=entity_time,
+            blocking=blocking, start_frame=start_frame,
+            character_refs=character_refs, beat_window=beat_window,
+            require_i2v=require_i2v, full=True,
+        )
+    except (TypeError, ValueError) as exc:
+        detail = str(exc)
+        issue = verify.compact_issue(
+            {"rule": "input_invalid", "severity": "error",
+             "detail": detail}, "input")
+        issue.setdefault("fix", "fix the input in [레포 계산] and rerun "
+                                "pre_gen_check")
+        return {
+            "schema": "gate/1", "gate": "pre_gen",
+            "tool": "film-pipeline", "passed": False, "paid_calls": 0,
+            "counts": {"errors": 1, "warnings": 0},
+            "errors": [issue],
+            "next": ("fix errors[] in [레포 계산] and rerun pre_gen_check — "
+                     "do not call the generator"),
+            "limit": _GATE_LIMIT,
+        }
+
+    violations = _collect_pack_violations(pack)
+    errors = [v for v in violations if v.get("severity") == "error"]
+    warnings = [v for v in violations if v.get("severity") != "error"]
+    flow = pack.get("flow") or {}
+    prompt = flow.get("prompt") or ""
+    for hit in verify.scan_forbidden(prompt, forbidden):
+        issue = verify.compact_issue(
+            {"rule": "forbidden_word", "severity": "error",
+             "detail": (f"forbidden word '{hit['word']}' appears "
+                        f"{hit['count']}x in the prompt at {hit['positions']}")},
+            "prompt")
+        issue["fix"] = (f"remove or rephrase '{hit['word']}' in the "
+                        "prompt/declaration before generating")
+        errors.append(issue)
+
+    passed = bool(pack.get("passed")) and not errors
+    trace = pack.get("trace") or {}
+    out: dict = {
+        "schema": "gate/1",
+        "gate": "pre_gen",
+        "tool": "film-pipeline",
+        "passed": passed,
+        "paid_calls": 0,
+        "stage_passed": pack.get("stage_passed"),
+        "trace_id": pack.get("trace_id"),
+        "content_hash": trace.get("content_hash"),
+        "packs_hash": verify.packs_hash(trace.get("skill_packs")),
+        "counts": {"errors": len(errors), "warnings": len(warnings),
+                   "losses": _pack_losses(pack)},
+    }
+    if errors:
+        out["errors"] = errors
+    if warnings:
+        out["warnings"] = warnings
+    if passed:
+        out["prompt"] = prompt
+        out["negative"] = flow.get("negative") or []
+        if pack.get("review_spec") is not None:
+            out["review_spec"] = pack["review_spec"]
+        out["next"] = ("generate with prompt (Flow) -> post_gen_check(frames, "
+                       "review_spec)")
+    else:
+        out["next"] = ("fix errors[] in [레포 계산] and rerun pre_gen_check — "
+                       "do not call the generator")
+    hr = pack.get("human_review") or {}
+    out["human_review"] = {"required": bool(hr.get("required")),
+                           "items": hr.get("items") or []}
+    out["limit"] = _GATE_LIMIT
+    return out
+
+
+def post_gen_check(frames=None, spec: dict | None = None,
+                   trace_id: str | None = None,
+                   extra_checks: dict | None = None,
+                   video: str | None = None,
+                   black_luma: float = 16.0,
+                   black_ratio: float = 0.98,
+                   min_duration_s: float | None = None,
+                   max_duration_s: float | None = None,
+                   require_audio: bool = False,
+                   silence_db: float = -50.0,
+                   run_framecheck: bool = True,
+                   full: bool = False,
+                   ffprobe: str = "ffprobe",
+                   ffmpeg: str = "ffmpeg") -> dict:
+    """② Post-generation code gate (0 paid calls) — files first, eyes last.
+
+    Step 1 (always): lightweight file gate — exists, non-empty, decodes,
+    resolution vs the declared dimensions, black frame (PIL luma histogram),
+    and for ``video``: ffprobe duration / video+audio stream / resolution
+    and ffmpeg volumedetect silence.
+    Step 2 (when ``spec``/``extra_checks`` given): Framecheck measurable
+    proxies through review_output (palette, dimensions, contact,
+    video_time, vector_layers, entity_time …).
+    Anything the code cannot judge stays in ``human_review.items`` for the
+    eye/VLM pass.  ``full=True`` attaches the whole review-output/1.
+    """
+    if frames is None and video is None:
+        raise ValueError("post_gen_check needs frames and/or video")
+    spec = dict(spec or {})
+    tid = trace_id if trace_id is not None else spec.get("trace_id")
+    frame_list: list[str] = []
+    if frames is not None:
+        if isinstance(frames, (str, Path)):
+            frame_list = [str(frames)]
+        elif isinstance(frames, (list, tuple)):
+            if not frames:
+                raise ValueError("frames list is empty")
+            frame_list = [str(f) for f in frames]
+        else:
+            raise TypeError(
+                "frames must be an image path or a list of image paths")
+
+    checks_cfg: dict = {}
+    if isinstance(spec.get("checks"), dict):
+        checks_cfg.update(spec["checks"])
+    if extra_checks:
+        checks_cfg.update(extra_checks)
+    dims = spec.get("dimensions") if isinstance(spec.get("dimensions"), dict) else {}
+    dim_cfg = (checks_cfg.get("dimensions")
+               if isinstance(checks_cfg.get("dimensions"), dict) else {})
+    width = dim_cfg.get("width", dims.get("width"))
+    height = dim_cfg.get("height", dims.get("height"))
+
+    errors: list[dict] = []
+    warnings: list[dict] = []
+
+    def _add(bucket, rule, detail, stage, fix=None):
+        issue = verify.compact_issue(
+            {"rule": rule, "severity": "error" if bucket is errors else "warning",
+             "detail": detail}, stage)
+        if fix and "fix" not in issue:
+            issue["fix"] = fix
+        bucket.append(issue)
+
+    file_checks: dict = {"frames": [], "video": None}
+    for path in frame_list:
+        fc = verify.check_image_file(
+            path, width=width, height=height,
+            black_luma=black_luma, black_ratio=black_ratio)
+        file_checks["frames"].append(fc)
+        if not fc.get("exists"):
+            _add(errors, "file_missing", f"frame not found: {path}",
+                 "frame", "generate the frame first or fix the path")
+            continue
+        if fc.get("error"):
+            _add(errors, fc["error"],
+                 fc.get("detail") or f"{path}: {fc['error']}", "frame")
+            continue
+        for rule in fc.get("errors") or []:
+            if rule == "black_frame":
+                detail = (f"{Path(path).name}: black_ratio "
+                          f"{fc.get('black_ratio')} (luma <= {black_luma}) "
+                          f"mean_luma {fc.get('mean_luma')}")
+            else:
+                detail = (f"{Path(path).name}: {fc.get('width')}x"
+                          f"{fc.get('height')} != declared {width}x{height}")
+            _add(errors, rule, detail, "frame")
+    sizes = {(f.get("width"), f.get("height"))
+             for f in file_checks["frames"] if f.get("width")}
+    if len(sizes) > 1:
+        _add(warnings, "frame_size_mixed",
+             f"frame sizes differ across the sequence: {sorted(sizes)}",
+             "frame")
+
+    if video is not None:
+        vp = verify.probe_video(video, ffprobe=ffprobe)
+        file_checks["video"] = vp
+        if vp.get("available") is False:
+            _add(warnings, "ffprobe_unavailable",
+                 vp.get("note") or "ffprobe not available", "video")
+        elif not vp.get("exists"):
+            _add(errors, "file_missing", f"video not found: {video}", "video")
+        elif not vp.get("ok"):
+            _add(errors, vp.get("error") or "file_unreadable",
+                 vp.get("detail") or f"{video}: unreadable", "video")
+        else:
+            if not vp.get("has_video"):
+                _add(errors, "video_stream_missing",
+                     f"{Path(video).name}: no video stream", "video")
+            dur = vp.get("duration_s")
+            if dur is not None:
+                if min_duration_s is not None and dur < float(min_duration_s):
+                    _add(errors, "duration_out_of_range",
+                         f"duration {dur}s < min {min_duration_s}s", "video")
+                if max_duration_s is not None and dur > float(max_duration_s):
+                    _add(errors, "duration_out_of_range",
+                         f"duration {dur}s > max {max_duration_s}s", "video")
+            vinfo = vp.get("video") or {}
+            if width is not None and vinfo.get("width") not in (None, int(width)):
+                _add(errors, "dimensions_mismatch",
+                     f"video {vinfo.get('width')}x{vinfo.get('height')} != "
+                     f"declared {width}x{height}", "video")
+            if height is not None and vinfo.get("height") not in (None, int(height)):
+                _add(errors, "dimensions_mismatch",
+                     f"video {vinfo.get('width')}x{vinfo.get('height')} != "
+                     f"declared {width}x{height}", "video")
+            if require_audio and not vp.get("has_audio"):
+                _add(errors, "audio_stream_missing",
+                     f"{Path(video).name}: no audio stream", "video")
+            elif vp.get("has_audio"):
+                vol = verify.measure_volume(video, ffmpeg=ffmpeg)
+                file_checks["audio"] = vol
+                if vol.get("available") is False:
+                    _add(warnings, "ffmpeg_unavailable",
+                         vol.get("note") or "ffmpeg not available", "video")
+                elif vol.get("measured") and vol.get("mean_db") is not None \
+                        and vol["mean_db"] <= float(silence_db):
+                    bucket = errors if require_audio else warnings
+                    _add(bucket, "audio_silent",
+                         f"mean_volume {vol['mean_db']} dB <= {silence_db} dB",
+                         "video")
+
+    framecheck = None
+    review = None
+    files_ok = all(f.get("ok") for f in file_checks["frames"])
+    if (frame_list and files_ok and run_framecheck
+            and (spec or extra_checks)):
+        try:
+            review = review_output(frame_list, spec=spec or None,
+                                   trace_id=tid, extra_checks=extra_checks)
+        except Exception as exc:  # missing frame etc. already reported
+            _add(errors, "framecheck_error", str(exc)[:200], "framecheck")
+        if review is not None:
+            framecheck = {
+                "passed": review.get("passed"),
+                "verdict": review.get("verdict"),
+                "checks": {name: (res.get("verdict") if isinstance(res, dict)
+                                  else None)
+                           for name, res in (review.get("checks") or {}).items()},
+                "failed_checks": review.get("failed_checks") or [],
+                "skipped": review.get("skipped") or [],
+            }
+            for failed in review.get("failed_checks") or []:
+                name = failed.get("check")
+                res = (review.get("checks") or {}).get(name) or {}
+                det = None
+                for key in ("errors", "warnings"):
+                    items = res.get(key) or []
+                    if items:
+                        det = items[0].get("detail") if isinstance(
+                            items[0], dict) else str(items[0])
+                        break
+                if not det:
+                    det = f"framecheck {name}: verdict {res.get('verdict')}"
+                _add(errors, name or "framecheck", det, "framecheck")
+
+    human_items: list[dict] = []
+    if review is not None:
+        human_items.extend((review.get("human_review") or {}).get("items") or [])
+        for item in review.get("skipped") or []:
+            if item not in human_items:
+                human_items.append(item)
+    passed = not errors
+    if not passed:
+        verdict = "fail"
+    elif human_items or (review is not None
+                         and review.get("verdict") == "human_review"):
+        verdict = "human_review"
+    else:
+        verdict = "pass"
+    out: dict = {
+        "schema": "gate/1",
+        "gate": "post_gen",
+        "tool": "film-pipeline",
+        "passed": passed,
+        "verdict": verdict,
+        "paid_calls": 0,
+        "frames": frame_list,
+        "file_checks": file_checks,
+        "counts": {"errors": len(errors), "warnings": len(warnings)},
+    }
+    if framecheck is not None:
+        out["framecheck"] = framecheck
+    if errors:
+        out["errors"] = errors
+    if warnings:
+        out["warnings"] = warnings
+    if review is not None and review.get("suggestions") is not None:
+        out["suggestions"] = review.get("suggestions")
+    out["human_review"] = {"required": bool(human_items),
+                           "items": human_items}
+    if full and review is not None:
+        out["review_output"] = review
+    if tid is not None:
+        out["trace_id"] = tid
+        out["trace_schema"] = "trace/1"
+    out["next"] = (
+        "eyes/VLM review of human_review.items (the 20% code cannot settle)"
+        if passed else
+        "fix errors[] and regenerate only the failed cut")
+    out["limit"] = _GATE_LIMIT
+    return out
 
 
 # =====================================================================
@@ -1988,8 +2541,12 @@ def review_output(frames, spec: dict | None = None,
 
     for key in checks_cfg:
         if key not in _KNOWN_REVIEW_CHECKS:
-            skipped.append({"check": str(key),
-                            "reason": "unknown check key; not run"})
+            entry = {"check": str(key),
+                     "reason": "unknown check key; not run"}
+            dym = verify.closest(str(key), _KNOWN_REVIEW_CHECKS)
+            if dym:
+                entry["did_you_mean"] = dym
+            skipped.append(entry)
 
     # ----- aggregate
     failed: list[dict] = []

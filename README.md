@@ -28,7 +28,7 @@ Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 
 | 엔진 | `stillgen` (`stillgen`) | 명세 → 생성 요청 컴파일, canvaslint 선언 export, framecheck spec export |
 | 엔진 | `canvaslint` (`Canvaslint`) | 선언 lint, `trace/1` 검증, `content_hash`, `skill_packs` |
 | 엔진 | `framecheck` (`Framecheck`) | 생성 후 픽셀 검수(팔레트·치수·마스크 프록시·video_time) |
-| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(13) · `worldskill`(4) · `danceskill`(10) · `swordskill`(20) | `SKILL.md` **59개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(14) · `worldskill`(4) · `danceskill`(10) · `swordskill`(21) | `SKILL.md` **61개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
 
 레포 간 import는 없다(규약 재사용). 모든 모듈은 `loader.py`가
 `importlib.util.spec_from_file_location`으로 **고유 모듈 이름**(`film_pipeline_vendor_<repo>_<module>`)으로 로드한다.
@@ -148,15 +148,17 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (43개)
+## 도구 목록 (45개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·뒷단·후편집 (4)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (6)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
-| `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?`, `start_frame?`, `character_refs?`, `beat_window?`, `require_i2v?` | `shot-pack/1` — `flow`(prompt/negative/palette/dimensions/references/conditions/start_frame/character_refs/beat_window), `review_spec`, `canvaslint`, `trace`, `stages`, `i2v_anchor` |
+| `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?`, `start_frame?`, `character_refs?`, `beat_window?`, `require_i2v?`, `full=False` | `shot-pack/1` — **기본 컴팩트**: `flow`(prompt/negative/palette/dimensions/start_frame/character_refs/beat_window), `review_spec`, `trace`(trace_id·content_hash·**packs_hash**·skill_packs_count), `stage_passed`, `i2v_anchor`, `canvaslint`(컴팩트), `counts`, 실패만 `errors`/`warnings`(`fix`/`did_you_mean`), `human_review`. `full=True`면 `stages`·`declarations`·12핀 `skill_packs`까지 기존 풀 출력 그대로 |
+| `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
+| `post_gen_check` | `frames?`(경로/목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?`, `video?`, `black_luma=16`, `black_ratio=0.98`, `min_duration_s?`, `max_duration_s?`, `require_audio=False`, `silence_db=-50`, `run_framecheck=True`, `full=False` | ② 생성 후 코드 게이트 `gate/1`(0원) — 파일 존재·디코드·해상도·블랙프레임(루마 히스토그램) + ffprobe 길이/비디오·오디오 스트림 + ffmpeg volumedetect 무음 + Framecheck 측정 프록시. `verdict` `pass|human_review|fail`, 남은 것은 `human_review.items`(눈/VLM) |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
 | `post_edit_concat` | `clips`(`[{input, start_s, end_s, speed?, audio?}]` — `start_s`/`end_s` 대신 `beat_window` 또는 `clip_start_s`/`clip_end_s`), `output`, `speed?`, `execute=False`, `overwrite=False`, `crf=18`, `preset`, `fps?`, `include_audio=True` | `post-edit/1` — 클립별 트림·배속 후 길이, `total_duration_s`, `ffmpeg_command`/`ffmpeg_command_str`, 실행 결과(`returncode`, `output_duration_s`, `duration_matches_expected`), `warnings`, `errors` |
 | `trim_beat_clips` | `post_edit_concat`의 별칭 (`clips, output, speed?, execute?, overwrite?, crf?, preset?, fps?, include_audio?`) | `post-edit/1` |
@@ -165,15 +167,15 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
-| `skills_index` | `pack?`, `query?` | `skills-index/1` — 7팩 59개 스킬 요약(제목·한 줄 요약·헤딩·해시·경로) |
+| `skills_index` | `pack?`, `query?` | `skills-index/1` — 7팩 스킬 요약(제목·한 줄 요약·헤딩·해시·경로) |
 | `skill_get` | `skill_id?`(`<pack>/<skill>` 또는 `skill://…`), `pack?`, `skill?`, `include_content?` | `skill/1` — 메타 + `SKILL.md` 전문(`content`) |
 
 ### Canvaslint (3)
 
 | 도구 | 반환 |
 |---|---|
-| `canvaslint_lint(text, require_i2v?)` | verdict/1 + `trace_id`·`content_hash`·`skill_packs`·`i2v_anchor` (`require_i2v=True`면 I2V 앵커 누락이 오류) |
-| `canvaslint_lint_file(path, require_i2v?)` | 같은 결과(파일 입력) |
+| `canvaslint_lint(text, require_i2v?, full=False)` | **기본 컴팩트** verdict/1(`errors`/`warnings`만 + `fix`/`did_you_mean`, `packs_hash`, `counts`, `i2v_anchor`) / `full=True`면 기존 풀 verdict(`lint[]`·`issues[]`·12핀 `skill_packs`) (`require_i2v=True`면 I2V 앵커 누락이 오류) |
+| `canvaslint_lint_file(path, require_i2v?, full=False)` | 같은 결과(파일 입력) |
 | `canvaslint_compare_ab(a, b)` | A/B 한 변수 검사 |
 
 ### Stillframe (3)
@@ -188,8 +190,8 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 
 | 도구 | 반환 |
 |---|---|
-| `stillgen_compile(dsl, character_lock?, skeleton?, negative?, trace_id?, metadata?, skill_packs?, style_profile?, style_mode?, vector_body?, extraction?, rearrange_ops?)` | `request` + `canvaslint_text` + `canvaslint` verdict + `framecheck_spec` + `validate` |
-| `stillgen_validate(dsl, character_lock?, skeleton?, trace_id?, skill_packs?, vector_body?, extraction?)` | `validate_request` verdict/1 |
+| `stillgen_compile(dsl, character_lock?, skeleton?, negative?, trace_id?, metadata?, skill_packs?, style_profile?, style_mode?, vector_body?, extraction?, rearrange_ops?, full=False)` | **기본 컴팩트**: `request` + `framecheck_spec` + 컴팩트 `canvaslint`/`validate` + `packs_hash`. `full=True`면 `canvaslint_text`·12핀 `skill_packs`·`metadata.skill_packs`까지 기존 그대로 |
+| `stillgen_validate(dsl, character_lock?, skeleton?, trace_id?, skill_packs?, vector_body?, extraction?, full=False)` | `validate_request` verdict/1 (기본 컴팩트) |
 | `stillgen_extract_style(source)` | 스타일 프로필(증거 태그 포함) |
 
 ### choreo — motion (14, 상태 있는 도구는 `session_id`로 격리)
@@ -244,9 +246,29 @@ choreo 원래 MCP 서버의 전역 단일 씬과 JSON 문자열 반환 대신, �
 
 | URI | 내용 |
 |---|---|
-| `skill://index` | `skills_index()` JSON (59개) |
+| `skill://index` | `skills_index()` JSON |
 | `skill://{pack}/{skill}` | 해당 `SKILL.md` 원문 markdown (예: `skill://affectskill/facial-facs`) |
 | `film-pipeline://repos` | 레포 경로·커밋 핀 JSON |
+
+## 2단 검증 게이트와 컴팩트 출력 (2026-12-22)
+
+```
+[레포 계산] 선언·스키마·하드 제약·금지어 (0원)
+   └─ ① pre_gen_check  (코드 게이트, 0원·paid_calls:0)  ─ 실패 → errors[](reason·fix·did_you_mean·line)를 [레포 계산]으로
+         └─ 생성 (Flow 등 유료·최소 호출 — 이 서버 밖)
+               └─ ② post_gen_check (코드 게이트, 0원)  ─ 파일·해상도·블랙프레임 → ffprobe 길이·오디오·무음 → Framecheck 프록시
+                     └─ 통과분만 눈/VLM (human_review.items)
+```
+
+- **컴팩트 기본**: `prepare_shot`·`canvaslint_lint(_file)`·`stillgen_compile`·`stillgen_validate`는 기본이 컴팩트 출력이다.
+  평범한/빈 값은 빼고(`counts`로 개수), `lint[]`·`issues[]` 중복을 없애고, 12핀 `skill_packs`를 `packs_hash`(12 hex)로 줄이고,
+  남은 오류·경고에 `fix` 힌트와 `did_you_mean`(편집거리 제안)을 붙인다. **`full=True`면 기존 풀 출력과 문자 단위로 동일**하다.
+- **fix / did-you-mean**: 규칙 이름 표(`verify.FIXES`, 100여 룰) + 접미 패턴(`_missing`/`_format`/`_unknown`…), 그리고 엔진 detail의
+  `unknown … 'x' (known: …)`에서 유효값 목록을 읽어 최근접 값을 제안한다. 프리셋 이름·`dial`·`motion_tx` action·
+  `review_output` 미지 검사 키에도 같은 제안이 붙는다.
+- **에디터 밖 도구 출력은 그대로**: `review_output`·`stillframe_evaluate`·`motion_*`·`framecheck_*`는 바꾸지 않았다(하위 호환).
+- 실패 시 흐름: `pre_gen_check`의 `passed=false` → `errors[]`(각각 `stage`·`rule`·`detail`·`fix`·`did_you_mean`, Canvaslint는 `line`)만 고쳐
+  다시 `pre_gen_check`. 생성기 호출 전에 막힌다. `post_gen_check`의 `passed=false` → `errors[]`대로 FAIL 컷만 재생성.
 
 ## `prepare_shot` — Flow 앞단 사용법
 
@@ -295,17 +317,18 @@ pack = P.prepare_shot(
 | 키 | 내용 |
 |---|---|
 | `flow.prompt` | Flow에 넣을 프롬프트 문자열 (stillgen 조각 → choreo 조각 순, 중복 제거) |
-| `flow.prompt_fragments` | 조각 목록 |
+| `flow.prompt_fragments` | 조각 목록 (`full=True`만) |
 | `flow.negative` | negative 목록 (stillgen negative + lock `forbidden_changes` + declaration negative) |
 | `flow.palette` | canonical palette `[{name, hex, share, colorspace}]` (Stillframe 기준) |
 | `flow.dimensions` | `{width, height}` (stillgen framecheck spec) |
 | `review_spec` | `to_framecheck_spec` 결과 + `checks` — **그대로 `review_output`에 넘긴다** |
-| `canvaslint` | verdict/1 + `trace_id`·`content_hash`·`skill_packs` |
-| `declarations.canvaslint_text` | Canvaslint가 검사한 라벨 선언 원문(재현 기록) |
-| `trace` | `{trace_id, content_hash, skill_packs, skill_packs_missing}` |
+| `canvaslint` | 컴팩트 verdict/1 + `trace_id`·`content_hash`·`packs_hash` (`full=True`면 12핀 `skill_packs`) |
+| `declarations.canvaslint_text` | Canvaslint가 검사한 라벨 선언 원문(재현 기록, `full=True`만) |
+| `trace` | `{trace_id, content_hash, packs_hash, skill_packs_count, skill_packs_missing}` (`full=True`면 12핀 `skill_packs` 맵) |
 | `passed` / `stage_passed` | 단계별 통과 여부(선언 완전성 기준) |
 | `human_review` | 사람이 볼 항목(비차단 경고) + 항상 사람 판단인 경계 문구 |
-| `stages` | stillframe / stillgen / choreo / timeline 원본 출력 |
+| `stages` | stillframe / stillgen / choreo / timeline 원본 출력 (`full=True`만) |
+| `counts` / `errors` / `warnings` | 실패·경고만 싣고 개수 요약. 각 항목에 `stage`·`rule`·`line`(있으면)·`fix`·`did_you_mean` |
 
 - `trace_id`는 `trace_id=...`로 직접 주거나 `beat`·`shot`·`dsl_slug`로 조립한다(`beat:duel>shot:wide-1>dsl:knight-v1`).
   셋 다 없으면 만들지 않고 Canvaslint가 `trace_id_missing` **warning**으로 알린다(통과는 막지 않음).
@@ -422,11 +445,12 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 
 ```sh
 cd work/film-pipeline-mcp
-python3 tests/test_pipeline.py     # ALL PASS (64 tests), mcp 미설치면 서버 스모크 1개 skip
-# mcp 설치 환경에서는 64개 전부 실행 (서버 도구 43개·리소스·outputSchema 스모크 포함)
+python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서버 스모크 skip
+# mcp 설치 환경에서는 87개 전부 실행 (서버 도구 45개·리소스·outputSchema 스모크 포함)
 ```
 
-포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 59·필터·조회,
+포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 61·필터·조회,
+컴팩트 기본 출력(`full=True` 동치)·`fix`/`did_you_mean`·`pre_gen_check`/`post_gen_check` 2단 게이트(블랙프레임·ffprobe 길이·무음),
 Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
 `prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers·entity_time·blocking 임베드),
 `review_output`(통과·팔레트 불일치·마스크 없음 `human_review`·video_time 깜빡임·vector_layers 프록시·entity_time 동결/가속 프록시·미지 검사),
@@ -456,11 +480,12 @@ work/film-pipeline-mcp/
 ├── README.md
 ├── .gitignore            # vendor/, .venv/, __pycache__/
 ├── loader.py             # 12개 레포 탐색 + spec_from_file_location 고유 로드 + 커밋 핀
-├── skills_index.py       # 7팩 59개 SKILL.md 인덱스 (skills_index / skill_get)
+├── skills_index.py       # 7팩 SKILL.md 인덱스 (skills_index / skill_get)
 ├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 43개 + skill:// 리소스
+├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 45개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
-    └── test_pipeline.py  # 64 tests (mcp 설치 시 서버 스모크 포함)
+    └── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
 ```

@@ -1,4 +1,4 @@
-"""Index over the 7 markdown skill packs (59 SKILL.md files).
+"""Index over the 7 markdown skill packs.
 
 The skill packs are vocabulary, not engines: each skill is one
 ``<repo>/<skill>/SKILL.md`` file that starts with an H1 title and has no
@@ -107,7 +107,7 @@ def _body(entry: dict) -> str:
 
 
 def skills_index(pack: str | None = None, query: str | None = None) -> dict:
-    """List indexed skills (59 by default), optionally filtered.
+    """List indexed skills (all skills in the 7 packs by default), optionally filtered.
 
     ``pack``  — one of the 7 skill-pack repo names.
     ``query`` — case-insensitive substring over id, title, summary,

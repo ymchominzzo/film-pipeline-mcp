@@ -5,7 +5,7 @@ Run:  python3 server.py     (needs ``pip install -r requirements.txt``)
 
 Tools return structured JSON: every tool is annotated ``-> dict[str, object]``
 so the MCP SDK emits an ``outputSchema`` and ``structuredContent`` alongside
-the JSON text block.  The 7 skill packs (59 SKILL.md files) are exposed as
+the JSON text block.  The 7 skill packs' SKILL.md files are exposed as
 ``skill://...`` resources, plus two diagnostic resources:
 
     skill://index                     skills_index() JSON
@@ -30,21 +30,28 @@ import pipeline as P  # noqa: E402
 
 INSTRUCTIONS = (
     "film-pipeline ties 12 video-skill repos behind one MCP server. "
+    "Three bands: [레포 계산] -> ① pre_gen_check (0-cost pre-gen code gate) "
+    "-> generation (Flow stays outside, paid) -> ② post_gen_check "
+    "(0-cost post-gen code gate: file/format/black-frame/ffprobe/measurable "
+    "pixel proxies) -> eyes/VLM for the rest. "
     "Flow front-end: call prepare_shot with beat/shot slugs, a stillframe DSL "
     "and/or a choreo declaration (+ optional vector_layers: style/background/"
     "camera state declaration or preset, optional entity_time overlay "
     "{segments?, proxies?}, optional blocking action declaration, optional "
     "start_frame + character_refs I2V anchor and beat_window [start_s, "
     "end_s] effective beat) -> returns the Flow prompt, palette "
-    "and a review_spec. Flow itself stays outside (generate there). Post-edit: "
-    "post_edit_concat (alias trim_beat_clips) trims each clip's beat window, "
-    "optionally retimes it and concatenates with ffmpeg. Flow "
-    "back-end: call review_output with generated frame path(s) and that "
-    "review_spec -> Framecheck measurements + human_review. trace/1: trace_id "
-    "(beat>shot>dsl>frame>check), content_hash (Canvaslint), skill_packs "
-    "(repo@40-hex commits). Everything is declaration/measurement only: model "
-    "compliance, mood and aesthetics are human_review, and there is no "
-    "automatic regeneration loop."
+    "and a review_spec. Heavy tools are compact by default (failures only, "
+    "fix/did-you-mean hints, packs_hash instead of the 12-pin map); pass "
+    "full=True for the untouched full output. Flow itself stays outside "
+    "(generate there). Post-edit: post_edit_concat (alias trim_beat_clips) "
+    "trims each clip's beat window, optionally retimes it and concatenates "
+    "with ffmpeg. Flow back-end: call post_gen_check with generated frame "
+    "path(s)/video and that review_spec -> code gate + human_review, or "
+    "review_output for the full Framecheck result. trace/1: trace_id "
+    "(beat>shot>dsl>frame>check), content_hash (Canvaslint), packs_hash "
+    "(12 repo commit pins). Everything is declaration/measurement only: "
+    "model compliance, mood and aesthetics are human_review, and there is "
+    "no automatic regeneration loop."
 )
 
 mcp = MCPServer("film-pipeline", instructions=INSTRUCTIONS)
@@ -74,7 +81,8 @@ def prepare_shot(declaration: dict | None = None,
                  start_frame: str | dict | None = None,
                  character_refs: list | str | None = None,
                  beat_window: list | dict | None = None,
-                 require_i2v: bool = False) -> dict[str, object]:
+                 require_i2v: bool = False,
+                 full: bool = False) -> dict[str, object]:
     """Flow front-end: beat/shot/declaration -> Flow prompt + palette + review spec.
 
     Runs choreo compile_prompt/timeline_compile/vector-layer compile, Stillframe
@@ -99,8 +107,9 @@ def prepare_shot(declaration: dict | None = None,
     [start_s, end_s] effective beat window (1.5-3.5 s ideal) for post-edit
     trim. Missing anchors warn by default, error with require_i2v=True;
     adds flow.start_frame/character_refs/beat_window and i2v_anchor.
-    Returns shot-pack/1: flow.prompt/negative/palette/dimensions,
-    review_spec (pass straight to review_output), canvaslint verdict, trace.
+    Returns shot-pack/1 (compact by default: flow prompt/negative/palette/
+    dimensions, review_spec, trace with packs_hash, failures only with fix/
+    did_you_mean, counts; full=True restores stages/declarations/skill_packs).
     """
     return P.prepare_shot(
         declaration=declaration, stillframe_dsl=stillframe_dsl,
@@ -111,7 +120,85 @@ def prepare_shot(declaration: dict | None = None,
         review_checks=review_checks, entity_time=entity_time,
         blocking=blocking, start_frame=start_frame,
         character_refs=character_refs, beat_window=beat_window,
-        require_i2v=require_i2v,
+        require_i2v=require_i2v, full=full,
+    )
+
+
+@mcp.tool()
+def pre_gen_check(declaration: dict | None = None,
+                  stillframe_dsl: str | None = None,
+                  beat: str | None = None,
+                  shot: str | None = None,
+                  dsl_slug: str | None = None,
+                  trace_id: str | None = None,
+                  timeline: dict | None = None,
+                  vector_layers: dict | str | None = None,
+                  character_lock: dict | None = None,
+                  skeleton: dict | None = None,
+                  negative: list[str] | None = None,
+                  metadata: dict | None = None,
+                  skill_packs: dict | None = None,
+                  review_checks: dict | None = None,
+                  entity_time: dict | None = None,
+                  blocking: dict | None = None,
+                  start_frame: str | dict | None = None,
+                  character_refs: list | str | None = None,
+                  beat_window: list | dict | None = None,
+                  require_i2v: bool = False,
+                  forbidden: list[str] | None = None) -> dict[str, object]:
+    """① Pre-generation code gate (0 paid calls): [레포 계산] -> go/no-go.
+
+    Takes the same inputs as prepare_shot and returns gate/1: passed,
+    stage_passed, errors/warnings (each with fix + did_you_mean), counts,
+    trace fields; when passed it also carries the ready prompt, negative and
+    review_spec. On failure the caller fixes errors[] and reruns — no
+    generator call.
+    """
+    return P.pre_gen_check(
+        declaration=declaration, stillframe_dsl=stillframe_dsl,
+        beat=beat, shot=shot, dsl_slug=dsl_slug, trace_id=trace_id,
+        timeline=timeline, vector_layers=vector_layers,
+        character_lock=character_lock, skeleton=skeleton,
+        negative=negative, metadata=metadata, skill_packs=skill_packs,
+        review_checks=review_checks, entity_time=entity_time,
+        blocking=blocking, start_frame=start_frame,
+        character_refs=character_refs, beat_window=beat_window,
+        require_i2v=require_i2v, forbidden=forbidden,
+    )
+
+
+@mcp.tool()
+def post_gen_check(frames: list[str] | str | None = None,
+                   spec: dict | None = None,
+                   trace_id: str | None = None,
+                   extra_checks: dict | None = None,
+                   video: str | None = None,
+                   black_luma: float = 16.0,
+                   black_ratio: float = 0.98,
+                   min_duration_s: float | None = None,
+                   max_duration_s: float | None = None,
+                   require_audio: bool = False,
+                   silence_db: float = -50.0,
+                   run_framecheck: bool = True,
+                   full: bool = False,
+                   ffprobe: str = "ffprobe",
+                   ffmpeg: str = "ffmpeg") -> dict[str, object]:
+    """② Post-generation code gate (0 paid calls): files -> measurable -> eyes.
+
+    File gate: exists, decodes, resolution vs spec dimensions, black frame
+    (luma histogram); for video: ffprobe duration/video+audio streams and
+    ffmpeg volumedetect silence. Then Framecheck measurable proxies via
+    review_output when spec/extra_checks is given. Returns gate/1 (passed,
+    verdict pass|human_review|fail, file_checks, framecheck summary,
+    errors/warnings with fix, human_review.items for the eye/VLM pass).
+    """
+    return P.post_gen_check(
+        frames=frames, spec=spec, trace_id=trace_id,
+        extra_checks=extra_checks, video=video, black_luma=black_luma,
+        black_ratio=black_ratio, min_duration_s=min_duration_s,
+        max_duration_s=max_duration_s, require_audio=require_audio,
+        silence_db=silence_db, run_framecheck=run_framecheck, full=full,
+        ffprobe=ffprobe, ffmpeg=ffmpeg,
     )
 
 
@@ -186,7 +273,7 @@ def review_output(frames: list[str] | str, spec: dict | None = None,
 @mcp.tool()
 def skills_index(pack: str | None = None,
                  query: str | None = None) -> dict[str, object]:
-    """Index the 59 SKILL.md files across the 7 skill packs (optional filter)."""
+    """Index the SKILL.md files across the 7 skill packs (optional filter)."""
     return P.skills_index(pack=pack, query=query)
 
 
@@ -204,16 +291,20 @@ def skill_get(skill_id: str | None = None, pack: str | None = None,
 # =====================================================================
 
 @mcp.tool()
-def canvaslint_lint(text: str, require_i2v: bool = False) -> dict[str, object]:
-    """Canvaslint declaration lint (verdict/1 + trace_id/content_hash/skill_packs).
+def canvaslint_lint(text: str, require_i2v: bool = False,
+                    full: bool = False) -> dict[str, object]:
+    """Canvaslint declaration lint (verdict/1 + trace_id/content_hash/packs_hash).
+    Compact by default (failures only + fix/did_you_mean); full=True gives
+    the untouched verdict (lint[]/issues[]/12-pin skill_packs).
     require_i2v=True makes missing start_frame/character_refs I2V anchors errors."""
-    return P.canvaslint_lint(text, require_i2v=require_i2v)
+    return P.canvaslint_lint(text, require_i2v=require_i2v, full=full)
 
 
 @mcp.tool()
-def canvaslint_lint_file(path: str, require_i2v: bool = False) -> dict[str, object]:
-    """Canvaslint declaration lint of a file on disk."""
-    return P.canvaslint_lint_file(path, require_i2v=require_i2v)
+def canvaslint_lint_file(path: str, require_i2v: bool = False,
+                         full: bool = False) -> dict[str, object]:
+    """Canvaslint declaration lint of a file on disk (compact unless full=True)."""
+    return P.canvaslint_lint_file(path, require_i2v=require_i2v, full=full)
 
 
 @mcp.tool()
@@ -261,7 +352,8 @@ def stillgen_compile(dsl: str | None = None,
                      style_mode: str = "fill",
                      vector_body: dict | None = None,
                      extraction: dict | None = None,
-                     rearrange_ops: list | None = None) -> dict[str, object]:
+                     rearrange_ops: list | None = None,
+                     full: bool = False) -> dict[str, object]:
     """stillframe DSL -> generation request + Canvaslint text + framecheck spec.
 
     skill_packs defaults to the local 12 repo commit pins. metadata needs
@@ -273,7 +365,7 @@ def stillgen_compile(dsl: str | None = None,
         negative=negative, trace_id=trace_id, metadata=metadata,
         skill_packs=skill_packs, style_profile=style_profile,
         style_mode=style_mode, vector_body=vector_body,
-        extraction=extraction, rearrange_ops=rearrange_ops,
+        extraction=extraction, rearrange_ops=rearrange_ops, full=full,
     )
 
 
@@ -283,12 +375,13 @@ def stillgen_validate(dsl: str, character_lock: dict | None = None,
                       trace_id: str | None = None,
                       skill_packs: dict | None = None,
                       vector_body: dict | None = None,
-                      extraction: dict | None = None) -> dict[str, object]:
+                      extraction: dict | None = None,
+                      full: bool = False) -> dict[str, object]:
     """stillgen whole-request declaration judgement (verdict/1)."""
     return P.stillgen_validate(
         dsl, character_lock=character_lock, skeleton=skeleton,
         trace_id=trace_id, skill_packs=skill_packs, vector_body=vector_body,
-        extraction=extraction,
+        extraction=extraction, full=full,
     )
 
 
@@ -627,7 +720,7 @@ def repo_status() -> dict[str, object]:
 # =====================================================================
 
 @mcp.resource("skill://index", name="skills-index",
-              description="Index of the 59 SKILL.md files across the 7 skill packs",
+              description="Index of the SKILL.md files across the 7 skill packs",
               mime_type="application/json")
 def skill_index_resource() -> dict:
     return P.skills_index()
