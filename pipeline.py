@@ -21,7 +21,7 @@ installed:
                         inverse edit suggestions.
     engine wrappers     canvaslint_lint, stillframe_evaluate, stillgen_compile,
                         motion_eval (per-session state), framecheck_* ...
-    skills_index / skill_get  index over the 56 SKILL.md files.
+    skills_index / skill_get  index over the SKILL.md files of the 7 skill packs.
 
 What the pipeline does NOT do, stated plainly:
 - It never calls a generation model or Google Flow.  Flow stays outside.
@@ -960,7 +960,7 @@ def framecheck_entity_time(frames: list, freeze: dict | None = None,
 # =====================================================================
 
 def skills_index(pack: str | None = None, query: str | None = None) -> dict:
-    """Index the 56 SKILL.md files across the 7 skill packs."""
+    """Index the SKILL.md files across the 7 skill packs."""
     return _skills.skills_index(pack=pack, query=query)
 
 
