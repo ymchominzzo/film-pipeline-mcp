@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "film-pipeline-mcp"
 version = "0.1.0"
-description = "Unified MCP stdio skeleton over 12 video-skill repos (choreo, Stillframe, Canvaslint, Framecheck, stillgen + 7 skill packs)"
+description = "Unified local MCP stdio hub over 12 video-skill repos (61 SKILL.md) and 45 tools: pre_gen_check / post_gen_check 2-stage 0-credit gates, prepare_shot / review_output, compact defaults (full=True opt-in), trace/1 packs_hash, fix / did_you_mean hints"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
