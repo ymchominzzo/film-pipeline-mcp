@@ -26,6 +26,20 @@ and returns a structured ``clip-gate/1`` verdict:
    and ``full_speed_cut_review`` — mouth drift after the line ends, face
    identity drift at cuts, broken eyeline (Kling lip-sync fails outside
    1-sentence close-up demos).
+7. ``stacked_camera_moves`` — contradictory / stacked camera moves in one
+   clip: ``static`` wording together with a move (push-in / pull-out /
+   pan / tilt / zoom / orbit / crane / track), opposite moves (zoom in vs
+   zoom out, pan left vs pan right, tilt up vs tilt down), or two move
+   families at once (``push_in + zoom`` = dolly zoom and ``pan + track``
+   are allowed compounds).
+8. ``unattributed_quote_dialogue`` — quoted dialogue (``"…"`` / ``“…”`` /
+   ``「…」`` / ``『…』`` / ``'…'``) with no speaker name or ``@name`` nearby
+   (card ``speaker``/``cast`` or text attribution).  Unattributed quotes
+   become invented on-screen subtitles.
+9. ``i2v_still_redescription`` — only when the card is image-to-video
+   (``mode: "i2v"`` or options ``mode``/``i2v``): the prompt re-describes
+   dense static appearance / wardrobe / setting instead of focusing on
+   motion and camera.  The i2v start frame already carries the look.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -51,6 +65,9 @@ Input card keys (aliases accepted where noted)::
     end_frame_ref (used by check_clip_cards for the next card's seam),
     has_dialogue (dialogue | lip_sync) + post_dialogue_mouth_closed,
     eyeline_matched, full_speed_cut_review (or a lip_sync_review dict),
+    camera (camera_move | camera_motion | camera_state),
+    speaker (dialogue_speaker | speakers | cast | cast_names | characters),
+    mode (gen_mode | generation_mode; "i2v" = image-to-video), i2v,
     overrides (waivers), checks
 
 Result (``clip-gate/1``)::
@@ -71,6 +88,8 @@ __all__ = [
     "check_clip_card", "check_clip_cards", "lint_clip_card",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
+    "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
+    "MOTION_CAMERA_PATTERNS",
 ]
 
 SCHEMA = "clip-gate/1"
@@ -94,7 +113,9 @@ _TEXT_KEYS = ("prompt", "prompt_text", "text", "motion", "action",
               "description")
 
 _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
-                "start_frame_anchors", "seam_continuity", "lip_sync_review")
+                "start_frame_anchors", "seam_continuity", "lip_sync_review",
+                "stacked_camera_moves", "unattributed_quote_dialogue",
+                "i2v_still_redescription")
 CHECK_NAMES = _CHECK_NAMES
 
 # rule -> (check name, default severity, fix line)
@@ -139,6 +160,25 @@ RULES: dict[str, tuple[str, str, str]] = {
         "at cuts, eyeline mismatch — set post_dialogue_mouth_closed, "
         "eyeline_matched, full_speed_cut_review",
     ),
+    "clip_stacked_camera_moves": (
+        "stacked_camera_moves", "warning",
+        "one clip, one camera move: drop the static wording or the move, "
+        "or keep a single move (dolly zoom = push_in + zoom and pan + track "
+        "are allowed compounds)",
+    ),
+    "clip_unattributed_quote_dialogue": (
+        "unattributed_quote_dialogue", "warning",
+        "attribute every quoted line to a speaker right next to it "
+        "(@name: \"…\" / Kai says \"…\" / 한치가 \"…\" 라고 말한다) or set "
+        "speaker on the card — unattributed quotes turn into invented "
+        "on-screen subtitles",
+    ),
+    "clip_i2v_still_redescription": (
+        "i2v_still_redescription", "warning",
+        "i2v: the start frame already carries appearance/wardrobe/setting — "
+        "drop the still description and write only motion + camera (e.g. "
+        "'she turns toward the camera, coat trailing; slow push-in')",
+    ),
 }
 
 _FREEZE_FIX_KO = ("end mid-motion instead: '동작 도중에 끊어라' — a held "
@@ -169,6 +209,154 @@ FREEZE_PATTERNS: tuple[tuple[str, str, str, str, str], ...] = (
     ("en_remains_still", "en", r"\bremain(?:s|ing)?\s+(?:still|frozen|in place)\b",
      "remains still", _FREEZE_FIX_EN),
 )
+
+I2V_MODES = frozenset(("i2v", "img2v", "img2vid", "img2video", "image_to_video",
+                       "image-to-video", "i2v_mode"))
+
+# (id, family, direction, lang, regex, display) — camera wording rules
+# (rule 7 stacked_camera_moves).  family: static | push_in | pull_out | pan |
+# tilt | zoom | orbit | crane | track.
+CAMERA_MOVE_PATTERNS: tuple[tuple[str, str, str | None, str, str, str], ...] = (
+    # --- static (contradicts any move) ---
+    ("en_static", "static", None, "en", r"\bstatic\b", "static"),
+    ("en_locked", "static", None, "en",
+     r"\blocked[\s-]*(?:off|camera|shot|frame)\b", "locked-off"),
+    ("en_fixed_camera", "static", None, "en",
+     r"\bfixed\s+camera\b|\bcamera\s+(?:is\s+|stays?\s+|remains?\s+)?"
+     r"(?:fixed|locked|static|still|motionless)\b", "fixed camera"),
+    ("en_no_camera_move", "static", None, "en",
+     r"\b(?:no|without)\s+camera\s+(?:movement|motion|move)\b",
+     "no camera movement"),
+    ("en_tripod", "static", None, "en", r"\btripod\s+shot\b", "tripod shot"),
+    ("ko_static", "static", None, "ko",
+     r"고정\s*(?:카메라|샷|화면|구도|촬영)|카메라\s*고정|"
+     r"정지\s*(?:화면|카메라|샷|구도)|"
+     r"카메라는?\s*(?:고정|정지|움직이지\s*않)", "고정 카메라"),
+    # --- push in ---
+    ("en_push_in", "push_in", "in", "en",
+     r"\bpush(?:es|ing)?[\s-]*in(?:to)?\b", "push-in"),
+    ("en_dolly_in", "push_in", "in", "en",
+     r"\bdolly(?:s|ing)?[\s-]*(?:in|inward|forward)\b", "dolly in"),
+    ("en_slow_push", "push_in", "in", "en", r"\bslow\s+push\b",
+     "slow push"),
+    ("ko_push_in", "push_in", "in", "ko",
+     r"푸시\s*인|돌리\s*인|카메라가?\s*(?:천천히\s*)?다가", "푸시 인"),
+    # --- pull out ---
+    ("en_pull_out", "pull_out", "out", "en",
+     r"\bpull(?:s|ing)?[\s-]*(?:out|back|away)\b|\bpull[\s-]*away\b",
+     "pull-out"),
+    ("en_dolly_out", "pull_out", "out", "en",
+     r"\bdolly(?:s|ing)?[\s-]*(?:out|outward|back)\b", "dolly out"),
+    ("ko_pull_out", "pull_out", "out", "ko",
+     r"풀\s*아웃|돌리\s*아웃|카메라가?\s*(?:뒤로|물러)", "풀 아웃"),
+    # --- pan ---
+    ("en_pan_left", "pan", "left", "en",
+     r"\bpan(?:s|ning)?\s+(?:to\s+the\s+)?left\b", "pan left"),
+    ("en_pan_right", "pan", "right", "en",
+     r"\bpan(?:s|ning)?\s+(?:to\s+the\s+)?right\b", "pan right"),
+    ("en_pan", "pan", None, "en", r"\bpan(?:s|ning|ned)?\b", "pan"),
+    ("ko_pan", "pan", None, "ko", r"좌우\s*팬|팬\s*(?:좌|우)", "팬"),
+    # --- tilt ---
+    ("en_tilt_up", "tilt", "up", "en", r"\btilt(?:s|ing)?\s+up\b",
+     "tilt up"),
+    ("en_tilt_down", "tilt", "down", "en",
+     r"\btilt(?:s|ing)?\s+down\b", "tilt down"),
+    ("en_tilt", "tilt", None, "en", r"\btilt(?:s|ing|ed)?\b", "tilt"),
+    ("ko_tilt", "tilt", None, "ko", r"틸트", "틸트"),
+    # --- zoom ---
+    ("en_zoom_in", "zoom", "in", "en",
+     r"\bzoom(?:s|ing)?\s+in\b", "zoom in"),
+    ("en_zoom_out", "zoom", "out", "en",
+     r"\bzoom(?:s|ing)?\s+out\b", "zoom out"),
+    ("en_zoom", "zoom", None, "en", r"\bzoom(?:s|ing|ed)?\b", "zoom"),
+    ("ko_zoom", "zoom", None, "ko", r"줌\s*(?:인|아웃)", "줌"),
+    # --- orbit ---
+    ("en_orbit", "orbit", None, "en", r"\borbit(?:s|ing|ed)?\b", "orbit"),
+    ("en_arc_around", "orbit", None, "en",
+     r"\barc(?:s|ing)?\s+(?:around|round)\b|"
+     r"\b(?:sweep|circle|circles|circling)\s+around\b", "arc around"),
+    ("ko_orbit", "orbit", None, "ko",
+     r"오빗|궤도\s*회전|(?:대상|인물)\s*주위를?\s*(?:돌|회전)", "오빗"),
+    # --- crane / jib ---
+    ("en_crane", "crane", None, "en",
+     r"\bcrane(?:s|d|ing)?\b|\bjib\b|\bboom\s+(?:up|down|shot)\b",
+     "crane"),
+    # --- track / truck ---
+    ("en_track", "track", None, "en",
+     r"\btrack(?:s|ing)?\s+(?:shot|with|alongside|beside|behind|ahead)\b|"
+     r"\bfollow(?:s|ing)?\s+shot\b", "tracking shot"),
+    ("ko_track", "track", None, "ko", r"트래킹\s*샷", "트래킹 샷"),
+)
+
+# Families that are one legitimate compound move (not a conflict).
+_CAMERA_ALLOWED_COMPOUNDS = (
+    frozenset(("push_in", "zoom")),   # dolly zoom (zolly / vertigo effect)
+    frozenset(("pan", "track")),      # trucking pan
+)
+_CAMERA_OPPOSITE_PAIRS = (("in", "out"), ("left", "right"), ("up", "down"))
+
+_CAMERA_TEXT_KEYS = ("camera", "camera_move", "camera_motion", "camera_state")
+
+# Quoted-dialogue wording (rule 8 unattributed_quote_dialogue).
+_QUOTE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("double", re.compile(r'"([^"\n]{1,200})"')),
+    ("curly", re.compile(r"“([^”\n]{1,200})”")),
+    ("corner", re.compile(r"「([^」\n]{1,200})」")),
+    ("white_corner", re.compile(r"『([^』\n]{1,200})』")),
+    ("single_curly", re.compile(r"‘([^’\n]{1,200})’")),
+    ("single", re.compile(r"(?<![A-Za-z0-9])'([^'\n]{2,200})'(?![A-Za-z0-9])")),
+)
+_SPEAKER_HANDLE_RE = re.compile(r"@[\w\uac00-\ud7a3][\w\uac00-\ud7a3.\-]*")
+_NON_DIALOGUE_CUE_RE = re.compile(
+    r"\b(?:reads?|sign|label(?:s|led|ed)?|titled?|written|inscription|"
+    r"placard|banner|tattoo|title\s+card|word)\b[^.\n]{0,24}$",
+    re.IGNORECASE)
+_KR_VERBS = (
+    r"(?:말한다|말했다|외친다|외쳤다|속삭인다|속삭였다|중얼거린다|"
+    r"중얼거렸다|소리친다|소리쳤다|물었다|답했다|묻는다|"
+    r"말하듯|장난스레)"
+)
+_KR_SPEECH_VERB_RE = re.compile(
+    r"(?:라고|하고)\s*([가-힣]{1,5})(?:이|가|는|은|도)?\s*" + _KR_VERBS
+    + r"|([가-힣]{2,5})(?:이|가|는|은)?\s*" + _KR_VERBS)
+_KR_SPEECH_AFTER_RE = re.compile(r"^(?:라고|하고)\s*(?:[가-힣]{1,5}(?:이|가|는|은|도)?\s*)?" + _KR_VERBS)
+_KR_SUBJECT_BEFORE_RE = re.compile(r"([가-힣]{1,3}\s?[가-힣]{1,2})(?:이|가|는|은)\s*$")
+_KR_PRONOUNS = frozenset(("그", "그녀", "그가", "그녀가", "그는", "그녀는",
+                          "나", "내가", "너", "네가", "우리", "그들"))
+_KR_NON_NAMES = frozenset(("라고", "하고"))
+_QUOTE_CLOSERS = " \"'”」』‘\t\n"
+_NAME_TOKEN_RE = re.compile(r"\b([A-Z][a-z]{1,})\b")
+_NAME_COLON_RE = re.compile(r"\b([A-Z][A-Za-z][\w-]{1,20})\s*[:：]\s*$")
+_NAME_STOPWORDS = frozenset((
+    "The", "A", "An", "He", "She", "They", "It", "His", "Her", "Their",
+    "Its", "Camera", "Close", "Cut", "Shot", "Then", "Suddenly", "Both",
+    "But", "And", "As", "In", "On", "At", "With", "From", "When", "While",
+    "After", "Before", "Now", "Slowly", "Wide", "Medium", "Extreme", "Finally",
+    "Meanwhile", "Up", "Down", "Out", "Over", "Into", "Behind", "Beside",
+    "Across", "Through", "Against", "We", "You", "This", "That", "These",
+    "Those", "There", "Here", "All", "One", "Two", "No", "Yes", "Static",
+    "Hard", "Soft", "Quick", "Quickly", "Then", "Next", "Later", "Inside",
+    "Outside", "Above", "Below", "Under", "Between", "Before", "Or", "So",
+    "If", "Do", "Not", "Don't", "Stop", "Run", "Go", "Wait", "Hey", "Oh",
+))
+_SPEAKER_CARD_KEYS = ("speaker", "dialogue_speaker", "speakers", "cast",
+                      "cast_names", "characters")
+
+# i2v still re-description (rule 9 i2v_still_redescription).
+STATIC_APPEARANCE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(re.compile(p, re.IGNORECASE) for p in (
+    # appearance / wardrobe
+    r"\b(?:hair|hairstyle|braid|ponytail|bangs|beard|scar|tattoo|freckles|makeup|lipstick)\b",
+    r"\b(?:eyes|eyebrows|eyelashes|complexion|skin|face)\b",
+    r"\b(?:wears?|wearing|dressed|outfit|costume|coat|jacket|cloak|armou?r|robe|dress|hanbok|hoodie|shirt|blouse|pants|trousers|skirt|boots|shoes|gloves|scarf|hat|helmet|cape|sash|belt|uniform|kimono|suit|jewelry|earrings|necklace)\b",
+    # setting
+    r"\b(?:background|setting|scenery|backdrop|room|alley|street|forest|mountain|sky|clouds|sunset|city|village|buildings?|tower|castle|walls?|floor|ground|trees|grass|snow|rain|sea|ocean|river|desk|table|window|door|interior|exterior|bricks?|concrete|neon\s+signs?)\b",
+    # korean
+    r"머리카락|머리|눈동자|화장|복장|의상|외투|코트|갑옷|한복|드레스|셔츠|바지|치마|부츠|장화|장갑|스카프|모자|망토|배경|골목|거리|숲|하늘|구름|도시|마을|건물|벽|바닥|나무|풀|바다|강|창문",
+))
+MOTION_CAMERA_PATTERNS: tuple[re.Pattern[str], ...] = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"\b(?:move|moves|moving|movement|turn|turns|turning|step|steps|stepping|walk|walks|walking|run|runs|running|lunge|lunges|swing|swings|swinging|slash|slashes|thrust|thrusts|reach|reaches|lift|lifts|raise|raises|breathe|breathes|breathing|blink|blinks|draw|draws|spin|spins|spinning|jerk|jerks|drift|drifts|sway|sways|trail|trails|trailing|flap|flaps|flutter|flutters|whirl|whirls|dodge|dodges|strike|strikes|dash|dashes|leap|leaps|falls|recoil|recoils|shake|shakes|camera|push|pushes|pan|pans|tilt|zooms?|orbit|orbits|dolly|tracks?|nod|nods|pull|pulls|charge|charges|grip|grips)\b",
+    r"움직|돌아|돌아선|걷|걸어|뛰|달려|휘두|넘어|돌진|회전|스윙|휘저|밀고|당기|기울|흔들|카메라|줌|팬|들어올|내려|잡아|던지|막아|베어|찌르|숨을|호흡|깜빡",
+))
 
 _ANCHOR_ALIASES: dict[str, str] = {
     "sash": "sash",
@@ -758,6 +946,210 @@ def _check_seam(card: dict, prev_end_frame_ref, opts: dict):
     }]
 
 
+def _camera_texts(card: dict, text_keys) -> list[tuple[str, str]]:
+    out = list(_collect_prompt_text(card, text_keys))
+    for key in _CAMERA_TEXT_KEYS:
+        val = card.get(key)
+        if isinstance(val, str) and val.strip():
+            out.append((key, val))
+        elif isinstance(val, (list, tuple)):
+            parts = [str(it).strip() for it in val
+                     if isinstance(it, str) and it.strip()]
+            if parts:
+                out.append((key, "\n".join(parts)))
+    return out
+
+
+def _check_stacked_camera_moves(card: dict, text_keys, opts: dict):
+    texts = _camera_texts(card, text_keys)
+    if not texts:
+        return None  # skipped: no prompt text / camera wording on the card
+    hits: dict[str, dict] = {}
+    for _pid, family, direction, lang, regex, display in CAMERA_MOVE_PATTERNS:
+        flags = re.IGNORECASE if lang == "en" else 0
+        try:
+            rx = re.compile(regex, flags)
+        except re.error:
+            continue
+        for key, text in texts:
+            m = rx.search(text)
+            if not m:
+                continue
+            fam = hits.setdefault(family, {"terms": [], "directions": [],
+                                           "sources": []})
+            if display not in fam["terms"]:
+                fam["terms"].append(display)
+            if direction and direction not in fam["directions"]:
+                fam["directions"].append(direction)
+            if key not in fam["sources"]:
+                fam["sources"].append(key)
+    families = set(hits)
+    if not families:
+        return []
+    conflicts: list[str] = []
+    moving = families - {"static"}
+    if "static" in families and moving:
+        conflicts.append(
+            "static alongside " + ", ".join(sorted(moving))
+            + " (the camera cannot stay static and "
+            + "/".join(sorted(moving)) + " in one clip)")
+    if len(moving) >= 2 and moving not in _CAMERA_ALLOWED_COMPOUNDS:
+        conflicts.append(
+            "stacked camera moves: " + " + ".join(sorted(moving))
+            + f" ({len(moving)} move families on one clip)")
+    for family in sorted(moving):
+        dirs = set(hits[family]["directions"])
+        for a, b in _CAMERA_OPPOSITE_PAIRS:
+            if a in dirs and b in dirs:
+                conflicts.append(
+                    f"opposite moves: {family} {a} vs {family} {b}")
+    if not conflicts:
+        return []
+    terms = {family: hits[family]["terms"] for family in sorted(hits)}
+    return [{
+        "rule": "clip_stacked_camera_moves",
+        "detail": "; ".join(conflicts),
+        "conflicts": conflicts,
+        "families": sorted(families),
+        "terms": terms,
+    }]
+
+
+def _speaker_declared(card: dict) -> bool:
+    for key in _SPEAKER_CARD_KEYS:
+        val = card.get(key)
+        if isinstance(val, str) and val.strip():
+            return True
+        if isinstance(val, (list, tuple, set, dict)) and val:
+            return True
+    return False
+
+
+def _attribution_window(text: str, start: int, end: int, radius: int = 60,
+                        stop: str = "\n") -> str:
+    """Text around a quote up to the nearest line / sentence terminator,
+    with the quoted content itself cut out (so 'Run!' is not a name)."""
+    lo = max(0, start - radius)
+    hi = min(len(text), end + radius)
+    for sep in (stop, ".", "。", "!", "?"):
+        cut = text.rfind(sep, lo, start)
+        if cut != -1:
+            lo = max(lo, cut + 1)
+        nxt = text.find(sep, end, hi)
+        if nxt != -1:
+            hi = min(hi, nxt + 1)
+    return text[lo:start] + " " + text[end:hi]
+
+
+def _quote_is_attributed(outside: str, before: str, after: str) -> bool:
+    if _SPEAKER_HANDLE_RE.search(outside):
+        return True
+    for m in _KR_SPEECH_VERB_RE.finditer(outside):
+        name = (m.group(1) or m.group(2) or "").strip()
+        if name and name not in _KR_NON_NAMES and name not in _KR_PRONOUNS:
+            return True
+    bare_before = before.rstrip(_QUOTE_CLOSERS)
+    bare_after = after.lstrip(_QUOTE_CLOSERS)
+    if _NAME_COLON_RE.search(bare_before):
+        return True
+    # 한치가 "…"라고 말한다 — subject name before the quote, verb after it
+    subj = _KR_SUBJECT_BEFORE_RE.search(bare_before)
+    if subj and subj.group(1).replace(" ", "") not in _KR_PRONOUNS \
+            and _KR_SPEECH_AFTER_RE.match(bare_after):
+        return True
+    for m in _NAME_TOKEN_RE.finditer(outside):
+        if m.group(1) not in _NAME_STOPWORDS:
+            return True
+    return False
+
+
+def _check_unattributed_quote_dialogue(card: dict, text_keys, opts: dict):
+    texts = _collect_prompt_text(card, text_keys)
+    if not texts:
+        return None  # skipped: no prompt text on the card
+    if _speaker_declared(card):
+        return []  # speaker/cast on the card attributes every quote
+    unattributed: list[dict] = []
+    total = 0
+    for key, text in texts:
+        seen: set[tuple[int, int]] = set()
+        for _kind, rx in _QUOTE_PATTERNS:
+            for m in rx.finditer(text):
+                start, end = m.span(1)
+                if (start, end) in seen:
+                    continue
+                quote = m.group(1).strip()
+                if not re.search(r"[^\W\d_]", quote):
+                    continue  # no letters in the quotes (numbers / symbols)
+                before = text[max(0, start - 40):start]
+                if _NON_DIALOGUE_CUE_RE.search(before):
+                    continue  # a sign / label / title, not spoken dialogue
+                seen.add((start, end))
+                total += 1
+                outside = _attribution_window(text, start, end)
+                if _quote_is_attributed(outside, before, text[end:end + 40]):
+                    continue
+                if len(unattributed) < 8:
+                    unattributed.append({
+                        "text": quote[:120], "source": key,
+                        "position": m.start(1),
+                    })
+    if not unattributed:
+        return []
+    snippet = unattributed[0]["text"]
+    return [{
+        "rule": "clip_unattributed_quote_dialogue",
+        "detail": (f"{total} quoted line(s) without a speaker name / @name "
+                   f"nearby (e.g. \"{snippet}\") — generators invent "
+                   "on-screen subtitles from unattributed quotes"),
+        "quotes": unattributed,
+        "quote_count": total,
+    }]
+
+
+def _card_mode(card: dict, opts: dict) -> str | None:
+    for source in (opts, card):
+        for key in ("mode", "gen_mode", "generation_mode"):
+            val = source.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip().lower()
+        if _truthy(source.get("i2v")):
+            return "i2v"
+    return None
+
+
+def _check_i2v_still_redescription(card: dict, text_keys, opts: dict):
+    mode = _card_mode(card, opts)
+    if mode not in I2V_MODES:
+        return None  # skipped: not an image-to-video card
+    texts = _collect_prompt_text(card, text_keys)
+    if not texts:
+        return None
+    text = "\n".join(t for _k, t in texts)
+    static_hits = sum(len(rx.findall(text)) for rx in STATIC_APPEARANCE_PATTERNS)
+    motion_hits = sum(len(rx.findall(text)) for rx in MOTION_CAMERA_PATTERNS)
+    try:
+        min_static = int(opts.get("i2v_min_static_terms", 3))
+    except (TypeError, ValueError):
+        min_static = 3
+    try:
+        ratio = float(opts.get("i2v_static_motion_ratio", 2.0))
+    except (TypeError, ValueError):
+        ratio = 2.0
+    if not (static_hits >= min_static and static_hits >= ratio * motion_hits):
+        return []
+    return [{
+        "rule": "clip_i2v_still_redescription",
+        "detail": (f"i2v prompt re-describes the start frame: {static_hits} "
+                   f"static appearance/wardrobe/setting terms vs "
+                   f"{motion_hits} motion/camera terms — the i2v start "
+                   "image already carries the look; describe only motion "
+                   "and camera"),
+        "static_terms": static_hits,
+        "motion_terms": motion_hits,
+    }]
+
+
 # ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
@@ -811,6 +1203,12 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_victim_reaction(card, opts), "victim_reaction")
     emit(_check_start_frame_anchors(card, opts), "start_frame_anchors")
     emit(_check_lip_sync_review(card, opts), "lip_sync_review")
+    emit(_check_stacked_camera_moves(card, text_keys, opts),
+         "stacked_camera_moves")
+    emit(_check_unattributed_quote_dialogue(card, text_keys, opts),
+         "unattributed_quote_dialogue")
+    emit(_check_i2v_still_redescription(card, text_keys, opts),
+         "i2v_still_redescription")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")

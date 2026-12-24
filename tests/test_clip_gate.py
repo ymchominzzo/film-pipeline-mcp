@@ -309,6 +309,179 @@ class TestLipSyncReview(unittest.TestCase):
                          ["eyeline_matched", "full_speed_cut_review"])
 
 
+class TestStackedCameraMoves(unittest.TestCase):
+    def test_static_plus_move_warns(self):
+        for prompt in ("static wide shot, slow push-in toward the sword",
+                       "static shot, the camera pans right across the field",
+                       "camera stays static while zooming in on the blade",
+                       "locked-off camera that orbits the duel pair",
+                       "고정 카메라, 카메라가 천천히 다가간다"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertTrue(res["passed"], prompt)  # non-blocking
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_stacked_camera_moves"]
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertIn("static", warns[0]["detail"])
+            self.assertEqual(res["checks"]["stacked_camera_moves"], "warning")
+
+    def test_stacked_family_moves_warn(self):
+        res = G.check_clip_card(
+            _clean_card(prompt="the camera pans right as it orbits him"))
+        warn = [w for w in res["warnings"]
+                if w["rule"] == "clip_stacked_camera_moves"][0]
+        self.assertIn("stacked camera moves", warn["detail"])
+        self.assertEqual(warn["families"], ["orbit", "pan"])
+
+    def test_opposite_moves_warn(self):
+        for prompt in ("camera pans left then pans right",
+                       "zoom in, then zoom out on the face",
+                       "tilt up the tower, tilt down to the feet"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_stacked_camera_moves"]
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertIn("opposite moves", warns[0]["detail"])
+
+    def test_single_move_and_allowed_compounds_pass(self):
+        for prompt in ("static tripod shot, he stands in the rain",
+                       "slow push-in toward the sword",
+                       "the camera orbits the pair",
+                       "slow push-in while zooming out (dolly zoom)",
+                       "a tracking shot panning with the runner"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["stacked_camera_moves"], "pass",
+                             (prompt, res.get("warnings")))
+            self.assertEqual(res["counts"]["warnings"], 0, prompt)
+
+    def test_camera_field_and_missing_text(self):
+        res = G.check_clip_card(_clean_card(prompt="slow push-in",
+                                            camera="static"))
+        self.assertIn("clip_stacked_camera_moves", _rules(res, "warnings"))
+        card = _clean_card()
+        card.pop("prompt")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["stacked_camera_moves"], "skipped")
+
+    def test_camera_move_override_and_severity(self):
+        card = _clean_card(prompt="static shot, slow push-in",
+                           overrides={"stacked_camera_moves":
+                                      "deliberate snap-zoom gag"})
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["stacked_camera_moves"], "override")
+        self.assertEqual(res["counts"]["warnings"], 0)
+        err = G.check_clip_card(_clean_card(prompt="static shot, slow push-in"),
+                                options={"severity":
+                                         {"clip_stacked_camera_moves": "error"}})
+        self.assertFalse(err["passed"])
+
+
+class TestUnattributedQuoteDialogue(unittest.TestCase):
+    def test_unattributed_quotes_warn(self):
+        for prompt in ('He shouts "Run!" and leaps',
+                       '“Don\'t move,” she whispers',
+                       '「가지 마」 하는 그녀',
+                       '"Run!" the girl says'):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertTrue(res["passed"], prompt)
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_unattributed_quote_dialogue"]
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertEqual(res["checks"]["unattributed_quote_dialogue"],
+                             "warning")
+            self.assertIn("quote", warns[0]["detail"])
+
+    def test_attributed_quotes_pass(self):
+        for prompt in ('Kai shouts "Run!"',
+                       '@한치: "여기서 물러서라"',
+                       '한치가 "가지 마"라고 속삭인다',
+                       'Kai: "Wait."',
+                       '한 치가 "영준" 하고 외쳤다'):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["unattributed_quote_dialogue"],
+                             "pass", (prompt, res.get("warnings")))
+            self.assertEqual(res["counts"]["warnings"], 0, prompt)
+
+    def test_card_speaker_attributes_quotes(self):
+        res = G.check_clip_card(_clean_card(prompt='He shouts "Run!"',
+                                           speaker="@kai"))
+        self.assertEqual(res["checks"]["unattributed_quote_dialogue"], "pass")
+        res2 = G.check_clip_card(_clean_card(prompt='"Run!"',
+                                            cast=["Kai", "Mira"]))
+        self.assertEqual(res2["counts"]["warnings"], 0)
+
+    def test_no_quotes_or_non_dialogue_quotes_pass(self):
+        for prompt in ("he lunges forward silently",
+                       'the sign says "EXIT"',
+                       "a shirt reads 'NO ENTRY'"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["unattributed_quote_dialogue"],
+                             "pass", prompt)
+        card = _clean_card()
+        card.pop("prompt")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["unattributed_quote_dialogue"],
+                         "skipped")
+
+    def test_quote_override(self):
+        card = _clean_card(prompt='He shouts "Run!"',
+                           overrides={"clip_unattributed_quote_dialogue":
+                                      "silent film title card"})
+        res = G.check_clip_card(card)
+        self.assertEqual(res["counts"]["warnings"], 0)
+        self.assertEqual(res["counts"]["overrides"], 1)
+
+
+class TestI2vStillRedescription(unittest.TestCase):
+    STILL = ("A woman with long black hair, brown eyes, wearing a red coat "
+             "and blue scarf, standing in a snowy alley at night with brick "
+             "buildings")
+    MOTION = ("She turns toward the camera, coat tails swinging as she steps "
+              "forward; the camera pushes in")
+
+    def test_i2v_still_description_warns(self):
+        for card in (_clean_card(prompt=self.STILL, mode="i2v"),
+                     _clean_card(prompt=self.STILL, i2v=True)):
+            res = G.check_clip_card(card)
+            self.assertTrue(res["passed"])
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_i2v_still_redescription"]
+            self.assertEqual(len(warns), 1)
+            self.assertGreaterEqual(warns[0]["static_terms"], 3)
+            self.assertEqual(warns[0]["motion_terms"], 0)
+            self.assertEqual(res["checks"]["i2v_still_redescription"],
+                             "warning")
+
+    def test_i2v_motion_focused_prompt_passes(self):
+        res = G.check_clip_card(_clean_card(prompt=self.MOTION, mode="i2v"))
+        self.assertEqual(res["checks"]["i2v_still_redescription"], "pass")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+    def test_not_i2v_is_skipped(self):
+        res = G.check_clip_card(_clean_card(prompt=self.STILL))
+        self.assertEqual(res["checks"]["i2v_still_redescription"],
+                         "skipped")
+        res2 = G.check_clip_card(_clean_card(prompt=self.STILL, mode="t2v"))
+        self.assertEqual(res2["checks"]["i2v_still_redescription"],
+                         "skipped")
+        res3 = G.check_clip_card(_clean_card(prompt=self.STILL, mode="t2v"),
+                                 options={"mode": "i2v"})
+        self.assertEqual(res3["checks"]["i2v_still_redescription"],
+                         "warning")
+
+    def test_thresholds_configurable_and_override(self):
+        res = G.check_clip_card(
+            _clean_card(prompt=self.STILL, mode="i2v"),
+            options={"i2v_min_static_terms": 20})
+        self.assertEqual(res["checks"]["i2v_still_redescription"], "pass")
+        res2 = G.check_clip_card(
+            _clean_card(prompt=self.STILL, mode="i2v",
+                        overrides={"clip_i2v_still_redescription":
+                                   "start frame is a rough blockout"}))
+        self.assertEqual(res2["counts"]["warnings"], 0)
+        self.assertEqual(res2["checks"]["i2v_still_redescription"],
+                         "override")
+
+
 class TestConfigurableOverrides(unittest.TestCase):
     def test_override_by_rule_and_check_name_waives_warning(self):
         card = _clean_card(prompt="그는 검을 뻗은 채 서 있다",

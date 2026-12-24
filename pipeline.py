@@ -56,11 +56,12 @@ import clip_gate
 import loader
 import skills_index as _skills
 import verify
+import video_audit
 
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
     "pre_gen_check", "post_gen_check", "clip_gate_check",
-    "clip_gate_check_cards", "compact_verdict", "packs_hash",
+    "clip_gate_check_cards", "video_audit_check", "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
     "build_trace_id", "validate_trace_id",
@@ -2192,6 +2193,29 @@ def clip_gate_check_cards(cards: list,
     if not isinstance(cards, (list, tuple)):
         raise TypeError("cards must be a list of clip-card dicts")
     return clip_gate.check_clip_cards(list(cards), options=options)
+
+
+def video_audit_check(video: str | None = None,
+                      platform: str = "tiktok",
+                      options: dict | None = None,
+                      ffmpeg: str = "ffmpeg",
+                      ffprobe: str = "ffprobe") -> dict:
+    """Post-generation render audit of one finished video (0 paid calls).
+
+    Read-only measurement of the encoded file through video_audit (stdlib +
+    ffmpeg/ffprobe CLI): frozen_share, still_runs, black_cuts (hard cut to
+    black), letterbox, cut_rate (flash cut / fast pace, band 0.19-0.52
+    cuts/s), long_still (> 5.3 s), loudness (-14 LUFS ± 1.5, true peak <= -1
+    dBTP), delivery (9:16).  Returns video-audit/1: passed, verdict, counts,
+    checks, warnings/errors/overrides, skipped, measurements.  Warnings are
+    non-blocking by default; every rule is overridable (options overrides /
+    checks / severity / strict / thresholds).
+    """
+    if video is None or not str(video).strip():
+        raise ValueError("video_audit_check needs a video path")
+    return video_audit.audit_video(str(video), platform=platform,
+                                   options=options, ffmpeg=ffmpeg,
+                                   ffprobe=ffprobe)
 
 
 def post_gen_check(frames=None, spec: dict | None = None,

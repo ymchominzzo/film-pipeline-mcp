@@ -53,6 +53,10 @@ INSTRUCTIONS = (
     "cards, options?) flags freeze-end phrasing, single-rule overflow, "
     "missing victim reaction, unchecked start-frame anchors, seam breaks "
     "and dialogue lip-sync review reminders (overridable, 0 paid calls). "
+    "Post-generation render audit: video_audit_check(video, platform?, "
+    "options?) measures the finished mp4 (frozen_share, still_runs, hard "
+    "cut to black, letterbox, cut rate / flash cut, longest still, -14 LUFS "
+    "loudness, 9:16 delivery) read-only via ffmpeg/ffprobe. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -270,6 +274,28 @@ def clip_gate_check(card: dict | list | None = None,
     Returns clip-gate/1: passed, counts, errors/warnings/overrides, checks.
     """
     return P.clip_gate_check(card=card, options=options)
+
+
+@mcp.tool()
+def video_audit_check(video: str,
+                      platform: str = "tiktok",
+                      options: dict | None = None,
+                      ffmpeg: str = "ffmpeg",
+                      ffprobe: str = "ffprobe") -> dict[str, object]:
+    """Post-generation render audit (0 paid calls, read-only, stdlib + ffmpeg).
+
+    video: path of the finished mp4. Measures frozen_share, still_runs,
+    black_cuts (hard cut to black), letterbox, cut_rate (flash cut < 9
+    frames / fast pace > 0.6 cuts/s; band 0.19-0.52), long_still (> 5.3 s),
+    loudness (-14 LUFS ± 1.5, true peak <= -1 dBTP via ebur128) and delivery
+    (9:16, platform length). platform: tiktok | reels | shorts (safe-zone px
+    tables at 1080x1920). options: overrides/waivers, checks/severity,
+    strict, thresholds. Returns video-audit/1: passed, verdict, counts,
+    checks, warnings/errors/overrides, skipped, measurements.
+    """
+    return P.video_audit_check(video=video, platform=platform,
+                               options=options, ffmpeg=ffmpeg,
+                               ffprobe=ffprobe)
 
 
 @mcp.tool()
