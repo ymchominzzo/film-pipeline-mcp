@@ -1,0 +1,45 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tests:
+    name: tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      # ffmpeg/ffprobe: synthetic clips + real measurements (preinstalled on ubuntu-latest).
+      - name: Ensure ffmpeg
+        run: |
+          command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      # The 12 public sibling repos (5 engines + 7 skill packs) -> vendor/ (loader.py search path).
+      - name: Clone the 12 skill/engine repos
+        run: sh scripts/clone_repos.sh
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt numpy
+      - name: test_pipeline (skills index, pipeline, MCP server smoke)
+        run: python3 tests/test_pipeline.py
+
+      - name: test_clip_gate
+        run: python3 tests/test_clip_gate.py
+
+      - name: test_video_audit
+        run: python3 tests/test_video_audit.py
+
+      - name: test_motion_qa
+        run: python3 tests/test_motion_qa.py
+
+
