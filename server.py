@@ -57,6 +57,11 @@ INSTRUCTIONS = (
     "options?) measures the finished mp4 (frozen_share, still_runs, hard "
     "cut to black, letterbox, cut rate / flash cut, longest still, -14 LUFS "
     "loudness, 9:16 delivery) read-only via ffmpeg/ffprobe. "
+    "Motion QA (MIT port of h3-combat-impact): motion_qa_check(video, "
+    "clip_b?, options?) measures the 24fps-normalised motion curve "
+    "(end_stall, opening_weak, low_motion_span_s, peak_count), the "
+    "footplant/ground-slide heuristic, sharpness (Laplacian variance) and, "
+    "with clip_b, a seam dead-spot check. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -301,6 +306,32 @@ def video_audit_check(video: str,
     return P.video_audit_check(video=video, platform=platform,
                                options=options, ffmpeg=ffmpeg,
                                ffprobe=ffprobe)
+
+
+@mcp.tool()
+def motion_qa_check(video: str,
+                    clip_b: str | None = None,
+                    options: dict | None = None,
+                    ffmpeg: str = "ffmpeg",
+                    ffprobe: str = "ffprobe") -> dict[str, object]:
+    """Motion QA on a finished video (0 paid calls, read-only, stdlib + ffmpeg).
+
+    Ported from ayase0307/h3-combat-impact (MIT License, Copyright (c) 2026
+    ayase0307). Without clip_b -> motion-qa/1: 24fps-normalised motion curve,
+    end_stall (last 2 s / middle < 0.60), opening_weak (opening 0.8 s < 0.50
+    x middle), low_motion_span_s (> 0.8 s under 35 % of overall), peak_count
+    (< 4 advisory for action clips), footplant_slide (border >= 18.5 and
+    border/centre >= 1.35 per second — heuristic), sharpness (grey Laplacian
+    variance median / p10), real fps + 2:3 pulldown. With clip_b ->
+    motion-qa-seam/1: seam dead-spot check (boundary frame diff < 0.50 x
+    median of +-8 neighbouring frames = dead seam; < 0.70 weak). options:
+    include_curve, footplant, sharpness, use_numpy, sharpness_fps and
+    threshold overrides (end_stall_ratio, opening_weak_ratio,
+    low_motion_max_s, peak_count_min, footplant_border_min,
+    footplant_ratio_min, seam_dead_ratio, seam_weak_ratio ...).
+    """
+    return P.motion_qa_check(video=video, clip_b=clip_b, options=options,
+                             ffmpeg=ffmpeg, ffprobe=ffprobe)
 
 
 @mcp.tool()

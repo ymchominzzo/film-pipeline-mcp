@@ -54,6 +54,7 @@ from pathlib import Path
 
 import clip_gate
 import loader
+import motion_qa
 import skills_index as _skills
 import verify
 import video_audit
@@ -61,7 +62,8 @@ import video_audit
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
     "pre_gen_check", "post_gen_check", "clip_gate_check",
-    "clip_gate_check_cards", "video_audit_check", "compact_verdict", "packs_hash",
+    "clip_gate_check_cards", "video_audit_check", "motion_qa_check",
+    "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
     "build_trace_id", "validate_trace_id",
@@ -2217,6 +2219,31 @@ def video_audit_check(video: str | None = None,
     return video_audit.audit_video(str(video), platform=platform,
                                    options=options, ffmpeg=ffmpeg,
                                    ffprobe=ffprobe)
+
+
+def motion_qa_check(video: str | None = None, clip_b: str | None = None,
+                    options: dict | None = None, ffmpeg: str = "ffmpeg",
+                    ffprobe: str = "ffprobe") -> dict:
+    """Motion QA on a finished video (0 paid calls, stdlib + ffmpeg/ffprobe).
+
+    Ported from ayase0307/h3-combat-impact (MIT License, Copyright (c) 2026
+    ayase0307).  Without ``clip_b`` -> ``motion-qa/1``: 24fps-normalised
+    motion curve, end_stall (last 2 s / middle < 0.60), opening_weak
+    (opening 0.8 s < 0.50 x middle), low_motion_span_s (> 0.8 s under 35 %
+    of overall), peak_count (< 4 advisory for action clips), footplant_slide
+    (border >= 18.5 and border/centre >= 1.35 per second — heuristic) and
+    sharpness proxy (grey Laplacian variance median / p10) + real fps and
+    2:3 pulldown.  With ``clip_b`` -> ``motion-qa-seam/1``: seam dead-spot
+    check (boundary frame diff < 0.50 x median of +-8 neighbours = dead
+    seam; < 0.70 weak).
+    """
+    if video is None or not str(video).strip():
+        raise ValueError("motion_qa_check needs a video path")
+    if clip_b is not None and str(clip_b).strip():
+        return motion_qa.check_seam(str(video), str(clip_b), options=options,
+                                    ffmpeg=ffmpeg, ffprobe=ffprobe)
+    return motion_qa.motion_qa(str(video), options=options, ffmpeg=ffmpeg,
+                               ffprobe=ffprobe)
 
 
 def post_gen_check(frames=None, spec: dict | None = None,

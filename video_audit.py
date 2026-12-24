@@ -39,6 +39,14 @@ rawvideo pipes decoded with the standard library only —
   global B>R crossings and 2-7 frame monochrome impact flashes) and
   ``peak_highfreq_note`` (loudness peak time + zero-crossing / high-band
   hint: close high-frequency slash vs broad rumble).
+* Motion QA diagnostics (non-fatal, opt-in, 2026-12-25): with
+  ``options={'motion_qa': True}`` ``diagnostics.motion_qa`` carries the
+  ``motion-qa/1`` report from ``motion_qa.py`` — ported from
+  **h3-combat-impact** (https://github.com/ayase0307/h3-combat-impact, MIT
+  License, Copyright (c) 2026 ayase0307): 24 fps-normalised motion curve,
+  end_stall, opening_weak, low_motion_span_s, peak_count, footplant_slide
+  heuristic and sharpness proxy.  Never changes passed/verdict (off by
+  default: the extra passes cost ~5-12 s on a 15 s 1080p clip).
 
 Per-shot logic of the source is collapsed to a whole-clip measurement.
 A missing filter, missing ffmpeg or a missing audio stream is reported in
@@ -59,6 +67,8 @@ import sys
 from array import array
 from collections import Counter
 from pathlib import Path
+
+import motion_qa  # h3-combat-impact motion QA (MIT) — optional diagnostics
 
 __all__ = [
     "audit_video", "check_video", "audit", "probe", "frozen_share_from_frames",
@@ -1398,6 +1408,23 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
                      true_peak_dbtp=tp)
         except VideoAuditSkip as exc:
             skip("loudness", str(exc))
+
+    # --- motion QA diagnostics (h3-combat-impact, MIT) — non-fatal, opt-in -
+    # Never touches passed or verdict.  Opt-in because the extra passes cost
+    # ~5-12 s on a 15 s 1080p clip: options={'motion_qa': True}.  footplant /
+    # sharpness sub-passes follow motion_qa_footplant / motion_qa_sharpness.
+    if _truthy(opts.get("motion_qa", False)):
+        try:
+            diag["motion_qa"] = motion_qa.motion_qa(
+                path, ffmpeg=exe, ffprobe=ffprobe,
+                options={
+                    "include_curve": _truthy(opts.get("motion_qa_curve", False)),
+                    "footplant": _truthy(opts.get("motion_qa_footplant", True)),
+                    "sharpness": _truthy(opts.get("motion_qa_sharpness", True)),
+                    "use_numpy": opts.get("motion_qa_use_numpy"),
+                })
+        except Exception as exc:  # telemetry never fails the audit
+            diag["motion_qa"] = {"error": f"{type(exc).__name__}: {exc}"}
 
     return _finish(base, states, errors, warnings, overrides, skipped, m,
                    diagnostics=diag)

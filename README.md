@@ -169,18 +169,19 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (47개)
+## 도구 목록 (48개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (8)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (9)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
 | `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?`, `start_frame?`, `character_refs?`, `beat_window?`, `require_i2v?`, `full=False` | `shot-pack/1` — **기본 컴팩트**: `flow`(prompt/negative/palette/dimensions/start_frame/character_refs/beat_window), `review_spec`, `trace`(trace_id·content_hash·**packs_hash**·skill_packs_count), `stage_passed`, `i2v_anchor`, `canvaslint`(컴팩트), `counts`, 실패만 `errors`/`warnings`(`fix`/`did_you_mean`), `human_review`. `full=True`면 `stages`·`declarations`·12핀 `skill_packs`까지 기존 풀 출력 그대로 |
 | `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
 | `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) ⑧ **#0 WORLD_LOCK**(2026-12-24): `entity_lock_missing`(다중 컷 카드 — `seq_index > 0` 또는 `multi_shot: true` — 에 `entity_lock`/`anchor_frame`/`prev_end_frame` 누락, 또는 액션 컷에 단독 `t2v` 모드 → 앵커 프레임 + I2V 체이닝 요구. `appearance_prop_flow` 선택 필드로 `cumulative_damage`/`intentional_transform` 선언) ⑨ **#0.5 ACTION_SPEED_FLOOR**(2026-12-24): `action_speed_too_slow`(전투·액션 컷에 `playback_speed_x`/`speed_multiplier` 누락 또는 `< 1.5` → **1.5–2.5×**(최대 **3.0×**) 권장, `intentional_slowmo: true`면 예외) ⑩ **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING**(2026-12-25): `vfx_unbound_surface`(잔류 표면 VFX — `blood`/`bloody`/`gore`/`blood-soaked`/`splatter`/`피`/`혈흔`/`피투성이`/`그을음`/`soot`/`scorch`/`얼룩`/`stain` — 에 3D 표면 결속이 없을 때 경고: `vfx_surface_binding`/`surface_anchor` 필드도 없고 호스트(skin·blade·shutter·floor·ground·sleeve) + 전파 단서(drip/seep/spread/arc/from impact/따라 번/흐르/묻어)도 없으면 **No Wallpaper(3D 표면 부착) · No Stamp(접촉점→궤적→번짐)** 위반) |
-| `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트) |
+| `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트). `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 `motion-qa/1`(아래 모션 QA 절)도 비차단 진단으로 싣는다(기본 꺼짐 — 15초 1080p 기준 +5~12초) |
+| `motion_qa_check` | `video`(완성 mp4), `clip_b?`(주면 접합 검사), `options?`(`include_curve`, `footplant`, `sharpness`, `use_numpy`, `sharpness_fps`, 임계값 override …), `ffmpeg`, `ffprobe` | **모션 QA — `h3-combat-impact`(MIT) 이식** (0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe`). `clip_b` 없으면 `motion-qa/1`: 24fps 환산 모션 곡선(`motion_curve_24fps`), `end_stall`(마지막 2 s/중단 < 0.60), `opening_weak`(오프닝 0.8 s < 0.50×중단), `low_motion_span_s`(전체의 35% 아래 지속 > 0.8 s), `peak_count`(1.8× 초과 피크 수·24fps 환산, < 4는 액션 클립 권고), `overall_too_static`(24fps 환산 < 14), 실제 fps·2:3 pulldown, `footplant_slide`(경계 ≥ 18.5 & 경계/중앙 ≥ 1.35·1 s 버킷 — 휴리스틱), `sharpness`(회색 Laplacian 분산 median/p10). `clip_b`를 주면 `motion-qa-seam/1`: 경계 프레임 차분 < ±8 이웃 중위수의 0.50× = dead seam, < 0.70× weak. `attribution`(MIT, Copyright (c) 2026 ayase0307) 포함 |
 | `post_gen_check` | `frames?`(경로/목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?`, `video?`, `black_luma=16`, `black_ratio=0.98`, `min_duration_s?`, `max_duration_s?`, `require_audio=False`, `silence_db=-50`, `run_framecheck=True`, `full=False` | ② 생성 후 코드 게이트 `gate/1`(0원) — 파일 존재·디코드·해상도·블랙프레임(루마 히스토그램) + ffprobe 길이/비디오·오디오 스트림 + ffmpeg volumedetect 무음 + Framecheck 측정 프록시. `verdict` `pass|human_review|fail`, 남은 것은 `human_review.items`(눈/VLM) |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
 | `post_edit_concat` | `clips`(`[{input, start_s, end_s, speed?, audio?}]` — `start_s`/`end_s` 대신 `beat_window` 또는 `clip_start_s`/`clip_end_s`), `output`, `speed?`, `execute=False`, `overwrite=False`, `crf=18`, `preset`, `fps?`, `include_audio=True` | `post-edit/1` — 클립별 트림·배속 후 길이, `total_duration_s`, `ffmpeg_command`/`ffmpeg_command_str`, 실행 결과(`returncode`, `output_duration_s`, `duration_matches_expected`), `warnings`, `errors` |
@@ -411,6 +412,29 @@ pack = P.prepare_shot(
 - **film-pipeline** — `prepare_shot(vector_layers=...)` 컴파일 임베드, `review_output`의
   `vector_layers` 체크, 신규 도구 5개.
 
+## 모션 QA (`motion_qa_check`, 2026-12-25) — h3-combat-impact 이식 (MIT)
+
+`ayase0307/h3-combat-impact`(MIT License, Copyright (c) 2026 ayase0307)의
+`scripts/measure_motion.py` · `scripts/seam_check.py` · `scripts/measure_sharpness.py`를
+이 저장소 규약(표준 라이브러리 + `ffmpeg`/`ffprobe` CLI, NumPy/OpenCV 불필요)으로 이식한 모듈 `motion_qa.py`다.
+NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이썬 4-이웃 Laplacian으로 폴백한다.
+
+- **`motion_qa_check(video)` → `motion-qa/1`**:
+  - `tblend=difference` + `signalstats` YAVG 프레임 차분 곡선(원본 해상도). 24fps 환산 곡선 `motion_curve_24fps` `{t_s[], motion[]}`.
+  - `end_stall`: 마지막 2 s / 중단(0.8 s ~ dur−2 s) < **0.60**. `end_ratio` 동봉.
+  - `opening_weak`: 오프닝 0.8 s / 중단 < **0.50**. `opening_ratio` 동봉.
+  - `low_motion_span_s`: 전체 평균의 35% 아래 구간 중 최장 > **0.8 s** → `low_motion_dead_zone`.
+  - `peak_count`: 전체 평균의 1.8× 초과 프레임 수(24fps 환산). < **4**면 `few_motion_peaks`(액션 클립 권고).
+  - `overall_too_static`: 24fps 환산 전체 평균 < **14**.
+  - `fps`·`pulldown`: 패킷 pts 실측 fps + 2:3 pulldown(프레임 간격 교대) 검출.
+  - `footplant_slide` (**휴리스틱**): 좌 18%+우 18% 경계 대역 평균 차분 ≥ **18.5** 이고 중앙 코어(가운데 36%폭×중앙 52%높이) 대비 **1.35×** 이상인 1초 버킷(연속 버킷은 `spans`로 병합) — 카메라 팬·배경 흐름도 걸릴 수 있어 프레임 확인 전제.
+  - `sharpness`: 2 fps 회색 프레임 Laplacian 분산 `median`·`p10`(업스트림 인덱스 `sorted[len//10]`). NumPy 경로는 원본 해상도(cv2 값과 일치), stdlib 폴백은 폭 320으로 축소(`downscaled: true`).
+  - 결과의 `flags`·`advisories`는 모두 **권고(차단 아님)** 이며 `attribution`에 MIT 저작권 표기를 싣는다.
+- **`motion_qa_check(video, clip_b)` → `motion-qa-seam/1`**: 두 클립을 `concat`해 접합 경계 프레임 차분을 ±8 이웃 중위수와 비교.
+  < 0.50 = `dead_seam`(`verdict: "dead"`, `passed: false`), < 0.70 = `weak_seam`, 그 외 `pass`. (해상도·`pix_fmt`·fps가 다르면 `concat_incompatible`로 보고.)
+- **`video_audit_check` 연동**: `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 같은 보고를 넣는다(판정 불변, 기본 꺼짐). `motion_qa_footplant`/`motion_qa_sharpness`/`motion_qa_curve`로 하위 패스 토글.
+- **실영상 기준선(2026-12-25)**: `alley-zombie-8arts-blade-v2-15s.mp4`(1.0×, 15 s/24 fps) → `end_stall` true(`end_ratio` 0.34), `low_motion_span_s` 1.50 s, `peak_count` 10, `overall_too_static` true, sharpness 322.6/81.8. `alley-zombie-v2-2x-speed-test.mp4`(2.0×, 7.5 s/30 fps) → `end_ratio` 0.91·`end_stall` false, `low_motion_span_s` 0.07 s, `peak_count` 8, flags 없음, sharpness 342.0/129.6. 두 영상 모두 `footplant_slide` 미검출.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -469,7 +493,10 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 ```sh
 cd work/film-pipeline-mcp
 python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서버 스모크 skip
-# mcp 설치 환경에서는 87개 전부 실행 (서버 도구 47개·리소스·outputSchema 스모크 포함)
+python3 tests/test_clip_gate.py    # ALL PASS (88 tests)
+python3 tests/test_video_audit.py  # ALL PASS (42 tests)
+python3 tests/test_motion_qa.py    # ALL PASS (43 tests)
+# mcp 설치 환경에서는 서버 도구 48개·리소스·outputSchema 스모크 포함
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 72·필터·조회,
@@ -493,6 +520,7 @@ MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 - Framecheck 임계값(팔레트 0.15, 치수 0.01, 색 마스크 32 등)과 Stillframe/stillgen/choreo의 수치 기본값은 전부 **가정값**이다. 결과의 `*_basis` 표기를 확인하고 조정하라.
 - OCR은 외부 `tesseract`가 있어야 동작한다(없으면 `available:false`, 텍스트를 지어내지 않음). `video_extract`는 ffmpeg 대신 PPM/PGM 입력을 받는다.
 - 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 해당 라이선스를 바꾸지 않는 얇은 접착이며, 이 저장소 자체에는 별도 라이선스 파일을 두지 않았다(공개 소스이지만 상류 라이선스는 그대로).
+- `motion_qa.py`의 모션 QA 지표는 MIT 라이선스인 `ayase0307/h3-combat-impact`(Copyright (c) 2026 ayase0307)에서 이식했다 — 모듈 헤더·`ATTRIBUTION`·README·도구 설명에 저작권 표기를 유지한다. 모션 곡선은 **화면 변화** 프록시(피사체 운동 아님)이고 `footplant_slide`는 휴리스틱이다.
 
 ## 파일 구조
 
@@ -507,12 +535,14 @@ work/film-pipeline-mcp/
 ├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
 ├── clip_gate.py          # 생성 전 클립 카드 린트/게이트 (순수 표준 라이브러리, clip-gate/1)
 ├── video_audit.py        # 생성 후 렌더 감사 (표준 라이브러리+ffmpeg/ffprobe CLI, video-audit/1)
+├── motion_qa.py          # 모션 QA — h3-combat-impact(MIT) 이식: 24fps 모션 곡선·정체/개장/저활동/피크·발 미끄러짐 휴리스틱·선예도·접합 dead seam (motion-qa/1, motion-qa-seam/1)
 ├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 47개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 48개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
     ├── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
     ├── test_clip_gate.py # clip_gate 단위 테스트 (표준 라이브러리만, python3 -S 동작)
-    └── test_video_audit.py # video_audit 단위·합성 클립·실영상 기준선 테스트
+    ├── test_video_audit.py # video_audit 단위·합성 클립·실영상 기준선 테스트
+    └── test_motion_qa.py # motion_qa 단위·합성 클립·실영상 1.0×/2.0× 벤치마크·MCP 스모크 테스트
 ```
