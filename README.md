@@ -150,16 +150,17 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (45개)
+## 도구 목록 (46개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (6)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (7)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
 | `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?`, `start_frame?`, `character_refs?`, `beat_window?`, `require_i2v?`, `full=False` | `shot-pack/1` — **기본 컴팩트**: `flow`(prompt/negative/palette/dimensions/start_frame/character_refs/beat_window), `review_spec`, `trace`(trace_id·content_hash·**packs_hash**·skill_packs_count), `stage_passed`, `i2v_anchor`, `canvaslint`(컴팩트), `counts`, 실패만 `errors`/`warnings`(`fix`/`did_you_mean`), `human_review`. `full=True`면 `stages`·`declarations`·12핀 `skill_packs`까지 기존 풀 출력 그대로 |
 | `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
+| `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 |
 | `post_gen_check` | `frames?`(경로/목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?`, `video?`, `black_luma=16`, `black_ratio=0.98`, `min_duration_s?`, `max_duration_s?`, `require_audio=False`, `silence_db=-50`, `run_framecheck=True`, `full=False` | ② 생성 후 코드 게이트 `gate/1`(0원) — 파일 존재·디코드·해상도·블랙프레임(루마 히스토그램) + ffprobe 길이/비디오·오디오 스트림 + ffmpeg volumedetect 무음 + Framecheck 측정 프록시. `verdict` `pass|human_review|fail`, 남은 것은 `human_review.items`(눈/VLM) |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
 | `post_edit_concat` | `clips`(`[{input, start_s, end_s, speed?, audio?}]` — `start_s`/`end_s` 대신 `beat_window` 또는 `clip_start_s`/`clip_end_s`), `output`, `speed?`, `execute=False`, `overwrite=False`, `crf=18`, `preset`, `fps?`, `include_audio=True` | `post-edit/1` — 클립별 트림·배속 후 길이, `total_duration_s`, `ffmpeg_command`/`ffmpeg_command_str`, 실행 결과(`returncode`, `output_duration_s`, `duration_matches_expected`), `warnings`, `errors` |
@@ -448,7 +449,7 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 ```sh
 cd work/film-pipeline-mcp
 python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서버 스모크 skip
-# mcp 설치 환경에서는 87개 전부 실행 (서버 도구 45개·리소스·outputSchema 스모크 포함)
+# mcp 설치 환경에서는 87개 전부 실행 (서버 도구 46개·리소스·outputSchema 스모크 포함)
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 72·필터·조회,
@@ -484,10 +485,12 @@ work/film-pipeline-mcp/
 ├── loader.py             # 12개 레포 탐색 + spec_from_file_location 고유 로드 + 커밋 핀
 ├── skills_index.py       # 7팩 SKILL.md 인덱스 (skills_index / skill_get)
 ├── pipeline.py           # 오케스트레이션+래퍼 (mcp 미설치에서도 import·실행·테스트)
+├── clip_gate.py          # 생성 전 클립 카드 린트/게이트 (순수 표준 라이브러리, clip-gate/1)
 ├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 45개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 46개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
-    └── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
+    ├── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
+    └── test_clip_gate.py # clip_gate 단위 테스트 (표준 라이브러리만, python3 -S 동작)
 ```

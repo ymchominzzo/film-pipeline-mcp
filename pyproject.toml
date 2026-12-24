@@ -17,4 +17,4 @@ dependencies = [
 film-pipeline-mcp = "server:main"
 
 [tool.setuptools]
-py-modules = ["server", "pipeline", "loader", "skills_index"]
+py-modules = ["server", "pipeline", "loader", "skills_index", "clip_gate"]

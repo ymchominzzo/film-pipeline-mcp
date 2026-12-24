@@ -49,7 +49,11 @@ INSTRUCTIONS = (
     "path(s)/video and that review_spec -> code gate + human_review, or "
     "review_output for the full Framecheck result. trace/1: trace_id "
     "(beat>shot>dsl>frame>check), content_hash (Canvaslint), packs_hash "
-    "(12 repo commit pins). Everything is declaration/measurement only: "
+    "(12 repo commit pins). Pre-gen clip-card lint: clip_gate_check(card or "
+    "cards, options?) flags freeze-end phrasing, single-rule overflow, "
+    "missing victim reaction, unchecked start-frame anchors, seam breaks "
+    "and dialogue lip-sync review reminders (overridable, 0 paid calls). "
+    "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
 )
@@ -248,6 +252,24 @@ def trim_beat_clips(clips: list,
     return P.trim_beat_clips(
         clips, output, speed=speed, execute=execute, overwrite=overwrite,
         crf=crf, preset=preset, fps=fps, include_audio=include_audio)
+
+
+@mcp.tool()
+def clip_gate_check(card: dict | list | None = None,
+                    options: dict | None = None) -> dict[str, object]:
+    """Pre-generation clip-card lint/gate (0 paid calls, pure stdlib).
+
+    card: one clip-card dict or an ordered list of clip cards. Rules:
+    freeze-end phrasing (뻗은 채 / holding the pose -> end mid-motion),
+    single-rule overflow (>2 rules on one 3 s clip), missing victim reaction
+    on contact/hit events, start_frame_anchors_checked (sash/belt/garment
+    ends/weapon grip), seam continuity (start_frame_ref from the previous
+    clip's actual end frame; override_reason records an intentional cut),
+    and a non-blocking lip-sync review reminder when has_dialogue is true.
+    Every rule is overridable via overrides/checks/severity/strict.
+    Returns clip-gate/1: passed, counts, errors/warnings/overrides, checks.
+    """
+    return P.clip_gate_check(card=card, options=options)
 
 
 @mcp.tool()

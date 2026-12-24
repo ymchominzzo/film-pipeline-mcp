@@ -52,13 +52,15 @@ import subprocess
 import threading
 from pathlib import Path
 
+import clip_gate
 import loader
 import skills_index as _skills
 import verify
 
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
-    "pre_gen_check", "post_gen_check", "compact_verdict", "packs_hash",
+    "pre_gen_check", "post_gen_check", "clip_gate_check",
+    "clip_gate_check_cards", "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
     "build_trace_id", "validate_trace_id",
@@ -2158,6 +2160,38 @@ def pre_gen_check(declaration: dict | None = None,
                            "items": hr.get("items") or []}
     out["limit"] = _GATE_LIMIT
     return out
+
+
+def clip_gate_check(card: dict | list | None = None,
+                    options: dict | None = None) -> dict:
+    """Pre-generation clip-card lint/gate (0 paid calls, pure stdlib).
+
+    ``card`` is one clip-card dict or an ordered list of clip cards.  Runs
+    clip_gate.check_clip_card / check_clip_cards: freeze-end phrasing,
+    single-rule overflow (>2 skill rules on one 3 s clip), missing victim
+    reaction on contact/hit events, start-frame anchors (sash/belt/garment
+    ends/weapon grip), seam continuity against the previous clip's end
+    frame (override_reason records an intentional cut), and a non-blocking
+    lip-sync review reminder when has_dialogue is true.  Every rule is
+    overridable via overrides / checks / severity / strict — returns a
+    structured clip-gate/1 verdict (passed = errors == 0).
+    """
+    if card is None:
+        raise ValueError("clip_gate_check needs a clip card dict or a list "
+                         "of clip cards")
+    if isinstance(card, (list, tuple)):
+        return clip_gate.check_clip_cards(list(card), options=options)
+    if not isinstance(card, dict):
+        raise TypeError("card must be a clip-card dict or a list of clip cards")
+    return clip_gate.check_clip_card(card, options=options)
+
+
+def clip_gate_check_cards(cards: list,
+                          options: dict | None = None) -> dict:
+    """Ordered list of clip cards -> aggregated clip-gate/1 (seam chained)."""
+    if not isinstance(cards, (list, tuple)):
+        raise TypeError("cards must be a list of clip-card dicts")
+    return clip_gate.check_clip_cards(list(cards), options=options)
 
 
 def post_gen_check(frames=None, spec: dict | None = None,
