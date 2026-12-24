@@ -925,6 +925,146 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
         self.assertTrue(res["passed"])
 
 
+class TestVfxPhysicalBindingSurface(unittest.TestCase):
+    """#0 WORLD_LOCK sub-rule — VFX_PHYSICAL_BINDING (No Wallpaper · No Stamp)."""
+
+    def _warns(self, res):
+        return [w for w in res.get("warnings", [])
+                if w["rule"] == "clip_vfx_unbound_surface"]
+
+    def test_unbound_mood_only_gore_warns(self):
+        for prompt in ("a bloody frame, gore everywhere",
+                       "blood splatter fills the frame",
+                       "a blood-soaked silhouette, splattered lens",
+                       "soot and scorch on everything, a stain in the air"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertTrue(res["passed"])
+            warns = self._warns(res)
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertEqual(res["checks"]["vfx_unbound_surface"],
+                             "warning", prompt)
+            self.assertIn("No Wallpaper", warns[0]["detail"], prompt)
+            self.assertIn("No Stamp", warns[0]["detail"], prompt)
+            self.assertIn("vfx_surface_binding", warns[0]["fix"], prompt)
+            self.assertIn("surface_anchor", warns[0]["fix"], prompt)
+
+    def test_korean_residual_vfx_terms_warn(self):
+        for prompt in ("그가 베었고 피가 허공에 쳐발려 있다",
+                       "혈흔이 화면에 붙어 있다",
+                       "그을음이 화면을 덮었다",
+                       "얼룩이 남아 있다",
+                       "피투성이가 된 화면"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["vfx_unbound_surface"],
+                             "warning", prompt)
+            self.assertEqual(len(self._warns(res)), 1, prompt)
+
+    def test_korean_pi_in_other_words_does_not_trigger(self):
+        for prompt in ("피부를 스치고 지나간다",
+                       "그는 피격당해 비틀거린다",
+                       "피해를 입은 벽이 무너진다"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["vfx_unbound_surface"],
+                             "pass", prompt)
+            self.assertEqual(self._warns(res), [], prompt)
+
+    def test_host_plus_propagation_passes(self):
+        for prompt in (
+                "blood drips from the blade down his sleeve",
+                "blood spreads across the floor from the impact",
+                "blood arcs from impact point onto the shutter",
+                "blood seeps into the knee skin, spreading",
+                "칼날에 묻은 피가 팔뚝을 따라 번진다",
+                "바닥에 피가 흘러 퍼진다",
+                "셔터에 튀어 묻은 혈흔이 스며든다"):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(res["checks"]["vfx_unbound_surface"],
+                             "pass", prompt)
+            self.assertEqual(self._warns(res), [], prompt)
+
+    def test_host_only_or_cue_only_still_warns(self):
+        host_only = G.check_clip_card(
+            _clean_card(prompt="blood on his sleeve"))
+        self.assertEqual(host_only["checks"]["vfx_unbound_surface"],
+                         "warning")
+        warn = self._warns(host_only)[0]
+        self.assertTrue(any("propagation" in m for m in warn["missing"]))
+        self.assertFalse(any("host" in m for m in warn["missing"]))
+
+        cue_only = G.check_clip_card(
+            _clean_card(prompt="blood spreads across the empty air"))
+        self.assertEqual(cue_only["checks"]["vfx_unbound_surface"],
+                         "warning")
+        warn2 = self._warns(cue_only)[0]
+        self.assertTrue(any("host" in m for m in warn2["missing"]))
+
+    def test_declared_surface_binding_passes(self):
+        for extra in ({"surface_anchor": "shutter_steel"},
+                      {"vfx_surface_binding": {"host": "forearm skin",
+                                               "anchor": "left forearm"}},
+                      {"surface_binding": "blade edge"}):
+            card = _clean_card(prompt="blood splatter across the frame",
+                               **extra)
+            res = G.check_clip_card(card)
+            self.assertEqual(res["checks"]["vfx_unbound_surface"],
+                             "pass", extra)
+            self.assertEqual(self._warns(res), [], extra)
+
+    def test_empty_binding_field_does_not_count(self):
+        card = _clean_card(prompt="blood splatter across the frame",
+                           vfx_surface_binding="")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["vfx_unbound_surface"], "warning")
+
+    def test_vfx_field_is_scanned_too(self):
+        card = _clean_card(prompt="she turns and the camera pushes in",
+                           vfx="blood splatter across the lens")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["vfx_unbound_surface"], "warning")
+        self.assertIn("blood", self._warns(res)[0]["vfx_terms"])
+
+    def test_clean_card_and_no_prompt_are_pass_or_skipped(self):
+        res = G.check_clip_card(_clean_card())
+        self.assertEqual(res["checks"]["vfx_unbound_surface"], "pass")
+        self.assertEqual(self._warns(res), [])
+        card = _clean_card()
+        card.pop("prompt")
+        res2 = G.check_clip_card(card)
+        self.assertEqual(res2["checks"]["vfx_unbound_surface"], "skipped")
+
+    def test_override_off_strict_and_check_name_override(self):
+        card = _clean_card(prompt="blood splatter across the frame")
+        res = G.check_clip_card(
+            card, options={"overrides": {
+                "clip_vfx_unbound_surface": "stylized ink blood"}})
+        self.assertEqual(res["checks"]["vfx_unbound_surface"], "override")
+        self.assertEqual(res["counts"]["warnings"], 0)
+        res2 = G.check_clip_card(
+            card, options={"overrides": {
+                "vfx_unbound_surface": "deliberate wallpaper gag"}})
+        self.assertEqual(res2["checks"]["vfx_unbound_surface"], "override")
+        res3 = G.check_clip_card(
+            card, options={"checks": {"vfx_unbound_surface": "off"}})
+        self.assertEqual(res3["checks"]["vfx_unbound_surface"], "off")
+        res4 = G.check_clip_card(card, options={"strict": True})
+        self.assertFalse(res4["passed"])
+        self.assertIn("clip_vfx_unbound_surface", _rules(res4, "errors"))
+
+    def test_cards_aggregate_reports_vfx_binding(self):
+        cards = [
+            _clean_card(clip_id="c01",
+                        prompt="blood splatter across the frame"),
+            _clean_card(clip_id="c02",
+                        prompt="blood drips from the blade down his sleeve"),
+        ]
+        res = G.check_clip_cards(cards)
+        self.assertEqual(res["cards"][0]["checks"]["vfx_unbound_surface"],
+                         "warning")
+        self.assertEqual(res["cards"][1]["checks"]["vfx_unbound_surface"],
+                         "pass")
+        self.assertTrue(res["passed"])
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(
         sys.modules[__name__])

@@ -68,6 +68,16 @@ and returns a structured ``clip-gate/1`` verdict:
    below 1.5 — the AI 1.0× baseline reads like intentional slow motion.
    Default 1.5–2.5×, peak 3.0× on bursts/whips/strikes + core trim; 1.0× or
    slower only when ``intentional_slowmo: true``.
+15. ``vfx_unbound_surface`` — **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING
+   (No Wallpaper · No Stamp)**: prompt/card mentions residual surface VFX
+   (blood, bloody, gore, blood-soaked, splatter, 피, 혈흔, 피투성이, 그을음,
+   soot, scorch, 얼룩, stain …) without a declared physical host/surface
+   binding (``vfx_surface_binding`` / ``surface_anchor``) and without
+   host + causal propagation phrasing (skin/blade/shutter/floor/sleeve +
+   drip/seep/spread/arc/from impact/따라 번/흐르/묻어).  Effects bind to
+   real 3D surfaces (not a 2D wallpaper on the lens), propagate contact
+   point → arc → spread/soak (not stamped on), and mood-only
+   bloody/gore wording needs cause → surface → propagation.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -103,6 +113,7 @@ Input card keys (aliases accepted where noted)::
     entity_lock (world_anchor | anchor_frame | prev_end_frame),
     appearance_prop_flow ({mode: cumulative_damage|intentional_transform}),
     playback_speed_x (speed_multiplier), intentional_slowmo,
+    vfx_surface_binding (surface_anchor | surface_binding),
     overrides (waivers), checks
 
 Result (``clip-gate/1``)::
@@ -152,7 +163,8 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "stacked_camera_moves", "unattributed_quote_dialogue",
                 "i2v_still_redescription", "excessive_vfx_in_midfight",
                 "missing_aftermath_or_payoff", "missing_reaction_anchor",
-                "entity_lock_missing", "action_speed_too_slow")
+                "entity_lock_missing", "action_speed_too_slow",
+                "vfx_unbound_surface")
 CHECK_NAMES = _CHECK_NAMES
 
 # rule -> (check name, default severity, fix line)
@@ -248,6 +260,15 @@ RULES: dict[str, tuple[str, str, str]] = {
         "set playback_speed_x (or speed_multiplier) to 1.5–2.5× (peak 3.0× "
         "on bursts/whips/strikes) + core trim, or intentional_slowmo: true "
         "for a deliberate slow-motion beat",
+    ),
+    "clip_vfx_unbound_surface": (
+        "vfx_unbound_surface", "warning",
+        "#0 WORLD_LOCK · VFX_PHYSICAL_BINDING — No Wallpaper(3D 표면 부착) · "
+        "No Stamp(접촉점→궤적→번짐): bind every residue to a real 3D surface "
+        "(skin · blade · shutter · floor · sleeve) and write host + "
+        "propagation (drip/seep/spread/arc/from impact/따라 번/흐르/묻어), "
+        "or declare vfx_surface_binding / surface_anchor; never use "
+        "mood-only bloody/gore wording without a cause",
     ),
 }
 
@@ -1675,6 +1696,104 @@ def _check_action_speed_too_slow(card: dict, text_keys, opts: dict):
 
 
 # ---------------------------------------------------------------------
+# #0 WORLD_LOCK sub-rule — VFX_PHYSICAL_BINDING (No Wallpaper · No Stamp)
+# ---------------------------------------------------------------------
+# [#73434] 효과를 아무렇게나 쳐바르는 경향.
+# [#73439] 물리적 공간을 벽지처럼 생각해 허공을 벽 삼아 붙어 버림.
+# [#73444] 팔에도 번져 나오지 도장처럼 쾅 찍힘.
+# Residual surface VFX must bind to a real 3D host surface's coordinates and
+# propagate contact point → arc/spray → spread/soak; mood-only gore words
+# without a cause → surface → propagation are flagged (non-blocking).
+
+_VFX_SURFACE_TERMS = (
+    "blood", "bloody", "gore", "blood-soaked", "bloodsoaked",
+    "blood soaked", "splatter", "splatters", "splattered", "splattering",
+    "soot", "scorch", "scorched", "scorch mark", "scorch marks",
+    "stain", "stains", "stained",
+    "혈흔", "피투성이", "그을음", "그을린", "얼룩", "얼룩진",
+)
+_KO_PI_RE = re.compile(
+    r"(?<![가-힣])피(?:가|를|는|의|에|도|만|와|과|엔|다)?(?![가-힣])")
+_VFX_SURFACE_FIELD_KEYS = (
+    "vfx_surface_binding", "surface_binding", "surface_anchor",
+    "vfx_surface_anchor", "vfx_surface", "vfx_physical_binding",
+)
+_VFX_HOST_TERMS = (
+    "skin", "blade", "shutter", "floor", "ground", "sleeve", "sleeves",
+    "cheek", "forehead", "arm", "forearm", "hand", "knuckles", "face",
+    "wall", "door", "cloth", "coat", "collar", "stone", "concrete",
+    "wood", "pavement", "torso", "shoulder", "chest", "jaw", "lip",
+    "steel", "knife",
+    "피부", "칼날", "셔터", "바닥", "소매", "팔뚝", "손등", "손", "뺨",
+    "이마", "얼굴", "벽", "철문", "문", "옷자락", "코트", "깃", "돌",
+    "콘크리트", "나무", "흙바닥", "어깨", "가슴", "턱", "입술", "몸",
+)
+_VFX_PROPAGATION_TERMS = (
+    "drip", "drips", "dripping", "dripped", "seep", "seeps", "seeping",
+    "seeped", "spread", "spreads", "spreading", "spread out", "arc",
+    "arcs", "arcing", "arced", "spurt", "spurts", "spurting",
+    "spray", "sprays", "spraying", "sprayed", "mist", "mists",
+    "run down", "runs down", "running down", "ran down", "trickle",
+    "trickles", "trickling", "trail", "trails", "trailing", "curl",
+    "curls", "curling", "splash", "splashes", "splashed", "ooze",
+    "oozes", "oozing", "from the impact", "from impact", "impact point",
+    "impact site", "from the cut", "from the wound",
+    "따라 번", "번지", "번져", "번진", "번짐", "흐르", "흘러", "묻어",
+    "묻은", "묻힌", "튀어", "비산", "스며", "스몄", "적셔",
+    "젖어", "퍼지", "퍼져", "쏟아", "쏟아져", "분출", "뻗어",
+)
+
+
+def _match_vfx_surface_terms(text: str) -> list[str]:
+    """Residual surface VFX words; Korean standalone 피 uses particle guard
+    so 피부 / 피격 / 피해 are not flagged."""
+    hits = _match_terms(text, _VFX_SURFACE_TERMS)
+    if _KO_PI_RE.search(text or "") and "피" not in hits:
+        hits.append("피")
+    return hits
+
+
+def _check_vfx_unbound_surface(card: dict, text_keys, opts: dict):
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    vfx_text = _card_text(card, _VFX_TEXT_KEYS)
+    if not prompt_texts and not vfx_text.strip():
+        return None  # skipped: nothing to read
+    text = "\n".join(t for _k, t in prompt_texts) + "\n" + vfx_text
+    hits = _match_vfx_surface_terms(text)
+    if not hits:
+        return []  # no residual surface VFX mentioned
+    bind_key, _bind_val = _present_value(card, _VFX_SURFACE_FIELD_KEYS)
+    if bind_key is not None:
+        return []  # declared physical host/surface binding
+    host_terms = _match_terms(text, _VFX_HOST_TERMS)
+    propagate_terms = _match_terms(text, _VFX_PROPAGATION_TERMS)
+    if host_terms and propagate_terms:
+        return []  # host + causal propagation phrasing
+    missing: list[str] = []
+    if not host_terms:
+        missing.append("host surface (skin/blade/shutter/floor/sleeve …)")
+    if not propagate_terms:
+        missing.append("propagation cue (drip/seep/spread/arc/"
+                       "from impact/따라 번/흐르/묻어 …)")
+    return [{
+        "rule": "clip_vfx_unbound_surface",
+        "detail": ("residual surface VFX "
+                   f"({', '.join(hits)}) with no declared surface binding — "
+                   "No Wallpaper(3D 표면 부착) · No Stamp(접촉점→궤적→번짐): "
+                   "pin the effect to a real 3D surface (skin · blade · "
+                   "shutter · floor · sleeve) that moves with the object, "
+                   "and write contact point → arc/spray → spread/soak; "
+                   "missing " + " and ".join(missing))
+                   + ". Set vfx_surface_binding / surface_anchor or add "
+                   "host + propagation phrasing; no mood-only bloody/gore.",
+        "vfx_terms": hits,
+        "host_terms": host_terms,
+        "propagation_terms": propagate_terms,
+        "missing": missing,
+    }]
+
+
+# ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
 
@@ -1742,6 +1861,8 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_entity_lock_missing(card, opts), "entity_lock_missing")
     emit(_check_action_speed_too_slow(card, text_keys, opts),
          "action_speed_too_slow")
+    emit(_check_vfx_unbound_surface(card, text_keys, opts),
+         "vfx_unbound_surface")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
