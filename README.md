@@ -2,6 +2,25 @@
 
 https://github.com/ymchominzzo/film-pipeline-mcp
 
+> ## #0 WORLD_LOCK (최상위 불변 원칙 — 모든 게이트·VFX·타이밍 규칙에 우선)
+>
+> **[#73372] 캐릭터 전체씬에서의 "공간시간위치흐름과 캐릭터 외형및소품변화흐름까지"고정.**
+> **[#73383] 대신 외형변화는 설계치(의도된상처등인지 아니면 트랜스폼인지 묻고정한뒤).**
+>
+> 1. **공간 · 시간 · 위치 · 흐름 고정** — 지속 개체 `N`(hero, z1~zN, props/scars, blade)은 컷을 넘어
+>    같은 3D 공간 `(x,y,z)` · 시간 `t` · 위치·방향/축 · 상처·환경 흉터, 그리고 **나가는 동작 벡터(outgoing motion vector)**를 전체 씬 내내 유지한다.
+> 2. **캐릭터 외형 및 소품 변화 흐름 고정** — 외형·소품은 단조 변화 흐름(마모·찢김, 먼지·젖음, 상처·흉터, 칼집→발도→피 묻은 칼날, 셔터 찌그러짐→칼자국)으로만 이어진다.
+>    **계획되지 않은 외형·소품 드리프트는 금지.**
+> 3. **설계된 외형 변화만 허용 — 생성 전에 묻고 고정(제안 → 선택)** — `cumulative_damage`(의도된 상처·먼지·찢어짐·젖음·발도/혈흔 등 단조 누적) 또는 `intentional_transform`(의도된 변신·각성·복장 교체)으로 선언·잠금된 변화만 통과. 선택 필드 `appearance_prop_flow`.
+> 4. **연출·카메라만 바뀐다** — 컷별 변경은 같은 잠긴 월드를 어떻게 찍을지(카메라 위치·렌즈·앵글·컷 타이밍)뿐이다.
+> 5. **단독 T2V 금지(다중 컷 액션 시퀀스 기본값)** — 마스터 개체/환경 앵커 프레임 + **I2V 체이닝**(직전 샷 끝 프레임 또는 잠긴 월드 앵커). `clip_gate_check`가 `entity_lock_missing`으로 검사.
+>
+> ## #0.5 ACTION_SPEED_FLOOR (기본 동작 배속)
+>
+> - AI 영상 기준 `1.0×`는 **의도한 슬로 모션처럼 보인다**.
+> - 전투·액션 샷은 기본 **`1.5×–2.5×` 재생 배속**(돌발·휘두르기·타격은 최대 **`3.0×`**) + 코어 트림. `clip_gate_check`가 `action_speed_too_slow`로 검사.
+> - `1.0×` 이하로 두는 것은 **명시적 의도 슬로 모션 비트**(`intentional_slowmo: true`)뿐이다.
+
 영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
 Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
 Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 않는다.
@@ -160,7 +179,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 |---|---|---|
 | `prepare_shot` | `declaration?`, `stillframe_dsl?`, `beat?`, `shot?`, `dsl_slug?`, `trace_id?`, `timeline?`, `character_lock?`, `skeleton?`, `negative?`, `metadata?`, `skill_packs?`, `review_checks?`, `entity_time?`, `blocking?`, `start_frame?`, `character_refs?`, `beat_window?`, `require_i2v?`, `full=False` | `shot-pack/1` — **기본 컴팩트**: `flow`(prompt/negative/palette/dimensions/start_frame/character_refs/beat_window), `review_spec`, `trace`(trace_id·content_hash·**packs_hash**·skill_packs_count), `stage_passed`, `i2v_anchor`, `canvaslint`(컴팩트), `counts`, 실패만 `errors`/`warnings`(`fix`/`did_you_mean`), `human_review`. `full=True`면 `stages`·`declarations`·12핀 `skill_packs`까지 기존 풀 출력 그대로 |
 | `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
-| `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) |
+| `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) ⑧ **#0 WORLD_LOCK**(2026-12-24): `entity_lock_missing`(다중 컷 카드 — `seq_index > 0` 또는 `multi_shot: true` — 에 `entity_lock`/`anchor_frame`/`prev_end_frame` 누락, 또는 액션 컷에 단독 `t2v` 모드 → 앵커 프레임 + I2V 체이닝 요구. `appearance_prop_flow` 선택 필드로 `cumulative_damage`/`intentional_transform` 선언), `action_speed_too_slow`(전투·액션 컷에 `playback_speed_x`/`speed_multiplier` 누락 또는 `< 1.5` → **1.5–2.5×**(최대 **3.0×**) 권장, `intentional_slowmo: true`면 예외) |
 | `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트) |
 | `post_gen_check` | `frames?`(경로/목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?`, `video?`, `black_luma=16`, `black_ratio=0.98`, `min_duration_s?`, `max_duration_s?`, `require_audio=False`, `silence_db=-50`, `run_framecheck=True`, `full=False` | ② 생성 후 코드 게이트 `gate/1`(0원) — 파일 존재·디코드·해상도·블랙프레임(루마 히스토그램) + ffprobe 길이/비디오·오디오 스트림 + ffmpeg volumedetect 무음 + Framecheck 측정 프록시. `verdict` `pass|human_review|fail`, 남은 것은 `human_review.items`(눈/VLM) |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |

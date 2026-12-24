@@ -51,6 +51,23 @@ and returns a structured ``clip-gate/1`` verdict:
 12. ``missing_reaction_anchor`` — gentle advisory: a phase / escalation
    transition beat has no face or eye close-up (reaction anchor) to read the
    judgement before the effect.
+13. ``entity_lock_missing`` — **#0 WORLD_LOCK**: a multi-shot clip card
+   (``seq_index > 0`` or ``multi_shot: true``) that lacks an entity lock /
+   anchor (``entity_lock`` | ``anchor_frame`` | ``prev_end_frame`` …), or an
+   action cut that declares a standalone ``t2v`` mode.  Persistent entities
+   ``N`` keep locked space ``(x,y,z)`` · time ``t`` · facing/axis · outgoing
+   motion vector and appearance/prop flow across the whole scene; a cut only
+   changes how the same locked world is filmed.  Require master anchor
+   frames + I2V chaining.  Optional ``appearance_prop_flow`` declares the
+   planned appearance/prop change mode — ``cumulative_damage`` (intended
+   wounds/dust/tears/wetness/drawn-bloodied blade) or
+   ``intentional_transform`` (intended transformation/awakening/costume
+   swap); unplanned appearance/prop drift is forbidden.
+14. ``action_speed_too_slow`` — **#0.5 ACTION_SPEED_FLOOR**: for a combat /
+   action clip, ``playback_speed_x`` / ``speed_multiplier`` is missing or
+   below 1.5 — the AI 1.0× baseline reads like intentional slow motion.
+   Default 1.5–2.5×, peak 3.0× on bursts/whips/strikes + core trim; 1.0× or
+   slower only when ``intentional_slowmo: true``.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -82,6 +99,10 @@ Input card keys (aliases accepted where noted)::
     beat (beat_type | beat_role | phase | clip_role | combat_phase | stage),
     vfx (effects | effect | visual_effects | fx), ending_hook, aftermath,
     payoff, reaction_anchor, is_midfight, transition,
+    seq_index (shot_index), multi_shot,
+    entity_lock (world_anchor | anchor_frame | prev_end_frame),
+    appearance_prop_flow ({mode: cumulative_damage|intentional_transform}),
+    playback_speed_x (speed_multiplier), intentional_slowmo,
     overrides (waivers), checks
 
 Result (``clip-gate/1``)::
@@ -130,7 +151,8 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "start_frame_anchors", "seam_continuity", "lip_sync_review",
                 "stacked_camera_moves", "unattributed_quote_dialogue",
                 "i2v_still_redescription", "excessive_vfx_in_midfight",
-                "missing_aftermath_or_payoff", "missing_reaction_anchor")
+                "missing_aftermath_or_payoff", "missing_reaction_anchor",
+                "entity_lock_missing", "action_speed_too_slow")
 CHECK_NAMES = _CHECK_NAMES
 
 # rule -> (check name, default severity, fix line)
@@ -211,6 +233,21 @@ RULES: dict[str, tuple[str, str, str]] = {
         "add a face or eye close-up (reaction cut) on the transition so the "
         "audience reads the judgement before the effect — gentle advisory, "
         "override for a deliberate off-face reveal",
+    ),
+    "clip_entity_lock_missing": (
+        "entity_lock_missing", "warning",
+        "#0 WORLD_LOCK: lock the persistent entities N across cuts — give "
+        "the card entity_lock / anchor_frame / prev_end_frame and chain from "
+        "the previous shot's end frame (I2V chaining); standalone t2v redraws "
+        "a new world per cut. Declare planned appearance/prop change via "
+        "appearance_prop_flow (cumulative_damage | intentional_transform)",
+    ),
+    "clip_action_speed_too_slow": (
+        "action_speed_too_slow", "warning",
+        "#0.5 ACTION_SPEED_FLOOR: AI 1.0× baseline reads like slow motion — "
+        "set playback_speed_x (or speed_multiplier) to 1.5–2.5× (peak 3.0× "
+        "on bursts/whips/strikes) + core trim, or intentional_slowmo: true "
+        "for a deliberate slow-motion beat",
     ),
 }
 
@@ -1466,6 +1503,178 @@ def _check_missing_reaction_anchor(card: dict, text_keys, opts: dict):
 
 
 # ---------------------------------------------------------------------
+# #0 WORLD_LOCK + #0.5 ACTION_SPEED_FLOOR (2026-12-24)
+# ---------------------------------------------------------------------
+# [#73372] 캐릭터 전체씬에서의 "공간시간위치흐름과 캐릭터 외형및소품변화흐름까지"고정.
+# [#73383] 대신 외형변화는 설계치(의도된상처등인지 아니면 트랜스폼인지 묻고정한뒤).
+# Persistent entities N keep locked space (x,y,z) · time t · position/axis ·
+# outgoing motion vector and appearance/prop flow across the whole scene;
+# camera/directing only chooses how the SAME locked world is filmed.  Planned
+# appearance/prop change is declared upfront via appearance_prop_flow
+# ("cumulative_damage" | "intentional_transform"); unplanned drift is forbidden.
+
+_ENTITY_LOCK_KEYS = (
+    "entity_lock", "entity_lock_id", "entity_lock_ref", "world_anchor",
+    "master_anchor", "anchor_frame", "anchor_frames",
+    "prev_end_frame", "prev_end_frame_ref", "prev_clip_end_frame_ref",
+    "start_frame_ref",
+)
+_APPEARANCE_PROP_FLOW_KEYS = (
+    "appearance_prop_flow", "appearance_flow", "prop_flow", "prop_evolution",
+    "appearance_and_prop_flow",
+)
+_APPEARANCE_FLOW_MODES = ("cumulative_damage", "intentional_transform")
+_T2V_MODES = frozenset((
+    "t2v", "txt2v", "txt2vid", "text2video", "text_to_video",
+    "text-to-video", "t2v_mode",
+))
+_SEQ_INDEX_KEYS = ("seq_index", "shot_index", "sequence_index", "cut_index")
+_MULTI_SHOT_KEYS = ("multi_shot", "is_multi_shot", "multi_shot_sequence",
+                    "multi_cut", "multi_shot_clip")
+_ACTION_FLAG_KEYS = ("is_action", "action", "action_clip", "is_combat",
+                     "combat", "is_midfight", "midfight")
+_SPEED_KEYS = ("playback_speed_x", "speed_multiplier", "playback_speed",
+               "playback_speed_multiplier", "action_speed", "speed_x")
+_INTENTIONAL_SLOWMO_KEYS = ("intentional_slowmo", "intentional_slow_motion",
+                            "intentional_slow_mo", "slowmo_intentional")
+_ACTION_SPEED_MIN = 1.5
+
+
+def _present_value(card: dict, keys):
+    """Return (key, value) of the first key carrying a non-empty value."""
+    for key in keys:
+        val = card.get(key)
+        if val is None or val is False:
+            continue
+        if isinstance(val, str) and not val.strip():
+            continue
+        if isinstance(val, (list, tuple, dict)) and len(val) == 0:
+            continue
+        return key, val
+    return None, None
+
+
+def _seq_index(card: dict) -> int | None:
+    for key in _SEQ_INDEX_KEYS:
+        val = card.get(key)
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)):
+            return int(val)
+        if isinstance(val, str) and val.strip():
+            try:
+                return int(float(val.strip()))
+            except ValueError:
+                continue
+    return None
+
+
+def _is_multi_shot(card: dict) -> bool:
+    idx = _seq_index(card)
+    if idx is not None and idx > 0:
+        return True
+    return any(_truthy(card.get(key)) for key in _MULTI_SHOT_KEYS)
+
+
+def _is_action_card(card: dict, text_keys) -> bool:
+    if any(_truthy(card.get(key)) for key in _ACTION_FLAG_KEYS):
+        return True
+    if _truthy(card.get("has_contact")) or _truthy(card.get("impact")) \
+            or _truthy(card.get("is_high_impact")):
+        return True
+    if _match_terms(_beat_text(card), _MIDFIGHT_WORDS):
+        return True
+    text = "\n".join(t for _k, t in _collect_prompt_text(card, text_keys))
+    return bool(_match_terms(text, _COMBAT_ACTION_TERMS))
+
+
+def _as_number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            return float(value.strip().rstrip("x×").strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _check_entity_lock_missing(card: dict, opts: dict):
+    multi = _is_multi_shot(card)
+    mode = _card_mode(card, opts)
+    t2v = mode in _T2V_MODES or _truthy(card.get("t2v"))
+    if not multi and not t2v:
+        return None  # skipped: single cut with no standalone t2v claim
+    text_keys = tuple(opts.get("text_keys") or _TEXT_KEYS)
+    action = _is_action_card(card, text_keys)
+    if t2v and (multi or action):
+        return [{
+            "rule": "clip_entity_lock_missing",
+            "detail": ("standalone t2v mode on an action/multi-shot cut — "
+                       "t2v redraws a new world per cut; use a master "
+                       "entity/environment anchor frame + I2V chaining "
+                       "(prev_end_frame or locked world anchor)"),
+            "mode": mode or "t2v",
+            "multi_shot": bool(multi),
+            "is_action": bool(action),
+        }]
+    if not multi:
+        return None  # t2v on a non-action single cut: no world to lock
+    lock_key, _lock_val = _present_value(card, _ENTITY_LOCK_KEYS)
+    if lock_key is not None:
+        return []
+    flow_key, flow_val = _present_value(card, _APPEARANCE_PROP_FLOW_KEYS)
+    flow_mode = flow_val.get("mode") if isinstance(flow_val, dict) else None
+    return [{
+        "rule": "clip_entity_lock_missing",
+        "detail": ("multi-shot clip card has no entity_lock / anchor_frame / "
+                   "prev_end_frame — lock the persistent entities N (space "
+                   "x,y,z · time t · facing/axis · outgoing motion vector · "
+                   "appearance/prop flow) and chain from the previous shot's "
+                   "end frame; declare planned appearance/prop change via "
+                   "appearance_prop_flow (cumulative_damage | "
+                   "intentional_transform)"),
+        "seq_index": _seq_index(card),
+        "multi_shot": True,
+        "appearance_prop_flow": (flow_mode if flow_mode in _APPEARANCE_FLOW_MODES
+                                 else flow_key),
+    }]
+
+
+def _check_action_speed_too_slow(card: dict, text_keys, opts: dict):
+    if not _is_action_card(card, text_keys):
+        return None  # skipped: not a combat/action clip
+    if any(_truthy(card.get(key)) for key in _INTENTIONAL_SLOWMO_KEYS):
+        return []  # deliberate slow-motion beat
+    speed_key, speed_val = _present_value(card, _SPEED_KEYS)
+    speed = _as_number(speed_val)
+    try:
+        floor = float(opts.get("min_action_speed", _ACTION_SPEED_MIN))
+    except (TypeError, ValueError):
+        floor = _ACTION_SPEED_MIN
+    if speed is not None and speed >= floor:
+        return []
+    if speed is None:
+        detail = ("combat/action clip has no playback_speed_x (or "
+                  "speed_multiplier) — the AI 1.0× baseline reads like "
+                  "intentional slow motion; set 1.5–2.5× (peak 3.0×) + core "
+                  "trim, or intentional_slowmo: true for a deliberate "
+                  "slow-motion beat")
+        extra: dict = {"speed_missing": True}
+    else:
+        detail = (f"combat/action clip playback speed {speed:g}× reads like "
+                  "slow motion — below the 1.5× action speed floor; set "
+                  "1.5–2.5× (peak 3.0×) + core trim, or intentional_slowmo: "
+                  "true for a deliberate slow-motion beat")
+        extra = {"playback_speed_x": speed, "min_speed": floor}
+    if speed_key is not None:
+        extra["speed_key"] = speed_key
+    return [{"rule": "clip_action_speed_too_slow", "detail": detail, **extra}]
+
+
+# ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
 
@@ -1530,6 +1739,9 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
          "missing_aftermath_or_payoff")
     emit(_check_missing_reaction_anchor(card, text_keys, opts),
          "missing_reaction_anchor")
+    emit(_check_entity_lock_missing(card, opts), "entity_lock_missing")
+    emit(_check_action_speed_too_slow(card, text_keys, opts),
+         "action_speed_too_slow")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")

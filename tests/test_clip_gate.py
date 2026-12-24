@@ -33,6 +33,8 @@ def _clean_card(**extra):
         "has_contact": True,
         "victim_reaction": "head snaps back, torso folds, staggers two steps",
         "start_frame_anchors_checked": True,
+        # #0.5 ACTION_SPEED_FLOOR: action cards carry a 1.5–2.5× playback speed
+        "playback_speed_x": 2.0,
     }
     card.update(extra)
     return card
@@ -697,6 +699,230 @@ class TestPipelineAndServerWiring(unittest.TestCase):
             self.assertEqual(body["checks"]["lip_sync_review"], "warning")
 
         asyncio.run(run())
+
+
+class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
+    """#0 WORLD_LOCK (entity_lock_missing) + #0.5 ACTION_SPEED_FLOOR."""
+
+    def _no_lock_card(self, **extra):
+        # clean base (playback_speed_x=2.0 kept), just no entity lock fields
+        return _clean_card(**extra)
+
+    # --- #0 WORLD_LOCK: entity_lock_missing ---------------------------
+
+    def test_multi_shot_seq_index_without_lock_warns(self):
+        for field, value in (("seq_index", 2), ("shot_index", 1),
+                             ("multi_shot", True)):
+            card = self._no_lock_card(**{field: value})
+            res = G.check_clip_card(card)
+            self.assertTrue(res["passed"])  # non-blocking warning
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_entity_lock_missing"]
+            self.assertEqual(len(warns), 1, field)
+            self.assertEqual(res["checks"]["entity_lock_missing"],
+                             "warning")
+            self.assertIn("entity_lock", warns[0]["detail"])
+            self.assertIn("prev_end_frame", warns[0]["detail"])
+
+    def test_multi_shot_with_any_lock_field_passes(self):
+        for field, value in (("entity_lock", "hero_world_anchor"),
+                             ("entity_lock", {"entities": ["hero", "z1"]}),
+                             ("anchor_frame", "master_anchor.png"),
+                             ("prev_end_frame", "s01_end.png"),
+                             ("prev_end_frame_ref", "s01_end.png"),
+                             ("start_frame_ref", "s01_end.png")):
+            card = self._no_lock_card(seq_index=2, **{field: value})
+            res = G.check_clip_card(card)
+            self.assertEqual(res["checks"]["entity_lock_missing"], "pass",
+                             field)
+            self.assertEqual(res["counts"]["warnings"], 0, field)
+
+    def test_single_cut_without_t2v_is_skipped(self):
+        res = G.check_clip_card(self._no_lock_card())
+        self.assertEqual(res["checks"]["entity_lock_missing"], "skipped")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+    def test_standalone_t2v_on_action_cut_warns(self):
+        for mode in ("t2v", "text_to_video", "T2V"):
+            card = self._no_lock_card(mode=mode)
+            res = G.check_clip_card(card)
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_entity_lock_missing"]
+            self.assertEqual(len(warns), 1, mode)
+            self.assertEqual(res["checks"]["entity_lock_missing"],
+                             "warning")
+            self.assertIn("t2v", warns[0]["detail"])
+
+    def test_t2v_on_multi_shot_warns_even_with_lock(self):
+        card = self._no_lock_card(seq_index=3, entity_lock="hero_anchor",
+                                  generation_mode="t2v")
+        res = G.check_clip_card(card)
+        self.assertIn("clip_entity_lock_missing",
+                      _rules(res, "warnings"))
+
+    def test_i2v_chained_generation_mode_is_not_t2v(self):
+        card = self._no_lock_card(seq_index=2, entity_lock="hero_anchor",
+                                  generation_mode="i2v_chained")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["entity_lock_missing"], "pass")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+    def test_t2v_on_non_action_single_cut_is_skipped(self):
+        card = {
+            "clip_id": "c09",
+            "prompt": "she opens the window and looks at the rain",
+            "start_frame_anchors_checked": True,
+            "mode": "t2v",
+        }
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["entity_lock_missing"], "skipped")
+
+    def test_appearance_prop_flow_is_recorded_not_a_lock(self):
+        # declared planned change (cumulative_damage / intentional_transform)
+        flow = {"mode": "cumulative_damage",
+                "notes": "coat tear grows, blade gathers blood"}
+        card = self._no_lock_card(seq_index=2,
+                                  appearance_prop_flow=flow)
+        res = G.check_clip_card(card)
+        warns = [w for w in res.get("warnings", [])
+                 if w["rule"] == "clip_entity_lock_missing"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(warns[0]["appearance_prop_flow"],
+                         "cumulative_damage")
+        # with a real anchor it passes and the flow field is harmless
+        card["entity_lock"] = "hero_world_anchor"
+        res2 = G.check_clip_card(card)
+        self.assertEqual(res2["checks"]["entity_lock_missing"], "pass")
+        self.assertEqual(res2["counts"]["warnings"], 0)
+        transform = self._no_lock_card(
+            seq_index=2, entity_lock="hero_world_anchor",
+            appearance_prop_flow={"mode": "intentional_transform"})
+        self.assertEqual(
+            G.check_clip_card(transform)["checks"]["entity_lock_missing"],
+            "pass")
+
+    def test_entity_lock_override_and_off(self):
+        card = self._no_lock_card(seq_index=2)
+        res = G.check_clip_card(
+            card, options={"overrides": {
+                "clip_entity_lock_missing": "deliberate establishing cut"}})
+        self.assertEqual(res["checks"]["entity_lock_missing"], "override")
+        self.assertEqual(res["counts"]["warnings"], 0)
+        res2 = G.check_clip_card(
+            card, options={"checks": {"entity_lock_missing": "off"}})
+        self.assertEqual(res2["checks"]["entity_lock_missing"], "off")
+
+    # --- #0.5 ACTION_SPEED_FLOOR: action_speed_too_slow ---------------
+
+    def test_action_clip_missing_speed_warns(self):
+        card = self._no_lock_card()
+        card.pop("playback_speed_x")
+        res = G.check_clip_card(card)
+        warns = [w for w in res.get("warnings", [])
+                 if w["rule"] == "clip_action_speed_too_slow"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(res["checks"]["action_speed_too_slow"], "warning")
+        self.assertTrue(warns[0]["speed_missing"])
+        self.assertIn("1.5–2.5×", warns[0]["detail"])
+        self.assertIn("3.0×", warns[0]["detail"])
+        self.assertIn("intentional_slowmo", warns[0]["detail"])
+
+    def test_action_clip_below_floor_warns_and_at_or_above_passes(self):
+        for speed in (0.5, 1.0, 1.2, 1.49):
+            res = G.check_clip_card(
+                self._no_lock_card(playback_speed_x=speed))
+            self.assertEqual(res["checks"]["action_speed_too_slow"],
+                             "warning", speed)
+            warn = next(w for w in res["warnings"]
+                        if w["rule"] == "clip_action_speed_too_slow")
+            self.assertEqual(warn["playback_speed_x"], float(speed))
+        for speed in (1.5, 2.0, 2.5, 3.0):
+            res = G.check_clip_card(
+                self._no_lock_card(playback_speed_x=speed))
+            self.assertEqual(res["checks"]["action_speed_too_slow"], "pass",
+                             speed)
+            self.assertEqual(res["counts"]["warnings"], 0, speed)
+
+    def test_speed_multiplier_alias_and_string_value(self):
+        for val in (2.0, "2.0x", "2.5×"):
+            res = G.check_clip_card(
+                self._no_lock_card(speed_multiplier=val))
+            self.assertEqual(res["checks"]["action_speed_too_slow"], "pass",
+                             val)
+            self.assertEqual(res["counts"]["warnings"], 0, val)
+
+    def test_intentional_slowmo_exempts_slow_or_missing_speed(self):
+        for extra in ({"playback_speed_x": 1.0, "intentional_slowmo": True},
+                      {"playback_speed_x": 0.5,
+                       "intentional_slow_motion": True},
+                      {"intentional_slowmo": True}):
+            res = G.check_clip_card(self._no_lock_card(**extra))
+            self.assertEqual(res["checks"]["action_speed_too_slow"], "pass",
+                             extra)
+            self.assertEqual(res["counts"]["warnings"], 0, extra)
+
+    def test_non_action_clip_without_speed_is_skipped(self):
+        card = {"clip_id": "c10",
+                "prompt": "she opens the window and looks at the rain",
+                "rule_lines": ["one line only"],
+                "start_frame_anchors_checked": True}
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["action_speed_too_slow"], "skipped")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+    def test_combat_beat_or_contact_flag_counts_as_action(self):
+        beat_card = {"clip_id": "c11", "beat": "midfight",
+                     "prompt": "he steps in and swings",
+                     "rule_lines": ["one line only"],
+                     "start_frame_anchors_checked": True}
+        res = G.check_clip_card(beat_card)
+        self.assertEqual(res["checks"]["action_speed_too_slow"], "warning")
+        contact_card = {"clip_id": "c12", "has_contact": True,
+                        "prompt": "the sword comes down",
+                        "victim_reaction": "head snaps back",
+                        "rule_lines": ["one line only"],
+                        "start_frame_anchors_checked": True}
+        self.assertEqual(
+            G.check_clip_card(contact_card)["checks"]["action_speed_too_slow"],
+            "warning")
+
+    def test_action_speed_override_off_strict_and_min_option(self):
+        card = self._no_lock_card(playback_speed_x=1.0)
+        res = G.check_clip_card(
+            card, options={"overrides": {
+                "clip_action_speed_too_slow": "intentional slow-mo beat"}})
+        self.assertEqual(res["checks"]["action_speed_too_slow"], "override")
+        self.assertEqual(res["counts"]["warnings"], 0)
+        res2 = G.check_clip_card(
+            card, options={"checks": {"action_speed_too_slow": "off"}})
+        self.assertEqual(res2["checks"]["action_speed_too_slow"], "off")
+        res3 = G.check_clip_card(card, options={"strict": True})
+        self.assertFalse(res3["passed"])
+        self.assertIn("clip_action_speed_too_slow", _rules(res3, "errors"))
+        res4 = G.check_clip_card(
+            card, options={"min_action_speed": 1.0})
+        self.assertEqual(res4["checks"]["action_speed_too_slow"], "pass")
+
+    def test_cards_aggregate_reports_new_rules(self):
+        cards = [
+            _clean_card(clip_id="c01", seq_index=0,
+                        end_frame_ref="c01_end.png",
+                        playback_speed_x=2.0),
+            {"clip_id": "c02", "seq_index": 1, "prev_clip_id": "c01",
+             "start_frame_ref": "c01_end.png",
+             "prompt": "he slashes again, blade still sweeping",
+             "victim_reaction": "staggers back",
+             "rule_lines": ["one line only"],
+             "start_frame_anchors_checked": True},
+        ]
+        res = G.check_clip_cards(cards)
+        self.assertEqual(res["cards"][0]["checks"]["entity_lock_missing"],
+                         "skipped")
+        self.assertEqual(res["cards"][1]["checks"]["entity_lock_missing"],
+                         "pass")
+        self.assertEqual(res["cards"][1]["checks"][
+                         "action_speed_too_slow"], "warning")
+        self.assertTrue(res["passed"])
 
 
 if __name__ == "__main__":
