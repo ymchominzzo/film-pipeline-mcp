@@ -46,7 +46,12 @@ rawvideo pipes decoded with the standard library only —
   License, Copyright (c) 2026 ayase0307): 24 fps-normalised motion curve,
   end_stall, opening_weak, low_motion_span_s, peak_count, footplant_slide
   heuristic and sharpness proxy.  Never changes passed/verdict (off by
-  default: the extra passes cost ~5-12 s on a 15 s 1080p clip).
+  default: on a 15 s 720p clip the opt-in adds ~3 s).
+* Single-decode passes (H-3, ``ffmpeg_shared``): every enabled measurement is
+  a branch of ONE ffmpeg ``split`` filter graph (video decoded once); audio
+  PCM + ``ebur128`` share one audio-only process; ffprobe runs once.  With
+  ``motion_qa`` on, its branches ride the same decode.  A disabled check
+  (``checks: {name: "off"}``) adds no branch and no measurement.
 
 Per-shot logic of the source is collapsed to a whole-clip measurement.
 A missing filter, missing ffmpeg or a missing audio stream is reported in
@@ -56,18 +61,16 @@ default and overridable (``overrides`` / ``checks`` / ``severity`` /
 """
 from __future__ import annotations
 
-import json
 import math
 import operator
 import re
 import shutil
 import statistics
 import subprocess
-import sys
-from array import array
 from collections import Counter
 from pathlib import Path
 
+import ffmpeg_shared  # one-decode pass + shared ffprobe (with motion_qa)
 import motion_qa  # h3-combat-impact motion QA (MIT) — optional diagnostics
 
 __all__ = [
@@ -582,12 +585,7 @@ def _decode_pcm(path, ffmpeg: str = "ffmpeg", rate: int = 16000,
     proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
     if proc.returncode != 0 or not proc.stdout:
         raise VideoAuditSkip("audio_decode_failed")
-    raw = proc.stdout
-    samples = array("h")
-    samples.frombytes(raw[: len(raw) // 2 * 2])
-    if sys.byteorder != "little":
-        samples.byteswap()
-    return samples, rate
+    return ffmpeg_shared.pcm_samples(proc.stdout), rate
 
 
 def _rms_blocks(samples, rate: int, win_s: float = DIAG_RMS_WIN_S) -> list[float]:
@@ -825,38 +823,29 @@ def peak_highfreq_note(samples, rate: int = 16000,
 # ---------------------------------------------------------------------
 
 def probe(path, ffprobe: str = "ffprobe") -> dict:
-    """ffprobe JSON summary (stdlib).  Missing ffprobe -> available False."""
+    """ffprobe JSON summary (stdlib).  Missing ffprobe -> available False.
+
+    The actual ffprobe call is ``ffmpeg_shared.shared_probe`` (one call also
+    fetches video packet pts for motion_qa and is cached per file state).
+    """
     p = Path(str(path))
-    out: dict = {"path": str(path), "exists": p.is_file()}
+    sp = ffmpeg_shared.shared_probe(path, ffprobe=ffprobe)
+    out: dict = {"path": str(path), "exists": bool(sp.get("exists"))}
     if not out["exists"]:
         return out
-    out["bytes"] = p.stat().st_size
-    exe = _tool(ffprobe)
-    if not exe:
+    out["bytes"] = sp.get("bytes")
+    if sp.get("available") is False:
         out.update({"available": False, "ok": None,
-                    "note": "ffprobe not found; video checks skipped"})
+                    "note": sp.get("note") or "ffprobe not found; video checks skipped"})
         return out
-    try:
-        proc = subprocess.run(
-            [exe, "-v", "error", "-print_format", "json",
-             "-show_format", "-show_streams", str(p)],
-            capture_output=True, text=True, timeout=60)
-    except Exception as exc:  # noqa: BLE001 - report, never invent
-        out.update({"available": False, "ok": None,
-                    "note": f"ffprobe failed: {str(exc)[:120]}"})
-        return out
-    if proc.returncode != 0:
-        out.update({"available": True, "ok": False,
-                    "error": "file_unreadable",
-                    "detail": (proc.stderr or "").strip()[:200]})
-        return out
-    try:
-        data = json.loads(proc.stdout or "{}")
-    except ValueError:
+    if not sp.get("ok"):
         out.update({"available": True, "ok": False,
                     "error": "file_unreadable"})
+        if "detail" in sp:
+            out["detail"] = sp.get("detail")
         return out
     out["available"] = True
+    data = sp.get("data") or {}
     fmt = data.get("format") or {}
     streams = data.get("streams") or []
     out["duration_s"] = _float(fmt.get("duration"))
@@ -911,11 +900,17 @@ def black_cuts(path, min_seconds: float = BLACK_MIN_SECONDS,
     if proc.returncode != 0 or "No such filter" in log \
             or "Error parsing filterchain" in log:
         raise VideoAuditSkip("blackdetect_unavailable")
+    return _black_cuts_from_log(log, path, exe, fps=fps)
+
+
+def _black_cuts_from_log(log: str, path, ffmpeg: str,
+                         fps: float = float(ANALYSIS_FPS)) -> list[dict]:
+    """Parse blackdetect log lines -> runs (luma of frame 1.5 before each)."""
     found = []
     for a_s, b_s in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)",
-                               log):
+                               log or ""):
         a, b = float(a_s), float(b_s)
-        l1 = _frame_luma(path, a - 1.5 / fps, exe)
+        l1 = _frame_luma(path, a - 1.5 / fps, ffmpeg)
         found.append({
             "start_s": round(a, 2),
             "seconds": round(b - a, 2),
@@ -942,6 +937,16 @@ def letterbox_bars(path, size: tuple[int, int], width: int = 320,
     h = max(2, int(round(width * vh / vw / 2) * 2))
     frames = list(_run_frames(path, f"fps={fps:g},scale={width}:{h}:flags=area,"
                                     "format=gray", width * h, "gray", exe))
+    return _letterbox_from_frames(frames, size, width=width)
+
+
+def _letterbox_from_frames(frames, size: tuple[int, int],
+                           width: int = 320) -> list[dict]:
+    """Baked black bars from decoded 2 fps gray frames (pure calculation)."""
+    vw, vh = int(size[0]), int(size[1])
+    if vw <= 0 or vh <= 0:
+        return []
+    h = max(2, int(round(width * vh / vw / 2) * 2))
     if not frames:
         return []
     row_max = [0] * h
@@ -986,7 +991,12 @@ def measure_loudness(path, ffmpeg: str = "ffmpeg") -> dict:
     if proc.returncode != 0 or "No such filter" in log \
             or "Summary:" not in log:
         raise VideoAuditSkip("ebur128_unavailable")
-    tail = log.split("Summary:")[-1]
+    return _loudness_from_log(log)
+
+
+def _loudness_from_log(log: str) -> dict:
+    """Parse the ebur128 Summary block -> integrated / LRA / true peak."""
+    tail = (log or "").split("Summary:")[-1]
 
     def grab(key: str):
         m = re.search(key + r":\s*(-?[\d.]+|-inf)", tail)
@@ -1115,6 +1125,16 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
     pace), long_still, loudness (-14 LUFS ± 1.5, true peak <= -1 dBTP).
     Warnings are non-blocking by default; override with options
     ``overrides`` / ``checks`` / ``severity`` / ``strict`` / thresholds.
+
+    Single-decode passes: every enabled video measurement shares ONE ffmpeg
+    decode (``ffmpeg_shared.run_video_pass`` split graph — with
+    ``options={'motion_qa': True}`` the motion_qa branches ride the same
+    decode); audio PCM + ebur128 loudness share one audio-only process;
+    ffprobe runs once (cached).  A disabled check
+    (``checks: {name: "off"}``) really skips its branch, and
+    ``motion_qa_footplant`` / ``motion_qa_sharpness`` skip theirs.  If the
+    combined pass fails (missing filter etc.) each measurement falls back to
+    its legacy per-pass ffmpeg call with the same skip reasons.
     """
     if platform not in PLATFORMS:
         raise ValueError("platform must be one of " + ", ".join(PLATFORMS))
@@ -1201,124 +1221,221 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
 
     exe = _tool(ffmpeg)
 
+    # --- which checks run (a disabled check skips its pass completely) ---
+    enabled: dict[str, bool] = {}
+    for name in CHECK_NAMES:
+        rules = [r for r, (chk, _sev, _fix) in RULES.items() if chk == name]
+        enabled[name] = any(_rule_severity(r, policy) != "off" for r in rules)
+        if not enabled[name]:
+            states[name] = "off"
+
     # --- delivery -------------------------------------------------------
-    if _truthy(opts.get("require_vertical", True)):
-        aspect_ok = abs(w / h - 9 / 16) <= 0.01
-        min_w = int(opts.get("min_width_px", 720))
-        if not aspect_ok or w < min_w:
-            emit("video_not_vertical",
-                 f"{w}x{h} (aspect {w / h:.3f}) — short-form delivery is "
-                 "9:16 at 1080x1920 (>=720 wide)")
-    max_s = opts.get("max_seconds") or PLATFORM_MAX_SECONDS.get(platform)
-    if max_s and dur > float(max_s):
-        emit("video_too_long",
-             f"duration {dur:.2f} s > {platform} limit {max_s} s")
+    if enabled["delivery"]:
+        if _truthy(opts.get("require_vertical", True)):
+            aspect_ok = abs(w / h - 9 / 16) <= 0.01
+            min_w = int(opts.get("min_width_px", 720))
+            if not aspect_ok or w < min_w:
+                emit("video_not_vertical",
+                     f"{w}x{h} (aspect {w / h:.3f}) — short-form delivery is "
+                     "9:16 at 1080x1920 (>=720 wide)")
+        max_s = opts.get("max_seconds") or PLATFORM_MAX_SECONDS.get(platform)
+        if max_s and dur > float(max_s):
+            emit("video_too_long",
+                 f"duration {dur:.2f} s > {platform} limit {max_s} s")
 
     if not exe:
         for name in ("frozen_share", "still_runs", "black_cuts", "letterbox",
                      "cut_rate", "long_still"):
-            skip(name, "ffmpeg_unavailable")
-        if info.get("has_audio"):
-            skip("loudness", "ffmpeg_unavailable")
-        else:
-            skip("loudness", "no audio stream")
+            if enabled[name]:
+                skip(name, "ffmpeg_unavailable")
+        if enabled["loudness"]:
+            if info.get("has_audio"):
+                skip("loudness", "ffmpeg_unavailable")
+            else:
+                skip("loudness", "no audio stream")
         return _finish(base, states, errors, warnings, overrides, skipped, m)
 
+    # --- one-decode plan: all enabled video branches in one ffmpeg ------
+    want_cuts = enabled["cut_rate"] or enabled["long_still"]
+    want_loudness = enabled["loudness"] and bool(info.get("has_audio"))
+    want_motion = _truthy(opts.get("motion_qa", False))
+    mq_opts = {
+        "include_curve": _truthy(opts.get("motion_qa_curve", False)),
+        "footplant": _truthy(opts.get("motion_qa_footplant", True)),
+        "sharpness": _truthy(opts.get("motion_qa_sharpness", True)),
+        "use_numpy": opts.get("motion_qa_use_numpy"),
+    }
+    step = float(opts.get("still_step_s", STILL_STEP_S))
+    ch = max(2, int(round(CUT_WIDTH * h / w / 2) * 2))
+    lb_w = 320
+    lb_h = max(2, int(round(lb_w * h / w / 2) * 2))
+    black_min = float(opts.get("black_min_seconds", BLACK_MIN_SECONDS))
+
+    branches: list[dict] = []
+    if enabled["frozen_share"]:
+        branches.append({"name": "frozen",
+                         "filter": f"fps={ANALYSIS_FPS},scale=160:90,format=gray",
+                         "kind": "raw", "frame_bytes": 160 * 90})
+    if enabled["still_runs"]:
+        branches.append({"name": "still",
+                         "filter": f"fps={1 / step:g},scale=320:180,format=gray",
+                         "kind": "raw", "frame_bytes": 320 * 180})
+    if enabled["letterbox"]:
+        branches.append({"name": "letterbox",
+                         "filter": f"fps=2,scale={lb_w}:{lb_h}:flags=area,"
+                                   "format=gray",
+                         "kind": "raw", "frame_bytes": lb_w * lb_h})
+    if want_cuts:
+        branches.append({"name": "cuts",
+                         "filter": f"fps={ANALYSIS_FPS},"
+                                   f"scale={CUT_WIDTH}:{ch}:flags=area,format=rgb24",
+                         "kind": "raw", "frame_bytes": CUT_WIDTH * ch * 3,
+                         "pix_fmt": "rgb24"})
+    if enabled["black_cuts"]:
+        branches.append({"name": "black_cuts",
+                         "filter": f"scale=320:-2,blackdetect=d={black_min}:"
+                                   f"pix_th={BLACK_PIX_TH}",
+                         "kind": "null"})
+    mq_plan = None
+    if want_motion:
+        try:
+            mq_plan = motion_qa.plan_pass(info, mq_opts)
+            branches.extend(mq_plan["branches"])
+        except Exception:  # planning never fails the audit
+            mq_plan = None
+
+    pass_res = None
+    if branches:
+        try:
+            res = ffmpeg_shared.run_video_pass(
+                path, branches, ffmpeg=exe, timeout_s=900,
+                loglevel=("info" if enabled["black_cuts"] else "error"))
+            if res.get("ok"):
+                pass_res = res
+        except Exception:  # fall back to the legacy per-pass calls
+            pass_res = None
+
     # --- frozen_share (160x90 gray, native fps resampled to 30) ---------
-    try:
-        fs = frozen_share_from_frames(
-            _run_frames(path, f"fps={ANALYSIS_FPS},scale=160:90,format=gray",
-                        160 * 90, "gray", exe),
-            fps=float(ANALYSIS_FPS),
-            min_s=float(opts.get("min_frozen_run_s", FROZEN_MIN_S)))
-        m["frozen_share"] = fs
-        max_fs = float(opts.get("max_frozen_share", FROZEN_SHARE_MAX))
-        if fs["share"] > max_fs:
-            emit("video_frozen_share",
-                 f"frozen picture {fs['share']:.1%} of runtime "
-                 f"({fs['seconds']:.1f} s in {fs['runs']} runs; threshold "
-                 f"{max_fs:.0%}) — top-5% pixel change < 0.6 at 160x90 gray",
-                 frozen_share=fs["share"], seconds=fs["seconds"])
-    except VideoAuditSkip as exc:
-        skip("frozen_share", str(exc))
+    if enabled["frozen_share"]:
+        try:
+            if pass_res is not None:
+                frames = ffmpeg_shared.split_frames(
+                    pass_res["raw"].get("frozen", b""), 160 * 90)
+            else:
+                frames = _run_frames(
+                    path, f"fps={ANALYSIS_FPS},scale=160:90,format=gray",
+                    160 * 90, "gray", exe)
+            fs = frozen_share_from_frames(
+                frames, fps=float(ANALYSIS_FPS),
+                min_s=float(opts.get("min_frozen_run_s", FROZEN_MIN_S)))
+            m["frozen_share"] = fs
+            max_fs = float(opts.get("max_frozen_share", FROZEN_SHARE_MAX))
+            if fs["share"] > max_fs:
+                emit("video_frozen_share",
+                     f"frozen picture {fs['share']:.1%} of runtime "
+                     f"({fs['seconds']:.1f} s in {fs['runs']} runs; threshold "
+                     f"{max_fs:.0%}) — top-5% pixel change < 0.6 at 160x90 gray",
+                     frozen_share=fs["share"], seconds=fs["seconds"])
+        except VideoAuditSkip as exc:
+            skip("frozen_share", str(exc))
 
     # --- still_runs (320x180 gray at 2 fps, 3 s window) ------------------
-    try:
-        step = float(opts.get("still_step_s", STILL_STEP_S))
-        still_frames = list(_run_frames(
-            path, f"fps={1 / step:g},scale=320:180,format=gray", 320 * 180,
-            "gray", exe))
-        sr = still_runs_from_frames(
-            still_frames, step=step,
-            window=float(opts.get("still_window_s", STILL_WINDOW_S)),
-            delta=int(opts.get("still_delta", STILL_DELTA)),
-            static=float(opts.get("still_static_share", STILL_STATIC_SHARE)))
-        m["still_runs"] = sr
-        if sr["runs"]:
-            emit("video_still_runs",
-                 f"{len(sr['runs'])} rolling static window(s) "
-                 f"({sr['seconds']:.1f} s): a "
-                 f"{float(opts.get('still_window_s', STILL_WINDOW_S)):g} s "
-                 "window where >= "
-                 f"{float(opts.get('still_static_share', STILL_STATIC_SHARE)):.0%}"
-                 " of pixels change by <= "
-                 f"{int(opts.get('still_delta', STILL_DELTA))} levels",
-                 runs=sr["runs"][:6], still_seconds=sr["seconds"])
-    except VideoAuditSkip as exc:
-        skip("still_runs", str(exc))
+    if enabled["still_runs"]:
+        try:
+            if pass_res is not None:
+                still_frames = ffmpeg_shared.split_frames(
+                    pass_res["raw"].get("still", b""), 320 * 180)
+            else:
+                still_frames = list(_run_frames(
+                    path, f"fps={1 / step:g},scale=320:180,format=gray", 320 * 180,
+                    "gray", exe))
+            sr = still_runs_from_frames(
+                still_frames, step=step,
+                window=float(opts.get("still_window_s", STILL_WINDOW_S)),
+                delta=int(opts.get("still_delta", STILL_DELTA)),
+                static=float(opts.get("still_static_share", STILL_STATIC_SHARE)))
+            m["still_runs"] = sr
+            if sr["runs"]:
+                emit("video_still_runs",
+                     f"{len(sr['runs'])} rolling static window(s) "
+                     f"({sr['seconds']:.1f} s): a "
+                     f"{float(opts.get('still_window_s', STILL_WINDOW_S)):g} s "
+                     "window where >= "
+                     f"{float(opts.get('still_static_share', STILL_STATIC_SHARE)):.0%}"
+                     " of pixels change by <= "
+                     f"{int(opts.get('still_delta', STILL_DELTA))} levels",
+                     runs=sr["runs"][:6], still_seconds=sr["seconds"])
+        except VideoAuditSkip as exc:
+            skip("still_runs", str(exc))
 
     # --- cuts / flash / fast pace / longest still (small rgb at 30 fps) --
     rgb_cache = None
     n_frames_cache = 0
     vis_cache: list[int] = []
-    try:
-        ch = max(2, int(round(CUT_WIDTH * h / w / 2) * 2))
-        rgb_frames = list(_run_frames(
-            path, f"fps={ANALYSIS_FPS},scale={CUT_WIDTH}:{ch}:flags=area",
-            CUT_WIDTH * ch * 3, "rgb24", exe))
-        cut_res = analyze_cuts(rgb_frames, fps=float(ANALYSIS_FPS))
-        rgb_cache, vis_cache = rgb_frames, list(cut_res["visual_cuts"])
-        n_frames_cache = cut_res["frames"]
-        diffs = cut_res["diffs"]
-        vis = cut_res["visual_cuts"]
-        n_frames = cut_res["frames"]
-        body = [c for c in vis if c >= 3 * ANALYSIS_FPS]
-        body_s = max(1e-6, n_frames / ANALYSIS_FPS - 3.0)
-        cps = len(body) / body_s
-        flash_limit = int(opts.get("flash_cut_frames", FLASH_CUT_FRAMES))
-        flashes = [(a, b) for a, b in zip(vis, vis[1:]) if b - a < flash_limit]
-        fast_max = float(opts.get("fast_pace_cuts_per_s", CUT_RATE_FAST_MAX))
-        m["cuts"] = {
-            "scene_cuts": len(cut_res["cuts"]),
-            "visual_cuts": len(vis),
-            "cuts_per_s_after_3s": round(cps, 3),
-            "body_cuts": len(body),
-            "flash_spans_frames": [list(f) for f in flashes[:6]],
-            "frame_count": n_frames,
-        }
-        if flashes:
-            emit("video_flash_cut",
-                 f"{len(flashes)} picture(s) held under {flash_limit} frames "
-                 f"(0.3 s) between cuts: spans {[list(f) for f in flashes[:6]]}",
-                 spans_frames=[list(f) for f in flashes[:6]])
-        if cps > fast_max:
-            emit("video_fast_pace",
-                 f"{cps:.2f} cuts/s after 3 s > {fast_max:g} (top band "
-                 f"{CUT_RATE_BAND[0]}-{CUT_RATE_BAND[1]} cuts/s)",
-                 cuts_per_s=round(cps, 3))
-        ls = longest_still_from_diffs(diffs, fps=float(ANALYSIS_FPS))
-        m["long_still"] = ls
-        max_still = float(opts.get("max_longest_still_s", LONGEST_STILL_S))
-        if ls["longest_still_s"] > max_still:
-            emit("video_long_still",
-                 f"longest still {ls['longest_still_s']:.2f} s > {max_still:g}"
-                 f" s (frame diff < {LONG_STILL_DIFF}, starts "
-                 f"{ls['start_s']} s)",
-                 longest_still_s=ls["longest_still_s"],
-                 start_s=ls["start_s"])
-    except VideoAuditSkip as exc:
-        for name in ("cut_rate", "long_still"):
-            skip(name, str(exc))
+    if want_cuts:
+        try:
+            if pass_res is not None:
+                rgb_frames = ffmpeg_shared.split_frames(
+                    pass_res["raw"].get("cuts", b""), CUT_WIDTH * ch * 3)
+            else:
+                rgb_frames = list(_run_frames(
+                    path, f"fps={ANALYSIS_FPS},scale={CUT_WIDTH}:{ch}:flags=area",
+                    CUT_WIDTH * ch * 3, "rgb24", exe))
+            cut_res = analyze_cuts(rgb_frames, fps=float(ANALYSIS_FPS))
+            rgb_cache, vis_cache = rgb_frames, list(cut_res["visual_cuts"])
+            n_frames_cache = cut_res["frames"]
+            diffs = cut_res["diffs"]
+            vis = cut_res["visual_cuts"]
+            n_frames = cut_res["frames"]
+            body = [c for c in vis if c >= 3 * ANALYSIS_FPS]
+            body_s = max(1e-6, n_frames / ANALYSIS_FPS - 3.0)
+            cps = len(body) / body_s
+            flash_limit = int(opts.get("flash_cut_frames", FLASH_CUT_FRAMES))
+            flashes = [(a, b) for a, b in zip(vis, vis[1:]) if b - a < flash_limit]
+            fast_max = float(opts.get("fast_pace_cuts_per_s", CUT_RATE_FAST_MAX))
+            m["cuts"] = {
+                "scene_cuts": len(cut_res["cuts"]),
+                "visual_cuts": len(vis),
+                "cuts_per_s_after_3s": round(cps, 3),
+                "body_cuts": len(body),
+                "flash_spans_frames": [list(f) for f in flashes[:6]],
+                "frame_count": n_frames,
+            }
+            if flashes:
+                emit("video_flash_cut",
+                     f"{len(flashes)} picture(s) held under {flash_limit} frames "
+                     f"(0.3 s) between cuts: spans {[list(f) for f in flashes[:6]]}",
+                     spans_frames=[list(f) for f in flashes[:6]])
+            if cps > fast_max:
+                emit("video_fast_pace",
+                     f"{cps:.2f} cuts/s after 3 s > {fast_max:g} (top band "
+                     f"{CUT_RATE_BAND[0]}-{CUT_RATE_BAND[1]} cuts/s)",
+                     cuts_per_s=round(cps, 3))
+            ls = longest_still_from_diffs(diffs, fps=float(ANALYSIS_FPS))
+            m["long_still"] = ls
+            max_still = float(opts.get("max_longest_still_s", LONGEST_STILL_S))
+            if ls["longest_still_s"] > max_still:
+                emit("video_long_still",
+                     f"longest still {ls['longest_still_s']:.2f} s > {max_still:g}"
+                     f" s (frame diff < {LONG_STILL_DIFF}, starts "
+                     f"{ls['start_s']} s)",
+                     longest_still_s=ls["longest_still_s"],
+                     start_s=ls["start_s"])
+        except VideoAuditSkip as exc:
+            for name in ("cut_rate", "long_still"):
+                if enabled[name]:
+                    skip(name, str(exc))
+
+    # --- audio: PCM (diagnostics) + ebur128 loudness in ONE audio decode -
+    audio_res = None
+    if want_loudness:
+        try:
+            ares = ffmpeg_shared.run_audio_pass(path, ffmpeg=exe, timeout_s=900)
+            if ares.get("ok") and ares.get("has_summary") \
+                    and "No such filter" not in (ares.get("stderr") or ""):
+                audio_res = ares
+        except Exception:  # fall back to the legacy audio calls
+            audio_res = None
 
     # --- Ref 1+2 alignment diagnostics (non-fatal telemetry, no findings) -
     diag: dict = {
@@ -1340,89 +1457,107 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
         except Exception as exc:  # telemetry never fails the audit
             diag["video_diagnostics_error"] = f"{type(exc).__name__}: {exc}"
     else:
-        diag["video_diagnostics_error"] = "no frames decoded"
-    if info.get("has_audio"):
+        diag["video_diagnostics_error"] = (
+            "no frames decoded" if want_cuts
+            else "video analysis pass skipped (cut checks off)")
+    if not info.get("has_audio"):
+        diag["audio_diagnostics_error"] = "no audio stream"
+    elif not enabled["loudness"]:
+        diag["audio_diagnostics_error"] = (
+            "audio analysis pass skipped (loudness off)")
+    else:
         try:
-            pcm, rate = _decode_pcm(path, ffmpeg=exe)
+            if audio_res is not None and audio_res.get("pcm"):
+                pcm = ffmpeg_shared.pcm_samples(audio_res["pcm"])
+                rate = 16000
+            else:
+                pcm, rate = _decode_pcm(path, ffmpeg=exe)
             diag["silence_vacuum_pairs"] = audio_vacuum_pairs(pcm, rate=rate)
             diag["peak_highfreq_note"] = peak_highfreq_note(pcm, rate=rate)
         except Exception as exc:  # telemetry never fails the audit
             diag["audio_diagnostics_error"] = f"{type(exc).__name__}: {exc}"
-    else:
-        diag["audio_diagnostics_error"] = "no audio stream"
 
     # --- black_cuts (hard cut to black) ----------------------------------
-    try:
-        blacks = black_cuts(path,
-                            min_seconds=float(opts.get("black_min_seconds",
-                                                       BLACK_MIN_SECONDS)),
-                            ffmpeg=exe)
-        m["black_cuts"] = blacks
-        hard = [b for b in blacks if b["hard"]]
-        if hard:
-            emit("video_hard_black_cut",
-                 f"{len(hard)} hard cut(s) to black (luma before > 25): "
-                 + ", ".join(f"{b['start_s']} s / {b['seconds']} s"
-                             for b in hard[:6]),
-                 runs=hard[:6])
-    except VideoAuditSkip as exc:
-        skip("black_cuts", str(exc))
+    if enabled["black_cuts"]:
+        try:
+            if pass_res is not None:
+                blacks = _black_cuts_from_log(pass_res.get("stderr", ""),
+                                              path, exe)
+            else:
+                blacks = black_cuts(path, min_seconds=black_min, ffmpeg=exe)
+            m["black_cuts"] = blacks
+            hard = [b for b in blacks if b["hard"]]
+            if hard:
+                emit("video_hard_black_cut",
+                     f"{len(hard)} hard cut(s) to black (luma before > 25): "
+                     + ", ".join(f"{b['start_s']} s / {b['seconds']} s"
+                                 for b in hard[:6]),
+                     runs=hard[:6])
+        except VideoAuditSkip as exc:
+            skip("black_cuts", str(exc))
 
     # --- letterbox -------------------------------------------------------
-    try:
-        bars = letterbox_bars(path, (w, h), width=320, fps=2.0, ffmpeg=exe)
-        m["letterbox"] = bars
-        if bars:
-            emit("video_letterbox",
-                 "baked black bars: "
-                 + ", ".join(f"top {b['top_px']} px / bottom {b['bottom_px']} px"
-                             for b in bars), bars=bars)
-    except VideoAuditSkip as exc:
-        skip("letterbox", str(exc))
+    if enabled["letterbox"]:
+        try:
+            if pass_res is not None:
+                bars = _letterbox_from_frames(
+                    ffmpeg_shared.split_frames(
+                        pass_res["raw"].get("letterbox", b""), lb_w * lb_h),
+                    (w, h), width=lb_w)
+            else:
+                bars = letterbox_bars(path, (w, h), width=320, fps=2.0, ffmpeg=exe)
+            m["letterbox"] = bars
+            if bars:
+                emit("video_letterbox",
+                     "baked black bars: "
+                     + ", ".join(f"top {b['top_px']} px / bottom {b['bottom_px']} px"
+                                 for b in bars), bars=bars)
+        except VideoAuditSkip as exc:
+            skip("letterbox", str(exc))
 
     # --- loudness --------------------------------------------------------
-    if not info.get("has_audio"):
-        skip("loudness", "no audio stream")
-    else:
-        try:
-            ld = measure_loudness(path, ffmpeg=exe)
-            m["loudness"] = ld
-            target = float(opts.get("loudness_target_lufs",
-                                    LOUDNESS_TARGET_LUFS))
-            tol = float(opts.get("loudness_tolerance_lu",
-                                 LOUDNESS_TOLERANCE_LU))
-            il = ld.get("integrated_lufs")
-            if il is None:
-                emit("video_loudness",
-                     "audio track is silent / ebur128 returned no integrated "
-                     f"loudness (target {target:g} LUFS)")
-            elif abs(il - target) > tol:
-                emit("video_loudness",
-                     f"integrated {il:g} LUFS vs target {target:g} ± "
-                     f"{tol:g} LUFS", integrated_lufs=il)
-            tp = ld.get("true_peak_dbtp")
-            tp_max = float(opts.get("true_peak_max_dbtp", TRUE_PEAK_MAX_DBTP))
-            if tp is not None and tp > tp_max:
-                emit("video_true_peak",
-                     f"true peak {tp:g} dBTP > {tp_max:g} dBTP",
-                     true_peak_dbtp=tp)
-        except VideoAuditSkip as exc:
-            skip("loudness", str(exc))
+    if enabled["loudness"]:
+        if not info.get("has_audio"):
+            skip("loudness", "no audio stream")
+        else:
+            try:
+                if audio_res is not None:
+                    ld = _loudness_from_log(audio_res.get("stderr", ""))
+                else:
+                    ld = measure_loudness(path, ffmpeg=exe)
+                m["loudness"] = ld
+                target = float(opts.get("loudness_target_lufs",
+                                        LOUDNESS_TARGET_LUFS))
+                tol = float(opts.get("loudness_tolerance_lu",
+                                     LOUDNESS_TOLERANCE_LU))
+                il = ld.get("integrated_lufs")
+                if il is None:
+                    emit("video_loudness",
+                         "audio track is silent / ebur128 returned no integrated "
+                         f"loudness (target {target:g} LUFS)")
+                elif abs(il - target) > tol:
+                    emit("video_loudness",
+                         f"integrated {il:g} LUFS vs target {target:g} ± "
+                         f"{tol:g} LUFS", integrated_lufs=il)
+                tp = ld.get("true_peak_dbtp")
+                tp_max = float(opts.get("true_peak_max_dbtp", TRUE_PEAK_MAX_DBTP))
+                if tp is not None and tp > tp_max:
+                    emit("video_true_peak",
+                         f"true peak {tp:g} dBTP > {tp_max:g} dBTP",
+                         true_peak_dbtp=tp)
+            except VideoAuditSkip as exc:
+                skip("loudness", str(exc))
 
     # --- motion QA diagnostics (h3-combat-impact, MIT) — non-fatal, opt-in -
-    # Never touches passed or verdict.  Opt-in because the extra passes cost
-    # ~5-12 s on a 15 s 1080p clip: options={'motion_qa': True}.  footplant /
-    # sharpness sub-passes follow motion_qa_footplant / motion_qa_sharpness.
-    if _truthy(opts.get("motion_qa", False)):
+    # Never touches passed or verdict.  Its branches (motion curve, footplant
+    # crops, sharpness frames) normally ride the same single decode above;
+    # when that pass did not run, motion_qa falls back to its own pass.
+    if want_motion:
         try:
-            diag["motion_qa"] = motion_qa.motion_qa(
-                path, ffmpeg=exe, ffprobe=ffprobe,
-                options={
-                    "include_curve": _truthy(opts.get("motion_qa_curve", False)),
-                    "footplant": _truthy(opts.get("motion_qa_footplant", True)),
-                    "sharpness": _truthy(opts.get("motion_qa_sharpness", True)),
-                    "use_numpy": opts.get("motion_qa_use_numpy"),
-                })
+            sp = ffmpeg_shared.shared_probe(path, ffprobe=ffprobe)
+            diag["motion_qa"] = motion_qa.motion_qa_from_pass(
+                path, mq_opts, probe=sp, pass_result=pass_res, plan=mq_plan,
+                ffmpeg=exe, ffprobe=ffprobe)
         except Exception as exc:  # telemetry never fails the audit
             diag["motion_qa"] = {"error": f"{type(exc).__name__}: {exc}"}
 

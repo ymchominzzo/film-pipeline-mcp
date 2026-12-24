@@ -42,6 +42,8 @@ import statistics
 import subprocess
 from pathlib import Path
 
+import ffmpeg_shared  # one-decode pass + shared ffprobe (with video_audit)
+
 __all__ = [
     "motion_qa", "check_seam", "analyse_curve", "analyse_seam_window",
     "seam_verdict", "measure_motion_curve", "measure_crop_curve",
@@ -234,26 +236,16 @@ def measure_crop_curve(path, crop_expr: str, ffmpeg: str = "ffmpeg",
 
 def detect_fps(path, ffprobe: str = "ffprobe",
                timeout_s: int = 60) -> dict:
-    """Real fps from video packet pts + 2:3 pulldown (alternating intervals)."""
-    exe = _tool(ffprobe)
-    if not exe:
-        raise MotionQASkip("ffprobe_unavailable")
-    try:
-        out = subprocess.run(
-            [exe, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, errors="ignore",
-            timeout=timeout_s).stdout
-    except subprocess.TimeoutExpired as exc:
-        raise MotionQASkip("ffprobe_timeout") from exc
-    ts: list[float] = []
-    for line in out.splitlines():
-        line = line.strip().rstrip(",")
-        if not line:
-            continue
-        val = _float(line)
-        if val is not None:
-            ts.append(val)
+    """Real fps from video packet pts + 2:3 pulldown (alternating intervals).
+
+    Uses the video packet pts of ``ffmpeg_shared.shared_probe`` (one cached
+    ffprobe call shared with video_audit).
+    """
+    sp = ffmpeg_shared.shared_probe(path, ffprobe=ffprobe, timeout_s=timeout_s)
+    if sp.get("available") is False:
+        raise MotionQASkip("ffprobe_timeout" if sp.get("reason") == "ffprobe_timeout"
+                           else "ffprobe_unavailable")
+    ts: list[float] = list(sp.get("video_pts") or []) if sp.get("ok") else []
     if len(ts) < 8:
         return {"fps": 0.0, "pulldown": False, "packets": len(ts)}
     ts.sort()
@@ -455,25 +447,9 @@ def _span_from_rows(rows: list[dict]) -> dict:
     }
 
 
-def detect_ground_slide(path, ffmpeg: str = "ffmpeg",
-                        border_min: float = FOOTPLANT_BORDER_MIN,
-                        ratio_min: float = FOOTPLANT_RATIO_MIN,
-                        timeout_s: int = 600) -> dict:
-    """Border-vs-centre motion proxy for ground-sliding / ice-skating artifacts.
-
-    Compares the outer background bands (left 18 % + right 18 %, vertical
-    15-85 %) with the centre core (middle 36 % wide x middle 52 % high,
-    y 36-88 %).  A 1 s bucket where border >= ``border_min`` (18.5) and
-    border / max(0.5, centre) >= ``ratio_min`` (1.35) is a slide second;
-    consecutive slide seconds merge into spans.  HEURISTIC — a camera sweep
-    or a fast background pan can also score high; confirm on frames.
-    """
-    ts_l, y_l = measure_crop_curve(path, FOOTPLANT_LEFT_CROP, ffmpeg=ffmpeg,
-                                   timeout_s=timeout_s)
-    ts_r, y_r = measure_crop_curve(path, FOOTPLANT_RIGHT_CROP, ffmpeg=ffmpeg,
-                                   timeout_s=timeout_s)
-    ts_c, y_c = measure_crop_curve(path, FOOTPLANT_CENTRE_CROP, ffmpeg=ffmpeg,
-                                   timeout_s=timeout_s)
+def _ground_slide_result(ts_c, y_l, y_r, y_c, border_min: float,
+                         ratio_min: float) -> dict:
+    """Border-vs-centre motion proxy from the three crop curves (pure)."""
     out = {
         "heuristic": True,
         "detected": False,
@@ -521,6 +497,34 @@ def detect_ground_slide(path, ffmpeg: str = "ffmpeg",
                             for s in per_second if s["slide"]]
     out["detected"] = bool(spans)
     return out
+
+
+def _disabled_foot() -> dict:
+    return {"heuristic": True, "detected": False, "available": False,
+            "reason": "disabled", "spans": [], "slide_seconds": [],
+            "per_second": []}
+
+
+def detect_ground_slide(path, ffmpeg: str = "ffmpeg",
+                        border_min: float = FOOTPLANT_BORDER_MIN,
+                        ratio_min: float = FOOTPLANT_RATIO_MIN,
+                        timeout_s: int = 600) -> dict:
+    """Border-vs-centre motion proxy for ground-sliding / ice-skating artifacts.
+
+    Compares the outer background bands (left 18 % + right 18 %, vertical
+    15-85 %) with the centre core (middle 36 % wide x middle 52 % high,
+    y 36-88 %).  A 1 s bucket where border >= ``border_min`` (18.5) and
+    border / max(0.5, centre) >= ``ratio_min`` (1.35) is a slide second;
+    consecutive slide seconds merge into spans.  HEURISTIC — a camera sweep
+    or a fast background pan can also score high; confirm on frames.
+    """
+    ts_l, y_l = measure_crop_curve(path, FOOTPLANT_LEFT_CROP, ffmpeg=ffmpeg,
+                                   timeout_s=timeout_s)
+    ts_r, y_r = measure_crop_curve(path, FOOTPLANT_RIGHT_CROP, ffmpeg=ffmpeg,
+                                   timeout_s=timeout_s)
+    ts_c, y_c = measure_crop_curve(path, FOOTPLANT_CENTRE_CROP, ffmpeg=ffmpeg,
+                                   timeout_s=timeout_s)
+    return _ground_slide_result(ts_c, y_l, y_r, y_c, border_min, ratio_min)
 
 
 # ---------------------------------------------------------------------
@@ -573,24 +577,17 @@ def laplacian_variances(raw: bytes, width: int, height: int,
     return out
 
 
-def _probe_video(path, ffprobe: str = "ffprobe", timeout_s: int = 60) -> dict:
-    exe = _tool(ffprobe)
-    if not exe:
-        raise MotionQASkip("ffprobe_unavailable")
-    try:
-        proc = subprocess.run(
-            [exe, "-v", "error", "-print_format", "json", "-show_format",
-             "-show_streams", str(path)],
-            capture_output=True, text=True, errors="ignore",
-            timeout=timeout_s)
-    except subprocess.TimeoutExpired as exc:
-        raise MotionQASkip("ffprobe_timeout") from exc
-    if proc.returncode != 0:
+def _info_from_shared(sp: dict) -> dict:
+    """motion_qa's stream info from ``ffmpeg_shared.shared_probe`` (raises)."""
+    if sp.get("available") is False:
+        raise MotionQASkip("ffprobe_timeout"
+                           if sp.get("reason") == "ffprobe_timeout"
+                           else "ffprobe_unavailable")
+    if not sp.get("ok"):
+        if sp.get("reason") == "ffprobe_bad_json":
+            raise MotionQASkip("ffprobe_bad_json")
         raise MotionQASkip("ffprobe_failed")
-    try:
-        data = json.loads(proc.stdout or "{}")
-    except ValueError as exc:
-        raise MotionQASkip("ffprobe_bad_json") from exc
+    data = sp.get("data") or {}
     fmt = data.get("format") or {}
     streams = data.get("streams") or []
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -602,6 +599,64 @@ def _probe_video(path, ffprobe: str = "ffprobe", timeout_s: int = 60) -> dict:
         "duration_s": _float(fmt.get("duration")),
         "fps": _float(v.get("avg_frame_rate") or v.get("r_frame_rate")),
         "codec": v.get("codec_name"),
+    }
+
+
+def _probe_video(path, ffprobe: str = "ffprobe", timeout_s: int = 60) -> dict:
+    """Stream info via the shared (cached) single ffprobe call."""
+    return _info_from_shared(
+        ffmpeg_shared.shared_probe(path, ffprobe=ffprobe, timeout_s=timeout_s))
+
+
+def _sharpness_geometry(src_w, src_h, *, fps=SHARPNESS_FPS,
+                        scale_width=None, use_numpy=None) -> dict | None:
+    """Output size + filter chain for the sharpness proxy (pure)."""
+    src_w, src_h = int(src_w or 0), int(src_h or 0)
+    if src_w <= 0 or src_h <= 0:
+        return None
+    np = _load_numpy() if use_numpy is not False else None
+    w, h = src_w, src_h
+    downscaled = False
+    cap = scale_width
+    if cap is None and np is None:
+        cap = STDLIB_SHARP_MAX_WIDTH
+    vf = [f"fps={float(fps):g}"]
+    if cap and int(cap) < w:
+        w = int(cap)
+        h = max(2, int(round(src_h * w / src_w / 2.0)) * 2)
+        vf.append(f"scale={w}:{h}")
+        downscaled = True
+    vf.append("format=gray")
+    return {
+        "src_w": src_w, "src_h": src_h, "w": w, "h": h, "fps": float(fps),
+        "downscaled": downscaled,
+        "implementation": "numpy" if np is not None else "stdlib",
+        "use_numpy": use_numpy, "vf": ",".join(vf),
+    }
+
+
+def _sharpness_result(raw: bytes, geo: dict) -> dict:
+    """Sharpness report from raw grey frames + ``_sharpness_geometry``."""
+    w, h = geo["w"], geo["h"]
+    vals = sorted(laplacian_variances(raw, w, h,
+                                      use_numpy=geo.get("use_numpy")))
+    if not vals:
+        return {"available": False, "reason": "no_frames", "frames": 0,
+                "n": 0}
+    return {
+        "available": True,
+        "fps": float(geo["fps"]),
+        "frames": len(vals),
+        "n": len(vals),
+        "width": w,
+        "height": h,
+        "source_width": geo["src_w"],
+        "source_height": geo["src_h"],
+        "downscaled": bool(geo["downscaled"]),
+        "implementation": geo["implementation"],
+        "laplacian": "4-neighbour grey Laplacian variance (interior pixels)",
+        "median": round(statistics.median(vals), 1),
+        "p10": round(vals[len(vals) // 10], 1),
     }
 
 
@@ -624,47 +679,96 @@ def measure_sharpness(path, ffmpeg: str = "ffmpeg",
     src_w, src_h = info["width"], info["height"]
     if src_w <= 0 or src_h <= 0:
         raise MotionQASkip("video_stream_missing")
-    np = _load_numpy() if use_numpy is not False else None
-    w, h = src_w, src_h
-    downscaled = False
-    cap = scale_width
-    if cap is None and np is None:
-        cap = STDLIB_SHARP_MAX_WIDTH
-    vf = [f"fps={float(fps):g}"]
-    if cap and int(cap) < w:
-        w = int(cap)
-        h = max(2, int(round(src_h * w / src_w / 2.0)) * 2)
-        vf.append(f"scale={w}:{h}")
-        downscaled = True
-    vf.append("format=gray")
+    geo = _sharpness_geometry(src_w, src_h, fps=fps,
+                              scale_width=scale_width, use_numpy=use_numpy)
     argv = [exe, "-v", "error", "-nostdin", "-i", str(path), "-an",
-            "-vf", ",".join(vf), "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+            "-vf", geo["vf"], "-pix_fmt", "gray", "-f", "rawvideo", "-"]
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
         raise MotionQASkip("ffmpeg_timeout") from exc
     if proc.returncode != 0:
         raise MotionQASkip(f"decode_failed (ffmpeg exit {proc.returncode})")
-    raw = proc.stdout or b""
-    vals = sorted(laplacian_variances(raw, w, h, use_numpy=use_numpy))
-    if not vals:
+    return _sharpness_result(proc.stdout or b"", geo)
+
+
+# ---------------------------------------------------------------------
+# one-decode pass plan (shared with video_audit)
+# ---------------------------------------------------------------------
+
+_CURVE_TAIL = ("tblend=all_mode=difference,signalstats,"
+               "metadata=print:key=lavfi.signalstats.YAVG:file={out}")
+
+
+def plan_pass(info: dict, options: dict | None = None) -> dict:
+    """Branch specs for the motion pass (run inside ffmpeg_shared).
+
+    ``info`` is the stream info dict (``width`` / ``height``).  Branches:
+    the full-frame motion curve (always), the three footplant crop curves
+    (when ``footplant`` is on) and the sharpness grey-frame stream (when
+    ``sharpness`` is on).  Disabled sub-passes add NO branch, so their work
+    is really skipped.  Returns ``{"branches": [...], "meta": {...}}``.
+    """
+    opts = _options(options)
+    want_foot = _truthy(opts.get("footplant", True))
+    want_sharp = _truthy(opts.get("sharpness", True))
+    meta: dict = {"footplant": want_foot, "sharpness": want_sharp}
+    branches: list[dict] = [{
+        "name": "curve_full", "filter": _CURVE_TAIL, "kind": "text"}]
+    if want_foot:
+        for name, crop in (("foot_l", FOOTPLANT_LEFT_CROP),
+                           ("foot_r", FOOTPLANT_RIGHT_CROP),
+                           ("foot_c", FOOTPLANT_CENTRE_CROP)):
+            branches.append({
+                "name": name,
+                "filter": f"crop={crop},{_CURVE_TAIL}",
+                "kind": "text"})
+    else:
+        meta["footplant"] = False
+    if want_sharp:
+        geo = _sharpness_geometry(
+            info.get("width"), info.get("height"),
+            fps=float(opts.get("sharpness_fps", SHARPNESS_FPS)),
+            scale_width=opts.get("sharpness_width"),
+            use_numpy=opts.get("use_numpy"))
+        if geo is not None:
+            branches.append({"name": "sharp", "filter": geo["vf"],
+                             "kind": "raw", "frame_bytes": geo["w"] * geo["h"],
+                             "pix_fmt": "gray"})
+            meta["sharp"] = geo
+        else:
+            meta["sharpness"] = False
+    return {"branches": branches, "meta": meta}
+
+
+def _foot_from_pass(res: dict, options: dict | None = None) -> dict:
+    opts = _options(options)
+    texts = res.get("text") or {}
+    _ts_l, y_l = parse_curve_output(texts.get("foot_l", ""))
+    _ts_r, y_r = parse_curve_output(texts.get("foot_r", ""))
+    ts_c, y_c = parse_curve_output(texts.get("foot_c", ""))
+    return _ground_slide_result(
+        ts_c, y_l, y_r, y_c,
+        float(opts.get("footplant_border_min", FOOTPLANT_BORDER_MIN)),
+        float(opts.get("footplant_ratio_min", FOOTPLANT_RATIO_MIN)))
+
+
+def _sharp_from_pass(res: dict, plan: dict) -> dict:
+    geo = (plan.get("meta") or {}).get("sharp")
+    if not geo:
         return {"available": False, "reason": "no_frames", "frames": 0,
                 "n": 0}
-    return {
-        "available": True,
-        "fps": float(fps),
-        "frames": len(vals),
-        "n": len(vals),
-        "width": w,
-        "height": h,
-        "source_width": src_w,
-        "source_height": src_h,
-        "downscaled": downscaled,
-        "implementation": "numpy" if np is not None else "stdlib",
-        "laplacian": "4-neighbour grey Laplacian variance (interior pixels)",
-        "median": round(statistics.median(vals), 1),
-        "p10": round(vals[len(vals) // 10], 1),
-    }
+    raw = (res.get("raw") or {}).get("sharp", b"")
+    return _sharpness_result(raw, geo)
+
+
+def _pass_error(res: dict) -> str:
+    stderr = (res.get("stderr") or "").lower()
+    if "no such filter" in stderr:
+        return "tblend_unavailable"
+    if res.get("stderr") == "ffmpeg_timeout":
+        return "ffmpeg_timeout"
+    return f"decode_failed (ffmpeg exit {res.get('rc')})"
 
 
 # ---------------------------------------------------------------------
@@ -867,35 +971,8 @@ def check_seam(clip_a, clip_b, options: dict | None = None, *,
 # main report
 # ---------------------------------------------------------------------
 
-def motion_qa(video, options: dict | None = None, *,
-              ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
-              timeout_s: int = 600) -> dict:
-    """Motion QA of one rendered video -> structured ``motion-qa/1`` JSON.
-
-    Metrics (all 0 paid calls, read-only): 24 fps-normalised motion curve,
-    opening_ratio / opening_weak, end_ratio / end_stall, low_motion_span_s /
-    low_motion_dead_zone, peak_count / few_motion_peaks, overall_too_static,
-    real fps + 2:3 pulldown, footplant_slide (heuristic), sharpness
-    (Laplacian variance median / p10).  options: include_curve (True),
-    footplant (True), sharpness (True), use_numpy (None=auto), sharpness_fps,
-    sharpness_width, and threshold overrides (end_stall_ratio,
-    opening_weak_ratio, low_motion_max_s, low_motion_fraction, peak_factor,
-    peak_count_min, overall_static_min, footplant_border_min,
-    footplant_ratio_min).
-    """
-    opts = _options(options)
-    p = Path(str(video))
-    base: dict = {
-        "schema": SCHEMA, "tool": TOOL, "path": str(video), "paid_calls": 0,
-        "attribution": dict(ATTRIBUTION), "limit": _LIMIT,
-    }
-    if not p.is_file():
-        return {**base, "exists": False, "ok": False,
-                "error": "video_file_missing",
-                "detail": f"video not found: {video}",
-                "flags": [], "advisories": []}
-
-    thresholds = {
+def _thresholds(opts: dict) -> dict:
+    return {
         "end_stall_ratio": float(opts.get("end_stall_ratio", END_STALL_RATIO)),
         "opening_weak_ratio": float(opts.get("opening_weak_ratio",
                                              OPENING_WEAK_RATIO)),
@@ -908,12 +985,79 @@ def motion_qa(video, options: dict | None = None, *,
         "overall_static_min": float(opts.get("overall_static_min",
                                              OVERALL_STATIC_MIN)),
     }
+
+
+def _base(video) -> dict:
+    return {"schema": SCHEMA, "tool": TOOL, "path": str(video), "paid_calls": 0,
+            "attribution": dict(ATTRIBUTION), "limit": _LIMIT}
+
+
+def _acquire_motion(p: Path, opts: dict, *, ffmpeg: str, ffprobe: str,
+                    timeout_s: int, probe: dict):
+    """(info, ts, ys, foot, sharp) from ONE video decode.
+
+    Fast path: one ffmpeg process (``ffmpeg_shared.run_video_pass``) carries
+    the motion curve + footplant crop curves + sharpness frames.  If that
+    pass fails for any reason, fall back to the legacy per-pass functions so
+    error reasons and outputs stay identical to the separate-pass code.
+    """
     try:
-        info = _probe_video(p, ffprobe=ffprobe)
-        ts, ys = _run_curve(p, "", ffmpeg=ffmpeg, timeout_s=timeout_s)
-    except MotionQASkip as exc:
-        return {**base, "exists": True, "ok": False, "error": str(exc),
-                "flags": [], "advisories": []}
+        info = _info_from_shared(probe)
+        plan = plan_pass(info, opts)
+        res = ffmpeg_shared.run_video_pass(p, plan["branches"], ffmpeg=ffmpeg,
+                                           timeout_s=timeout_s)
+        if not res.get("ok"):
+            raise MotionQASkip(_pass_error(res))
+        ts, ys = parse_curve_output((res.get("text") or {}).get("curve_full", ""))
+        if not ys:
+            raise MotionQASkip("no_diff_samples")
+        meta = plan["meta"]
+        foot = (_foot_from_pass(res, opts) if meta.get("footplant")
+                else _disabled_foot())
+        if not _truthy(opts.get("sharpness", True)):
+            sharp = {"available": False, "reason": "disabled"}
+        elif meta.get("sharp"):
+            sharp = _sharp_from_pass(res, plan)
+        else:
+            sharp = {"available": False, "reason": "video_stream_missing"}
+        return info, ts, ys, foot, sharp
+    except (MotionQASkip, ffmpeg_shared.PassUnavailable, KeyError, TypeError):
+        pass
+    # --- legacy per-pass fallback -----------------------------------------
+    info = _probe_video(p, ffprobe=ffprobe)
+    ts, ys = _run_curve(p, "", ffmpeg=ffmpeg, timeout_s=timeout_s)
+    if _truthy(opts.get("footplant", True)):
+        try:
+            foot = detect_ground_slide(
+                p, ffmpeg=ffmpeg,
+                border_min=float(opts.get("footplant_border_min",
+                                          FOOTPLANT_BORDER_MIN)),
+                ratio_min=float(opts.get("footplant_ratio_min",
+                                         FOOTPLANT_RATIO_MIN)),
+                timeout_s=timeout_s)
+        except MotionQASkip as exc:
+            foot = {"heuristic": True, "detected": False, "available": False,
+                    "reason": str(exc), "spans": [], "slide_seconds": [],
+                    "per_second": []}
+    else:
+        foot = _disabled_foot()
+    if _truthy(opts.get("sharpness", True)):
+        try:
+            sharp = measure_sharpness(
+                p, ffmpeg=ffmpeg, ffprobe=ffprobe,
+                fps=float(opts.get("sharpness_fps", SHARPNESS_FPS)),
+                scale_width=opts.get("sharpness_width"),
+                use_numpy=opts.get("use_numpy"), timeout_s=timeout_s)
+        except MotionQASkip as exc:
+            sharp = {"available": False, "reason": str(exc)}
+    else:
+        sharp = {"available": False, "reason": "disabled"}
+    return info, ts, ys, foot, sharp
+
+
+def _report(base: dict, thresholds: dict, p: Path, opts: dict, info: dict,
+            ts, ys, foot: dict, sharp: dict, *, ffprobe: str) -> dict:
+    """Build the motion-qa/1 report from the measured curves and sub-reports."""
     if len(ys) < 8:
         return {**base, "exists": True, "ok": False,
                 "error": "too_few_samples", "frames": len(ys),
@@ -933,41 +1077,6 @@ def motion_qa(video, options: dict | None = None, *,
                 "error": core.get("reason", "analyse_failed"),
                 "flags": [], "advisories": []}
 
-    warnings_list: list[dict] = []
-
-    # --- footplant / ground-slide heuristic ----------------------------
-    if _truthy(opts.get("footplant", True)):
-        try:
-            foot = detect_ground_slide(
-                p, ffmpeg=ffmpeg,
-                border_min=float(opts.get("footplant_border_min",
-                                          FOOTPLANT_BORDER_MIN)),
-                ratio_min=float(opts.get("footplant_ratio_min",
-                                         FOOTPLANT_RATIO_MIN)),
-                timeout_s=timeout_s)
-        except MotionQASkip as exc:
-            foot = {"heuristic": True, "detected": False, "available": False,
-                    "reason": str(exc), "spans": [], "slide_seconds": [],
-                    "per_second": []}
-    else:
-        foot = {"heuristic": True, "detected": False, "available": False,
-                "reason": "disabled", "spans": [], "slide_seconds": [],
-                "per_second": []}
-
-    # --- sharpness proxy -------------------------------------------------
-    if _truthy(opts.get("sharpness", True)):
-        try:
-            sharp = measure_sharpness(
-                p, ffmpeg=ffmpeg, ffprobe=ffprobe,
-                fps=float(opts.get("sharpness_fps", SHARPNESS_FPS)),
-                scale_width=opts.get("sharpness_width"),
-                use_numpy=opts.get("use_numpy"), timeout_s=timeout_s)
-        except MotionQASkip as exc:
-            sharp = {"available": False, "reason": str(exc)}
-    else:
-        sharp = {"available": False, "reason": "disabled"}
-
-    # --- advisories ------------------------------------------------------
     advisories: list[dict] = []
     if core["end_stall"]:
         advisories.append({
@@ -1052,5 +1161,93 @@ def motion_qa(video, options: dict | None = None, *,
     return out
 
 
-# alias: explicit report name
+def motion_qa(video, options: dict | None = None, *,
+              ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
+              timeout_s: int = 600, shared: dict | None = None) -> dict:
+    """Motion QA of one rendered video -> structured ``motion-qa/1`` JSON.
+
+    Metrics (all 0 paid calls, read-only): 24 fps-normalised motion curve,
+    opening_ratio / opening_weak, end_ratio / end_stall, low_motion_span_s /
+    low_motion_dead_zone, peak_count / few_motion_peaks, overall_too_static,
+    real fps + 2:3 pulldown, footplant_slide (heuristic), sharpness
+    (Laplacian variance median / p10).  options: include_curve (True),
+    footplant (True), sharpness (True), use_numpy (None=auto), sharpness_fps,
+    sharpness_width, and threshold overrides (end_stall_ratio,
+    opening_weak_ratio, low_motion_max_s, low_motion_fraction, peak_factor,
+    peak_count_min, overall_static_min, footplant_border_min,
+    footplant_ratio_min).
+
+    One ffmpeg decode carries the curve + the enabled sub-passes (footplant
+    crops, sharpness frames); a disabled sub-pass adds no branch.  ffprobe
+    runs once (``ffmpeg_shared.shared_probe``, shared with video_audit).
+    """
+    opts = _options(options)
+    p = Path(str(video))
+    base = _base(video)
+    if not p.is_file():
+        return {**base, "exists": False, "ok": False,
+                "error": "video_file_missing",
+                "detail": f"video not found: {video}",
+                "flags": [], "advisories": []}
+    thresholds = _thresholds(opts)
+    probe = (shared if shared is not None
+             else ffmpeg_shared.shared_probe(p, ffprobe=ffprobe))
+    try:
+        info, ts, ys, foot, sharp = _acquire_motion(
+            p, opts, ffmpeg=ffmpeg, ffprobe=ffprobe, timeout_s=timeout_s,
+            probe=probe)
+    except MotionQASkip as exc:
+        return {**base, "exists": True, "ok": False, "error": str(exc),
+                "flags": [], "advisories": []}
+    return _report(base, thresholds, p, opts, info, ts, ys, foot, sharp,
+                   ffprobe=ffprobe)
+
+
+def motion_qa_from_pass(video, options: dict | None = None, *,
+                        probe: dict | None = None,
+                        pass_result: dict | None = None,
+                        plan: dict | None = None, ffmpeg: str = "ffmpeg",
+                        ffprobe: str = "ffprobe", timeout_s: int = 600) -> dict:
+    """``motion-qa/1`` built from a shared one-decode pass (video_audit).
+
+    ``video_audit`` runs one split-graph decode for all its checks; when
+    ``options={'motion_qa': True}`` it adds the motion branches from
+    ``plan_pass`` and hands the pass result here, so the motion report costs
+    no extra ffmpeg decode.  Falls back to ``motion_qa()`` (own single pass
+    or legacy passes) when the shared pass is missing or carried no curve.
+    """
+    opts = _options(options)
+    p = Path(str(video))
+    base = _base(video)
+    if not p.is_file():
+        return {**base, "exists": False, "ok": False,
+                "error": "video_file_missing",
+                "detail": f"video not found: {video}",
+                "flags": [], "advisories": []}
+    if probe is None:
+        probe = ffmpeg_shared.shared_probe(p, ffprobe=ffprobe)
+    if pass_result is not None and pass_result.get("ok") and plan is not None:
+        try:
+            info = _info_from_shared(probe)
+            texts = pass_result.get("text") or {}
+            ts, ys = parse_curve_output(texts.get("curve_full", ""))
+            if ys:
+                meta = plan.get("meta") or {}
+                foot = (_foot_from_pass(pass_result, opts)
+                        if meta.get("footplant") else _disabled_foot())
+                if not _truthy(opts.get("sharpness", True)):
+                    sharp = {"available": False, "reason": "disabled"}
+                elif meta.get("sharp"):
+                    sharp = _sharp_from_pass(pass_result, plan)
+                else:
+                    sharp = {"available": False,
+                             "reason": "video_stream_missing"}
+                return _report(base, _thresholds(opts), p, opts, info, ts, ys,
+                               foot, sharp, ffprobe=ffprobe)
+        except (MotionQASkip, KeyError, TypeError):
+            pass
+    return motion_qa(video, options, ffmpeg=ffmpeg, ffprobe=ffprobe,
+                     timeout_s=timeout_s, shared=probe)
+
+
 motion_qa_report = motion_qa

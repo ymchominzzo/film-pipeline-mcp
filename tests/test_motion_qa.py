@@ -475,6 +475,72 @@ class TestSyntheticMotionQA(unittest.TestCase):
         self.assertFalse(res["sharpness"]["available"])
         self.assertEqual(res["sharpness"]["reason"], "disabled")
 
+    def test_one_decode_and_subpass_branches(self):
+        import ffmpeg_shared
+
+        class Counting:
+            def __init__(self):
+                self.calls = []
+
+            def _rec(self, args, kwargs):
+                cmd = args[0] if args else kwargs.get("args")
+                self.calls.append([str(c) for c in cmd])
+
+            def run(self, *args, **kwargs):
+                self._rec(args, kwargs)
+                return subprocess.run(*args, **kwargs)
+
+            def Popen(self, *args, **kwargs):
+                self._rec(args, kwargs)
+                return subprocess.Popen(*args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(subprocess, name)
+
+        def count(fn):
+            w = Counting()
+            saved = [(m, m.subprocess) for m in (M, ffmpeg_shared)]
+            M.subprocess = ffmpeg_shared.subprocess = w
+            try:
+                res = fn()
+            finally:
+                for m, sp in saved:
+                    m.subprocess = sp
+            ffm = [c for c in w.calls
+                   if Path(c[0]).name.startswith("ffmpeg")]
+            return res, ffm
+
+        def graph(cmd):
+            key = "-filter_complex" if "-filter_complex" in cmd else "-vf"
+            return cmd[cmd.index(key) + 1] if key in cmd else ""
+
+        # default: curve + 3 footplant crops + sharpness in ONE ffmpeg run
+        res, ffm = count(lambda: M.motion_qa(
+            self.clips["steady"], {"include_curve": False}))
+        self.assertEqual(len(ffm), 1)
+        g = graph(ffm[0])
+        self.assertIn("split=5", g)
+        self.assertIn("crop=iw*0.18", g)
+        self.assertIn("fps=2,format=gray", g)
+        self.assertTrue(res["footplant_slide"]["available"])
+        self.assertTrue(res["sharpness"]["available"])
+
+        # disabled sub-passes add NO branch: one curve branch only
+        res2, ffm2 = count(lambda: M.motion_qa(
+            self.clips["steady"],
+            {"include_curve": False, "footplant": False,
+             "sharpness": False}))
+        self.assertEqual(len(ffm2), 1)
+        g2 = graph(ffm2[0])
+        self.assertNotIn("crop=", g2)
+        self.assertNotIn("fps=2", g2)
+        self.assertNotIn("split=", g2)
+        self.assertFalse(res2["footplant_slide"]["available"])
+        self.assertFalse(res2["sharpness"]["available"])
+        self.assertEqual(res2["footplant_slide"]["reason"], "disabled")
+        self.assertEqual(res2["sharpness"]["reason"], "disabled")
+        self.assertTrue(res2["ok"])
+
     def test_report_error_paths(self):
         missing = M.motion_qa("/nonexistent/nope.mp4")
         self.assertFalse(missing["exists"])

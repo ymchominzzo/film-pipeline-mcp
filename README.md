@@ -435,6 +435,13 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **`video_audit_check` 연동**: `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 같은 보고를 넣는다(판정 불변, 기본 꺼짐). `motion_qa_footplant`/`motion_qa_sharpness`/`motion_qa_curve`로 하위 패스 토글.
 - **실영상 기준선(2026-12-25)**: `alley-zombie-8arts-blade-v2-15s.mp4`(1.0×, 15 s/24 fps) → `end_stall` true(`end_ratio` 0.34), `low_motion_span_s` 1.50 s, `peak_count` 10, `overall_too_static` true, sharpness 322.6/81.8. `alley-zombie-v2-2x-speed-test.mp4`(2.0×, 7.5 s/30 fps) → `end_ratio` 0.91·`end_stall` false, `low_motion_span_s` 0.07 s, `peak_count` 8, flags 없음, sharpness 342.0/129.6. 두 영상 모두 `footplant_slide` 미검출.
 
+### 단일 디코드 패스 · 꺼진 체크 실스킵 (2026-12-25, H-3 — `ffmpeg_shared.py`)
+
+- `video_audit_check`의 모든 비디오 측정은 **ffmpeg 1회 디코드**(`split` 필터 그래프)를 공유한다: `frozen_share`·`still_runs`·`letterbox`·`cut_rate`/`long_still`·`blackdetect`가 한 프로세스의 가지로 돌고, `options={'motion_qa': True}`면 모션 곡선·footplant 크롭 3개·sharpness 프레임도 **같은 그래프에 합류**한다. 오디오는 PCM(진단)과 `ebur128` 음량이 오디오 전용 1회 디코드를 공유한다. ffprobe는 `shared_probe` 1회 호출(포맷+스트림+비디오 패킷 pts)을 파일 상태별로 캐시해 두 모듈이 나눠 쓴다.
+- **꺼진 체크는 그 가지 자체를 넣지 않는다**: `checks: {name: "off"}` → 해당 패스·측정값·의존 진단을 생략하고 `checks[name] = "off"`. 전부 끄면 ffmpeg 호출 0회(ffprobe 1회). `motion_qa_footplant=False`·`motion_qa_sharpness=False`(또는 `motion_qa_check`의 `footplant`/`sharpness`)도 크롭·sharpness 가지를 넣지 않는다.
+- 출력 스키마·키·수치는 기존과 동일하다(실영상 3편 전수 비교 일치). 결합 패스가 실패하면(필터 누락 등) 각 측정이 기존 개별 패스로 폴백해 **같은 `skipped[]` 사유**를 보고한다.
+- 실측(`alley-zombie-8arts-blade-v2-15s.mp4`, 15 s 1280×720 24 fps): `video_audit` 6.55→3.32 s(ffmpeg 7→2), `motion_qa` 7.43→3.90 s(ffmpeg 5→1), 결합 13.61→6.33 s(ffmpeg 12→2, 비디오 풀디코드 12→1), 전 체크 off 6.41→0.04 s(ffmpeg 7→0).
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -494,12 +501,15 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 cd work/film-pipeline-mcp
 python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서버 스모크 skip
 python3 tests/test_clip_gate.py    # ALL PASS (88 tests)
-python3 tests/test_video_audit.py  # ALL PASS (42 tests)
-python3 tests/test_motion_qa.py    # ALL PASS (43 tests)
+python3 tests/test_video_audit.py  # ALL PASS (46 tests)
+python3 tests/test_motion_qa.py    # ALL PASS (44 tests)
 # mcp 설치 환경에서는 서버 도구 48개·리소스·outputSchema 스모크 포함
+# CI: .github/workflows/test.yml — Ubuntu + Python 3.11/3.12, ffmpeg 포함
+#     스킬 팩 12개 레포는 scripts/clone_repos.sh(vendor/)로 받은 뒤 4개 스위트 전체 실행
 ```
 
-포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 72·필터·조회,
+포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
+단일 디코드 패스(아래 H-3 절),
 컴팩트 기본 출력(`full=True` 동치)·`fix`/`did_you_mean`·`pre_gen_check`/`post_gen_check` 2단 게이트(블랙프레임·ffprobe 길이·무음),
 Canvaslint/Stillframe 래퍼, **stillgen→Canvaslint warning 0 E2E**(stillgen 팩 단독 lint 포함),
 `prepare_shot`(프롬프트·팔레트·review_spec·trace/1·content_hash·skill_packs·vector_layers·entity_time·blocking 임베드),

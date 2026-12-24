@@ -592,6 +592,126 @@ class TestPipelineAndServerWiring(unittest.TestCase):
         asyncio.run(run())
 
 
+class _CountingSubprocess:
+    """Proxy that records every ffmpeg/ffprobe invocation (H-3 pass checks)."""
+
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    def _record(self, args, kwargs):
+        cmd = args[0] if args else kwargs.get("args")
+        if isinstance(cmd, (list, tuple)):
+            self.calls.append([str(c) for c in cmd])
+        else:
+            self.calls.append([str(cmd)])
+
+    def run(self, *args, **kwargs):
+        self._record(args, kwargs)
+        return subprocess.run(*args, **kwargs)
+
+    def Popen(self, *args, **kwargs):
+        self._record(args, kwargs)
+        return subprocess.Popen(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg/ffprobe not installed")
+class TestSinglePassAndSkipOff(unittest.TestCase):
+    """H-3: one decode shared by all checks; disabled checks really skip."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.clip = Path(cls.tmp.name) / "one_pass.mp4"
+        _ff("-f", "lavfi", "-i", "testsrc2=s=320x180:d=1.5:r=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5",
+            "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "20",
+            "-c:a", "aac", str(cls.clip))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _count(self, fn):
+        import ffmpeg_shared
+        import motion_qa
+        w = _CountingSubprocess()
+        mods = [V, motion_qa, ffmpeg_shared]
+        saved = [(m, m.subprocess) for m in mods]
+        for m in mods:
+            m.subprocess = w
+        try:
+            res = fn()
+        finally:
+            for m, sp in saved:
+                m.subprocess = sp
+        return res, w.calls
+
+    @staticmethod
+    def _ffmpeg_calls(calls):
+        return [c for c in calls if Path(c[0]).name.startswith("ffmpeg")]
+
+    @staticmethod
+    def _graph(cmd):
+        if "-filter_complex" in cmd:
+            return cmd[cmd.index("-filter_complex") + 1]
+        if "-vf" in cmd:
+            return cmd[cmd.index("-vf") + 1]
+        return ""
+
+    def test_all_checks_off_runs_no_ffmpeg(self):
+        all_off = {name: "off" for name in V.CHECK_NAMES}
+        res, calls = self._count(lambda: V.audit_video(
+            self.clip, options={"checks": all_off}))
+        self.assertEqual(self._ffmpeg_calls(calls), [])
+        for name in V.CHECK_NAMES:
+            self.assertEqual(res["checks"][name], "off", name)
+        self.assertNotIn("frozen_share", res["measurements"])
+        self.assertNotIn("loudness", res["measurements"])
+
+    def test_one_video_decode_and_one_audio_decode(self):
+        res, calls = self._count(lambda: V.audit_video(self.clip))
+        ffm = self._ffmpeg_calls(calls)
+        self.assertEqual(len(ffm), 2)
+        vpass = [c for c in ffm if self._graph(c).startswith("[0:v]")]
+        apass = [c for c in ffm if "ebur128" in self._graph(c)]
+        self.assertEqual(len(vpass), 1)
+        self.assertEqual(len(apass), 1)
+        graph = self._graph(vpass[0])
+        for needle in ("scale=160:90", "blackdetect", "scale=64:",
+                       "flags=area"):
+            self.assertIn(needle, graph)
+        self.assertIn("frozen_share", res["measurements"])
+        self.assertIn("loudness", res["measurements"])
+        self.assertIn("cuts", res["measurements"])
+
+    def test_loudness_off_skips_audio_decode(self):
+        res, calls = self._count(lambda: V.audit_video(
+            self.clip, options={"checks": {"loudness": "off"}}))
+        ffm = self._ffmpeg_calls(calls)
+        self.assertEqual(len(ffm), 1)
+        self.assertNotIn("ebur128", " ".join(ffm[0]))
+        self.assertEqual(res["checks"]["loudness"], "off")
+        self.assertNotIn("loudness", res["measurements"])
+
+    def test_motion_qa_branches_share_the_same_decode(self):
+        res, calls = self._count(lambda: V.audit_video(
+            self.clip, options={"motion_qa": True}))
+        ffm = self._ffmpeg_calls(calls)
+        self.assertEqual(len(ffm), 2)  # one video pass + one audio pass
+        vpass = [c for c in ffm if self._graph(c).startswith("[0:v]")]
+        self.assertEqual(len(vpass), 1)
+        graph = self._graph(vpass[0])
+        self.assertIn("split=", graph)
+        self.assertIn("tblend=all_mode=difference", graph)
+        self.assertIn("crop=iw*0.18", graph)
+        self.assertIn("fps=2,format=gray", graph)
+        self.assertEqual(res["diagnostics"]["motion_qa"]["schema"],
+                         "motion-qa/1")
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(
         sys.modules[__name__])

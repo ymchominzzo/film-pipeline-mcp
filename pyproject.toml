@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "film-pipeline-mcp"
 version = "0.1.0"
-description = "Unified local MCP stdio hub over 12 video-skill repos (72 SKILL.md) and 45 tools: pre_gen_check / post_gen_check 2-stage 0-credit gates, prepare_shot / review_output, compact defaults (full=True opt-in), trace/1 packs_hash, fix / did_you_mean hints"
+description = "Unified local MCP stdio hub over 12 video-skill repos (78 SKILL.md) and 48 tools: pre_gen_check / post_gen_check 2-stage 0-credit gates, prepare_shot / review_output, compact defaults (full=True opt-in), trace/1 packs_hash, fix / did_you_mean hints"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -17,4 +17,4 @@ dependencies = [
 film-pipeline-mcp = "server:main"
 
 [tool.setuptools]
-py-modules = ["server", "pipeline", "loader", "skills_index", "clip_gate", "video_audit", "motion_qa"]
+py-modules = ["server", "pipeline", "loader", "skills_index", "clip_gate", "video_audit", "motion_qa", "ffmpeg_shared"]
