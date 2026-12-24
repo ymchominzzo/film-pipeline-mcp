@@ -40,6 +40,17 @@ and returns a structured ``clip-gate/1`` verdict:
    (``mode: "i2v"`` or options ``mode``/``i2v``): the prompt re-describes
    dense static appearance / wardrobe / setting instead of focusing on
    motion and camera.  The i2v start frame already carries the look.
+10. ``excessive_vfx_in_midfight`` — a mid-combat clip piles magic / beam /
+   glow VFX (lightning, aura, shockwave, fireball …) instead of grounded
+   physics (dust, sparks, sleeves, leaves, blade scars).  VFX is a gauge at
+   state-transition beats only; the mid-fight block reads physical.
+11. ``missing_aftermath_or_payoff`` — a non-ending high-impact beat has no
+   aftermath / recoil / environment payoff (recoil duration, embedded mark,
+   debris, crouch → rise).  Exempt when the card is explicitly marked
+   ``ending_hook: true`` (ending cut without decay).
+12. ``missing_reaction_anchor`` — gentle advisory: a phase / escalation
+   transition beat has no face or eye close-up (reaction anchor) to read the
+   judgement before the effect.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -68,6 +79,9 @@ Input card keys (aliases accepted where noted)::
     camera (camera_move | camera_motion | camera_state),
     speaker (dialogue_speaker | speakers | cast | cast_names | characters),
     mode (gen_mode | generation_mode; "i2v" = image-to-video), i2v,
+    beat (beat_type | beat_role | phase | clip_role | combat_phase | stage),
+    vfx (effects | effect | visual_effects | fx), ending_hook, aftermath,
+    payoff, reaction_anchor, is_midfight, transition,
     overrides (waivers), checks
 
 Result (``clip-gate/1``)::
@@ -115,7 +129,8 @@ _TEXT_KEYS = ("prompt", "prompt_text", "text", "motion", "action",
 _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "start_frame_anchors", "seam_continuity", "lip_sync_review",
                 "stacked_camera_moves", "unattributed_quote_dialogue",
-                "i2v_still_redescription")
+                "i2v_still_redescription", "excessive_vfx_in_midfight",
+                "missing_aftermath_or_payoff", "missing_reaction_anchor")
 CHECK_NAMES = _CHECK_NAMES
 
 # rule -> (check name, default severity, fix line)
@@ -178,6 +193,24 @@ RULES: dict[str, tuple[str, str, str]] = {
         "i2v: the start frame already carries appearance/wardrobe/setting — "
         "drop the still description and write only motion + camera (e.g. "
         "'she turns toward the camera, coat trailing; slow push-in')",
+    ),
+    "clip_excessive_vfx_in_midfight": (
+        "excessive_vfx_in_midfight", "warning",
+        "move the VFX to a state-transition beat (arrival / first test / power "
+        "reveal / reversal / ending ignition) and keep the mid-fight clip "
+        "grounded in physics: dust, sparks, sleeves, leaves, blade scars",
+    ),
+    "clip_missing_aftermath_or_payoff": (
+        "missing_aftermath_or_payoff", "warning",
+        "pay the hit off: recoil / stagger duration, embedded mark, debris, "
+        "crouch then rise on the environment or the struck body — unless the "
+        "beat is an ending hook cut without decay (ending_hook: true)",
+    ),
+    "clip_missing_reaction_anchor": (
+        "missing_reaction_anchor", "warning",
+        "add a face or eye close-up (reaction cut) on the transition so the "
+        "audience reads the judgement before the effect — gentle advisory, "
+        "override for a deliberate off-face reveal",
     ),
 }
 
@@ -1151,6 +1184,288 @@ def _check_i2v_still_redescription(card: dict, text_keys, opts: dict):
 
 
 # ---------------------------------------------------------------------
+# Ref 1+2 alignment — VFX gauge / aftermath payoff / reaction anchor
+# ---------------------------------------------------------------------
+# Measured against the two 2026-12-24 reference studies (work/ref-vfx-*
+# study): VFX concentrated at 5 state-transition beats, mid-fight block 47 s
+# carries only physical dust/leaves/sleeves; every peak pays off by recoil /
+# embedded mark / debris; every phase transition lands on a face or eye CU.
+
+_VFX_TEXT_KEYS = ("vfx", "effects", "effect", "visual_effects", "fx")
+_BEAT_KEYS = ("beat", "beat_type", "beat_role", "phase", "clip_role",
+              "combat_phase", "beat_stage", "stage", "shot_role")
+
+_VFX_STRONG_TERMS = (
+    "magic", "magical", "spell", "magic circle", "rune", "sigil",
+    "lightning", "thunderbolt", "lightning bolt", "electric arc",
+    "electricity", "beam", "laser", "plasma", "energy blast",
+    "energy beam", "energy wave", "shockwave", "aura", "fireball",
+    "fire blast", "flame burst", "holy light", "portal", "telekinesis",
+    "summon", "barrier", "energy shield", "radiant burst",
+    "뇌전", "번개", "전격", "마법", "주술", "법진", "광선", "빛줄기",
+    "오라", "충격파", "화염구", "화염탄", "불덩이", "결계", "소환", "마력",
+)
+_VFX_WEAK_TERMS = (
+    "glow", "glowing", "glows", "radiant", "radiance", "sparkle",
+    "sparkles", "shimmer", "luminous", "energy", "light burst",
+    "flash of light", "발광", "섬광", "번쩍", "빛무리",
+)
+_MIDFIGHT_WORDS = (
+    "midfight", "mid-fight", "mid_fight", "fight", "combat", "exchange",
+    "clash", "grapple", "duel", "brawl", "melee", "격투", "전투", "교전",
+    "난전", "근접전",
+)
+_COMBAT_ACTION_TERMS = (
+    "slash", "slashes", "strike", "strikes", "hit", "hits", "swing",
+    "swings", "thrust", "thrusts", "parry", "block", "blocks", "lunge",
+    "lunges", "punch", "punches", "kick", "kicks", "clash", "clashes",
+    "grapple", "grapples", "dodge", "dodges", "blade", "sword", "blow",
+    "검", "칼", "베기", "찌르기", "막기", "타격", "교전", "격투",
+)
+_TRANSITION_BEAT_WORDS = (
+    "state_transition", "state-transition", "state transition", "transition",
+    "phase_change", "phase change", "phase shift", "power_up", "power-up",
+    "powerup", "reveal", "awakening", "escalation", "reversal", "climax",
+    "arrival", "first_test", "ending_hook", "ending_hook", "ending cut",
+    "ending", "hook", "turn the tide", "각성", "역전", "등장", "전환",
+    "점화", "엔딩", "훅",
+)
+_GROUNDED_PHYSICS_TERMS = (
+    "dust", "spark", "sparks", "embers", "ember", "sleeve", "sleeves",
+    "leaves", "leaf", "debris", "cloth", "smoke", "sweat", "dirt",
+    "soil", "blade scar", "scars", "scar", "scratch", "footprint",
+    "footprints", "gravel", "pebble", "ash", "rain", "mist", "먼지",
+    "흙먼지", "낙엽", "소매", "불티", "불똥", "파편", "검흔", "자국",
+    "연기", "잔해", "땀", "흙", "자갈", "빗줄기",
+)
+_IMPACT_TERMS = (
+    "impact", "climax", "finisher", "heavy hit", "explosion", "blast",
+    "eruption", "crash", "smash", "decisive blow", "decisive hit",
+    "big hit", "결정타", "임팩트", "폭발", "일격", "필살", "충돌",
+)
+_AFTERMATH_TERMS = (
+    "recoil", "staggers", "stagger", "staggers back", "stumbles",
+    "stumble", "snaps back", "snap back", "folds", "fold", "collapse",
+    "collapses", "collapsed", "crouch", "crouches", "crouching", "hunch",
+    "rises", "rise", "gets up", "get up", "gets back up", "stands up",
+    "embedded", "embeds", "impaled", "stuck", "debris", "rubble",
+    "settles", "settle", "aftermath", "payoff", "consequence",
+    "residue", "lingering", "trembles", "slumps", "thrown back",
+    "flung back", "skid", "skids", "slides", "cracked", "shattered",
+    "splinters", "broken", " destroyed", "휘청", "비틀", "쓰러", "웅크",
+    "기립", "일어서", "박혀", "박힌", "잔해", "파편", "자국", "검흔",
+    "여운", "후유", "잔류", "반동", "밀려나", "튕겨", "주저앉", "무너",
+    "갈라", "금이", "흔적",
+)
+_ENDING_HOOK_TERMS = (
+    "ending hook", "ending_hook", "ending cut", "end hook", "cliffhanger",
+    "cut without decay", "no decay", "without decay", "cut on the flash",
+    "엔딩 훅", "엔딩훅", "후유 없이", "후유없이", "감쇠 없이", "감쇠없이",
+)
+_PHASE_TRANSITION_TERMS = (
+    "phase transition", "phase shift", "phase change", "phase-change",
+    "phase_shift", "state change", "state-change", "state transition",
+    "state-transition", "transition beat", "transition", "escalation",
+    "escalate", "power-up", "power up", "powerup", "turning point",
+    "turn the tide", "reversal", "awakening", "second phase", "phase 2",
+    "phase two", "final phase", "climax", "reveal", "escalation beat",
+    "국면 전환", "국면전환", "전환점", "역전", "각성", "에스컬레이션",
+    "페이즈", "2페이즈", "파워업", "상태 변화", "상태변화", "전환",
+)
+_REACTION_ANCHOR_TERMS = (
+    "face close-up", "face closeup", "close-up on the face",
+    "close-up of the face", "face fills the frame", "eyes close-up",
+    "eye close-up", "eye closeup", "eyes fill the frame",
+    "extreme close-up", "ecu", "cut to his face", "cut to her face",
+    "cut to the face", "reaction shot", "reaction cut",
+    "reaction close-up", "eyeline", "eyelids", "eyes widen", "iris",
+    "expression", "smiles", "smile", "grins", "gaze", "glance",
+    "jaw tightens", "얼굴 클로즈업", "얼굴클로즈업", "눈 클로즈업",
+    "눈클로즈업", "눈동자", "눈빛", "눈가", "표정", "미소", "반응 컷",
+    "반응컷", "얼굴이 프레임", "미간", "눈썹", "입술", "한숨",
+)
+
+
+def _match_terms(text: str, terms: tuple[str, ...]) -> list[str]:
+    """Return distinct terms found in text (word-boundary for ASCII)."""
+    low = (text or "").lower()
+    hits: list[str] = []
+    for term in terms:
+        t = term.lower()
+        if not t or t in hits:
+            continue
+        if t.isascii():
+            if re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])",
+                         low):
+                hits.append(term)
+        elif t in low:
+            hits.append(term)
+    return hits
+
+
+def _card_text(card: dict, keys) -> str:
+    parts: list[str] = []
+    for key in keys:
+        val = card.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val)
+        elif isinstance(val, (list, tuple)):
+            for it in val:
+                if isinstance(it, str) and it.strip():
+                    parts.append(it)
+                elif isinstance(it, dict):
+                    parts.append(" ".join(str(v) for v in it.values()
+                                          if isinstance(v, str)))
+    return "\n".join(parts)
+
+
+def _beat_text(card: dict) -> str:
+    return _card_text(card, _BEAT_KEYS)
+
+
+def _check_excessive_vfx_in_midfight(card: dict, text_keys, opts: dict):
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    vfx_text = _card_text(card, _VFX_TEXT_KEYS)
+    if not prompt_texts and not vfx_text.strip():
+        return None  # skipped: nothing to read
+    text = "\n".join(t for _k, t in prompt_texts) + "\n" + vfx_text
+    beat = _beat_text(card)
+    vfx_hits = _match_terms(text, _VFX_STRONG_TERMS + _VFX_WEAK_TERMS)
+    if not vfx_hits:
+        return []
+    transition = bool(_match_terms(beat, _TRANSITION_BEAT_WORDS)
+                      or _match_terms(text, _TRANSITION_BEAT_WORDS))
+    explicit_mid = _truthy(card.get("is_midfight")) or _truthy(
+        card.get("midfight")) or bool(_match_terms(beat, _MIDFIGHT_WORDS))
+    combat = bool(_match_terms(text, _COMBAT_ACTION_TERMS))
+    midfight = explicit_mid or (combat and not transition)
+    if not midfight or transition:
+        return []  # VFX belongs at state-transition beats
+    strong = [t for t in vfx_hits if t in _VFX_STRONG_TERMS]
+    min_terms = int(opts.get("min_vfx_terms", 2))
+    if not strong and len(vfx_hits) < min_terms:
+        return []
+    grounded = _match_terms(text, _GROUNDED_PHYSICS_TERMS)
+    return [{
+        "rule": "clip_excessive_vfx_in_midfight",
+        "detail": ("mid-combat clip piles "
+                   f"{len(vfx_hits)} VFX cue(s) ({', '.join(vfx_hits)}) — "
+                   "VFX is a gauge at state-transition beats only; keep the "
+                   "mid-fight grounded (dust, sparks, sleeves, leaves, "
+                   "blade scars)"),
+        "vfx_terms": vfx_hits,
+        "grounded_terms": grounded,
+    }]
+
+
+def _is_ending_hook(card: dict, text: str) -> bool:
+    for key in ("ending_hook", "is_ending_hook", "ending_cut",
+                "is_ending_cut"):
+        if _truthy(card.get(key)):
+            return True
+    beat = _beat_text(card)
+    if _match_terms(beat, ("ending_hook", "ending_hook", "ending",
+                           "cliffhanger", "final_hook", "ending_cut",
+                           "엔딩", "훅")):
+        return True
+    return bool(_match_terms(text, _ENDING_HOOK_TERMS))
+
+
+def _has_any_value(card: dict, keys) -> bool:
+    for key in keys:
+        if _has_reaction(card.get(key)):
+            return True
+    return False
+
+
+def _check_missing_aftermath_or_payoff(card: dict, text_keys, opts: dict):
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    if not prompt_texts:
+        return None  # skipped: no prompt text on the card
+    text = "\n".join(t for _k, t in prompt_texts)
+    reaction_fields = _card_text(card, (
+        "victim_reaction", "victim_reactions", "reaction", "reaction_shot",
+        "aftermath", "payoff", "consequence", "recoil"))
+    events = card.get("events")
+    if isinstance(events, str):
+        events = [events]
+    if not isinstance(events, (list, tuple)):
+        events = []
+    contact_words = [str(w).lower() for w in
+                     (opts.get("contact_event_words") or DEFAULT_CONTACT_WORDS)
+                     if str(w).strip()]
+    contact_events = [ev for ev in events
+                      if _is_contact_event(ev, contact_words)]
+    has_contact = _truthy(card.get("has_contact")) or bool(contact_events) \
+        or _truthy(card.get("impact")) or _truthy(card.get("is_high_impact"))
+    impact_terms = _match_terms(text, _IMPACT_TERMS)
+    if not has_contact and not impact_terms:
+        return []  # not a high-impact beat
+    ending_hook = _is_ending_hook(card, text + "\n" + reaction_fields
+                                  + "\n" + _beat_text(card))
+    if ending_hook:
+        return []  # ending cut without decay is intentional
+    combined = text + "\n" + reaction_fields
+    for ev in events:
+        if isinstance(ev, dict):
+            for key in ("victim_reaction", "reaction", "recoil",
+                        "target_reaction"):
+                val = ev.get(key)
+                if isinstance(val, str) and val.strip():
+                    combined += "\n" + val
+    aftermath = _match_terms(combined, _AFTERMATH_TERMS)
+    has_aftermath_field = _has_any_value(card, (
+        "victim_reaction", "victim_reactions", "reaction", "aftermath",
+        "payoff", "consequence", "recoil"))
+    event_reaction = any(
+        isinstance(ev, dict) and any(
+            isinstance(ev.get(k), str) and ev.get(k).strip()
+            for k in ("victim_reaction", "reaction", "recoil",
+                      "target_reaction"))
+        for ev in events)
+    if aftermath or has_aftermath_field or event_reaction:
+        return []
+    return [{
+        "rule": "clip_missing_aftermath_or_payoff",
+        "detail": ("high-impact beat with no aftermath/payoff — show recoil "
+                   "duration, embedded mark, debris or crouch → rise on the "
+                   "target/environment (or mark ending_hook: true for an "
+                   "ending cut without decay)"),
+        "impact_terms": impact_terms,
+        "has_contact": bool(has_contact),
+    }]
+
+
+def _check_missing_reaction_anchor(card: dict, text_keys, opts: dict):
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    beat = _beat_text(card)
+    text = "\n".join(t for _k, t in prompt_texts) + "\n" + beat
+    if not prompt_texts and not beat.strip():
+        return None  # skipped: nothing to read
+    transition = bool(_match_terms(text, _PHASE_TRANSITION_TERMS)) or _truthy(
+        card.get("is_transition")) or _truthy(card.get("transition")) \
+        or _truthy(card.get("escalation"))
+    if not transition:
+        return []
+    anchor_field = _card_text(card, (
+        "reaction_anchor", "reaction_shot", "reaction_cut", "face_cut",
+        "eye_closeup"))
+    if anchor_field.strip() or _match_terms(text,
+                                            _REACTION_ANCHOR_TERMS):
+        return []
+    transition_terms = _match_terms(text, _PHASE_TRANSITION_TERMS)
+    return [{
+        "rule": "clip_missing_reaction_anchor",
+        "detail": ("phase/escalation transition without a face or eye "
+                   "close-up — add a reaction anchor so the audience reads "
+                   "the judgement before the effect"
+                   + (f" ({', '.join(transition_terms)})"
+                      if transition_terms else "")),
+        "transition_terms": transition_terms,
+    }]
+
+
+# ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
 
@@ -1209,6 +1524,12 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
          "unattributed_quote_dialogue")
     emit(_check_i2v_still_redescription(card, text_keys, opts),
          "i2v_still_redescription")
+    emit(_check_excessive_vfx_in_midfight(card, text_keys, opts),
+         "excessive_vfx_in_midfight")
+    emit(_check_missing_aftermath_or_payoff(card, text_keys, opts),
+         "missing_aftermath_or_payoff")
+    emit(_check_missing_reaction_anchor(card, text_keys, opts),
+         "missing_reaction_anchor")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")

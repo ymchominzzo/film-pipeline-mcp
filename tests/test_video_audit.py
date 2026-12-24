@@ -13,8 +13,10 @@ read-only (skipped when that file is not next to the workspace).
 """
 from __future__ import annotations
 
+import array
 import asyncio
 import json
+import math
 import os
 import shutil
 import stat
@@ -198,6 +200,78 @@ class TestCutDetection(unittest.TestCase):
         self.assertAlmostEqual(V._bhattacharyya(h, h), 0.0, places=6)
         self.assertAlmostEqual(V._bhattacharyya(h, V._coarse_hist(BLUE)), 1.0,
                                places=6)
+
+
+class TestRefAlignmentDiagnostics(unittest.TestCase):
+    def test_rhythm_grid_snap_ratio_on_half_second_grid(self):
+        # 30 fps, cuts at 15/30/45 -> 0.5, 0.5, 0.5, 1.5 s
+        res = V.rhythm_grid_snap([15, 30, 45], fps=30, total_frames=90)
+        self.assertEqual(res["shots"], 4)
+        self.assertEqual(res["snapped"], 4)
+        self.assertEqual(res["ratio"], 1.0)
+        self.assertEqual(res["off_grid_s"], [])
+
+    def test_rhythm_grid_counts_off_grid_shots(self):
+        # boundaries: 0-15 (0.5), 15-45 (1.0), 45-72 (0.9), 72-90 (0.6)
+        res = V.rhythm_grid_snap([15, 45, 72], fps=30, total_frames=90)
+        self.assertEqual(res["shots"], 4)
+        self.assertEqual(res["snapped"], 2)  # 0.5 and 1.0 only (+-0.08)
+        self.assertAlmostEqual(res["ratio"], 0.5)
+        self.assertEqual(res["off_grid_s"], [0.9, 0.6])
+
+    def test_audio_vacuum_pairs_finds_pre_and_post_dips(self):
+        rate = 16000
+        samples = array.array("h", [0] * (rate * 4))
+        burst = int(rate * 0.4)
+        for k in range(burst):
+            amp = 12000 * math.sin(math.pi * k / burst)  # peak at 1.2 s
+            samples[int(rate * 1.0) + k] = int(
+                amp * math.sin(2 * math.pi * 200 * k / rate))
+        res = V.audio_vacuum_pairs(samples, rate=rate)
+        self.assertGreaterEqual(res["count"], 1)
+        top = res["pairs"][0]
+        self.assertAlmostEqual(top["time_s"], 1.2, delta=0.1)
+        self.assertGreater(top["pre_dip_db"], 30)
+        self.assertGreater(top["post_dip_db"], 30)
+        self.assertTrue(top["vacuum_pair"])
+        self.assertEqual(res["vacuum_pairs"], res["count"])
+
+    def test_palette_flip_events_blue_crossing_and_monochrome_flash(self):
+        warm = bytes([200, 120, 60]) * (CW * CH)
+        blue = bytes([60, 120, 220]) * (CW * CH)
+        mono = bytes([200, 200, 200]) * (CW * CH)
+        frames = ([warm] * 10 + [mono] * 3 + [warm] * 10 + [blue] * 4
+                  + [warm] * 10)
+        res = V.palette_flip_events(frames, fps=30)
+        self.assertEqual(res["b_over_r_count"], 1)
+        self.assertEqual(res["b_over_r_events"][0]["start_s"],
+                         round(23 / 30, 2))
+        self.assertEqual(res["b_over_r_events"][0]["frames"], 4)
+        self.assertEqual(res["monochrome_flash_count"], 1)
+        self.assertEqual(res["monochrome_flashes"][0]["frames"], 3)
+        self.assertTrue(res["monochrome_flashes"][0]["bright_flash"])
+
+    def test_palette_blue_from_start_is_not_a_flip(self):
+        blue = bytes([60, 120, 220]) * (CW * CH)
+        res = V.palette_flip_events([blue] * 12, fps=30)
+        self.assertEqual(res["b_over_r_count"], 0)
+        self.assertTrue(res["blue_from_start"])
+        self.assertEqual(res["blue_frame_share"], 1.0)
+
+    def test_peak_highfreq_note_distinguishes_slash_vs_rumble(self):
+        rate = 16000
+        bright = array.array("h", [
+            int(12000 * math.sin(2 * math.pi * 4700 * i / rate))
+            for i in range(int(rate * 0.6))])
+        low = array.array("h", [
+            int(12000 * math.sin(2 * math.pi * 80 * i / rate))
+            for i in range(int(rate * 0.6))])
+        rb = V.peak_highfreq_note(bright, rate=rate)
+        rl = V.peak_highfreq_note(low, rate=rate)
+        self.assertEqual(rb["band_hint"], "high_freq_proximity")
+        self.assertGreater(rb["zcr_hz"], 3000)
+        self.assertEqual(rl["band_hint"], "broad_low_rumble")
+        self.assertLess(rl["zcr_hz"], 300)
 
 
 class TestOptionsPolicy(unittest.TestCase):
@@ -440,6 +514,27 @@ class TestRealWorldkongRender(unittest.TestCase):
         ld = res["measurements"]["loudness"]
         self.assertLessEqual(abs(ld["integrated_lufs"] - (-14.0)), 1.5)
         self.assertLessEqual(ld["true_peak_dbtp"], -1.0)
+        json.dumps(res)  # JSON-serialisable
+
+    def test_real_15s_render_diagnostics(self):
+        if not REAL_VIDEO.is_file():
+            self.skipTest(f"real video not found: {REAL_VIDEO}")
+        res = V.audit_video(REAL_VIDEO)
+        self.assertEqual(res["verdict"], "pass")
+        diag = res["diagnostics"]
+        self.assertIn("rhythm_grid_snap_ratio", diag)
+        self.assertGreaterEqual(diag["rhythm_grid_snap_ratio"], 0.0)
+        self.assertLessEqual(diag["rhythm_grid_snap_ratio"], 1.0)
+        sv = diag["silence_vacuum_pairs"]
+        self.assertGreaterEqual(sv["count"], 1)
+        self.assertIsNotNone(sv["max_time_s"])
+        pf = diag["palette_flip_events"]
+        self.assertEqual(pf["frame_count"], 450)
+        self.assertGreaterEqual(pf["count"], 0)
+        pk = diag["peak_highfreq_note"]
+        self.assertIsNotNone(pk["peak_time_s"])
+        self.assertIn(pk["band_hint"],
+                      ("high_freq_proximity", "broad_low_rumble"))
         json.dumps(res)  # JSON-serialisable
 
 

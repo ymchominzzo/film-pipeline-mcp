@@ -2207,7 +2207,8 @@ def video_audit_check(video: str | None = None,
     black), letterbox, cut_rate (flash cut / fast pace, band 0.19-0.52
     cuts/s), long_still (> 5.3 s), loudness (-14 LUFS ± 1.5, true peak <= -1
     dBTP), delivery (9:16).  Returns video-audit/1: passed, verdict, counts,
-    checks, warnings/errors/overrides, skipped, measurements.  Warnings are
+    checks, warnings/errors/overrides, skipped, measurements, diagnostics
+    (non-fatal Ref 1+2 telemetry — never changes passed/verdict).  Warnings are
     non-blocking by default; every rule is overridable (options overrides /
     checks / severity / strict / thresholds).
     """

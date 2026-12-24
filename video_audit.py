@@ -32,6 +32,13 @@ rawvideo pipes decoded with the standard library only —
   picture (> 8) in the rows right inside the bar;
 * loudness: ffmpeg ``ebur128=peak=true`` summary (integrated LUFS, LRA,
   true peak).
+* Ref 1+2 alignment diagnostics (non-fatal telemetry, never a finding):
+  ``rhythm_grid_snap_ratio`` (shot durations within +-0.08 s of a 0.5 s
+  grid), ``silence_vacuum_pairs`` (pre-peak 0.4-1.3 s and post-peak 0.25 s
+  audio dips vs local peak / median RMS), ``palette_flip_events`` (sharp
+  global B>R crossings and 2-7 frame monochrome impact flashes) and
+  ``peak_highfreq_note`` (loudness peak time + zero-crossing / high-band
+  hint: close high-frequency slash vs broad rumble).
 
 Per-shot logic of the source is collapsed to a whole-clip measurement.
 A missing filter, missing ffmpeg or a missing audio stream is reported in
@@ -48,6 +55,8 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
+from array import array
 from collections import Counter
 from pathlib import Path
 
@@ -56,6 +65,8 @@ __all__ = [
     "still_runs_from_frames", "analyze_cuts", "visual_cuts",
     "longest_still_from_diffs", "black_cuts", "letterbox_bars",
     "measure_loudness", "platform_zones_px", "safe_area_px",
+    "rhythm_grid_snap", "audio_vacuum_pairs", "palette_flip_events",
+    "peak_highfreq_note",
     "PLATFORM_AD_SAFE_PX", "PLATFORMS", "ORGANIC_SAFE", "CUT_RATE_BAND",
     "FLASH_CUT_FRAMES", "LONGEST_STILL_S", "LOUDNESS_TARGET_LUFS",
     "CHECK_NAMES", "RULES", "VideoAuditSkip",
@@ -125,6 +136,18 @@ _DIFF_VISUAL = 6.0
 _SPIKE_VISUAL = 4.0
 
 CUT_WIDTH = 64   # small rgb24 analysis width for cut detection
+
+# Ref 1+2 alignment diagnostic telemetry (reported, never a warning)
+RHYTHM_GRID_S = 0.5
+RHYTHM_GRID_TOL_S = 0.08
+VACUUM_PRE_WINDOW_S = (0.4, 1.3)
+VACUUM_POST_WINDOW_S = 0.25
+VACUUM_PRE_DIP_DB = 6.0
+VACUUM_POST_DIP_DB = 3.0
+PALETTE_FLASH_MIN_FRAMES = 2
+PALETTE_FLASH_MAX_FRAMES = 7
+PALETTE_SAT_LOW = 12.0
+DIAG_RMS_WIN_S = 0.05
 
 # ---------------------------------------------------------------------
 # rules / checks
@@ -497,6 +520,293 @@ def longest_still_from_diffs(diffs, fps: float = float(ANALYSIS_FPS),
     return {
         "longest_still_s": round(best / fps, 2),
         "start_s": round((best_at + 1) / fps, 2) if best else None,
+    }
+
+
+# ---------------------------------------------------------------------
+# Ref 1+2 alignment diagnostics — non-fatal telemetry, no findings
+# ---------------------------------------------------------------------
+# Measured on the two 2026-12-24 reference studies: shot lengths snap to a
+# 0.5 s grid (74 segments, 55 within +-0.07 s); loud peaks are bracketed by
+# a pre-peak silence dip (0.4-1.3 s) and a 0.25 s post-peak vacuum; palette
+# flips (B>R) and 2-7 frame monochrome impact flashes mark the transitions;
+# the threat peak is a close high-frequency slash, not a broad rumble.
+
+def rhythm_grid_snap(cut_frames, fps: float = float(ANALYSIS_FPS),
+                     total_frames: int | None = None,
+                     grid: float = RHYTHM_GRID_S,
+                     tol: float = RHYTHM_GRID_TOL_S) -> dict:
+    """Fraction of shot durations within +-tol of a ``grid`` multiple."""
+    cuts = sorted(int(c) for c in cut_frames if int(c) > 0)
+    if total_frames is None:
+        total_frames = (cuts[-1] if cuts else 0)
+    end = int(total_frames)
+    bounds = [0] + [c for c in cuts if c < end] + [end]
+    durations = [round((b - a) / fps, 3)
+                 for a, b in zip(bounds, bounds[1:]) if b > a]
+
+    def _snapped(d: float) -> bool:
+        k = round(d / grid)
+        return k >= 1 and abs(d - k * grid) <= tol
+
+    snapped = sum(1 for d in durations if _snapped(d))
+    n = len(durations)
+    return {
+        "shots": n,
+        "snapped": snapped,
+        "grid_s": grid,
+        "tol_s": tol,
+        "ratio": round(snapped / n, 3) if n else None,
+        "off_grid_s": [d for d in durations if not _snapped(d)][:8],
+    }
+
+
+def _decode_pcm(path, ffmpeg: str = "ffmpeg", rate: int = 16000,
+                timeout_s: int = 900):
+    """Decode the audio stream to mono signed 16-bit samples at ``rate`` Hz."""
+    exe = _tool(ffmpeg)
+    if not exe:
+        raise VideoAuditSkip("ffmpeg_unavailable")
+    argv = [exe, "-v", "error", "-nostdin", "-i", str(path), "-vn",
+            "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
+    proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
+    if proc.returncode != 0 or not proc.stdout:
+        raise VideoAuditSkip("audio_decode_failed")
+    raw = proc.stdout
+    samples = array("h")
+    samples.frombytes(raw[: len(raw) // 2 * 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples, rate
+
+
+def _rms_blocks(samples, rate: int, win_s: float = DIAG_RMS_WIN_S) -> list[float]:
+    step = max(1, int(round(rate * win_s)))
+    out: list[float] = []
+    for i in range(0, len(samples) - step + 1, step):
+        chunk = samples[i:i + step]
+        energy = sum(map(operator.mul, chunk, chunk)) / step
+        rms = math.sqrt(energy) / 32768.0
+        out.append(round(20 * math.log10(rms), 2) if rms > 1e-9 else -120.0)
+    return out
+
+
+def audio_vacuum_pairs(samples, rate: int = 16000,
+                       win_s: float = DIAG_RMS_WIN_S,
+                       pre_window: tuple[float, float] = VACUUM_PRE_WINDOW_S,
+                       post_window_s: float = VACUUM_POST_WINDOW_S,
+                       pre_dip_db: float = VACUUM_PRE_DIP_DB,
+                       post_dip_db: float = VACUUM_POST_DIP_DB,
+                       max_pairs: int = 6) -> dict:
+    """Pre-peak (0.4-1.3 s) and post-peak (0.25 s) dips around loud peaks."""
+    blocks = _rms_blocks(samples, rate, win_s)
+    n = len(blocks)
+    if n < 4:
+        return {"pairs": [], "count": 0, "vacuum_pairs": 0, "blocks": n,
+                "median_db": None, "max_db": None, "max_time_s": None}
+    audible = [b for b in blocks if b > -90.0]
+    median_db = round(statistics.median(audible), 2) if audible else -120.0
+    max_db = max(blocks)
+    max_i = blocks.index(max_db)
+    radius = max(1, int(round(0.25 / win_s)))
+    sep = max(1, int(round(0.5 / win_s)))
+    peaks: list[int] = []
+    for i in range(n):
+        lo, hi = max(0, i - radius), min(n, i + radius + 1)
+        if blocks[i] < max(blocks[lo:hi]) or blocks[i] < max_db - 12.0 \
+                or blocks[i] <= median_db + 1.0:
+            continue
+        if not peaks or i - peaks[-1] >= sep:
+            peaks.append(i)
+        elif blocks[i] > blocks[peaks[-1]]:
+            peaks[-1] = i
+    if not peaks:
+        peaks = [max_i]
+    peaks.sort(key=lambda i: (-blocks[i], i))
+    pairs: list[dict] = []
+    vac = 0
+    for i in sorted(peaks[:max_pairs]):
+        peak_db = blocks[i]
+        pre_hi = max(0, i - int(round(pre_window[0] / win_s)))
+        pre_lo = max(0, i - int(round(pre_window[1] / win_s)))
+        pre_slice = blocks[pre_lo:pre_hi] or [peak_db]
+        post_lo = min(n, i + 1)
+        post_hi = min(n, i + 1 + max(1, int(round(post_window_s / win_s))))
+        post_slice = blocks[post_lo:post_hi] or [peak_db]
+        pre_min = min(pre_slice)
+        post_min = min(post_slice)
+        d_pre = round(peak_db - pre_min, 2)
+        d_post = round(peak_db - post_min, 2)
+        is_vac = d_pre >= pre_dip_db and d_post >= post_dip_db
+        vac += int(is_vac)
+        pairs.append({
+            "time_s": round(i * win_s + win_s / 2, 2),
+            "peak_db": peak_db,
+            "pre_min_db": pre_min,
+            "post_min_db": post_min,
+            "pre_dip_db": d_pre,
+            "post_dip_db": d_post,
+            "pre_vs_median_db": round(pre_min - median_db, 2),
+            "post_vs_median_db": round(post_min - median_db, 2),
+            "vacuum_pair": is_vac,
+        })
+    return {
+        "pairs": pairs,
+        "count": len(pairs),
+        "vacuum_pairs": vac,
+        "blocks": n,
+        "median_db": median_db,
+        "max_db": max_db,
+        "max_time_s": round(max_i * win_s + win_s / 2, 2),
+        "pre_window_s": list(pre_window),
+        "post_window_s": post_window_s,
+        "pre_dip_threshold_db": pre_dip_db,
+        "post_dip_threshold_db": post_dip_db,
+    }
+
+
+def _frame_rgb_stats(rgb: bytes, stride: int = 4):
+    r = rgb[0::3][::stride]
+    g = rgb[1::3][::stride]
+    b = rgb[2::3][::stride]
+    n = max(1, len(r))
+    mr, mg, mb = sum(r) / n, sum(g) / n, sum(b) / n
+    chroma = (sum(abs(x - y) for x, y in zip(r, g))
+              + sum(abs(y - z) for y, z in zip(g, b))
+              + sum(abs(z - x) for z, x in zip(b, r))) / (3 * n)
+    luma = 0.299 * mr + 0.587 * mg + 0.114 * mb
+    return mr, mg, mb, chroma, luma
+
+
+def palette_flip_events(rgb_frames, fps: float = float(ANALYSIS_FPS),
+                        blue_margin: float = 2.0,
+                        sat_low: float = PALETTE_SAT_LOW,
+                        min_flash: int = PALETTE_FLASH_MIN_FRAMES,
+                        max_flash: int = PALETTE_FLASH_MAX_FRAMES,
+                        max_events: int = 12) -> dict:
+    """Sharp global B>R crossings + 2-7 frame monochrome impact flashes."""
+    stats = [_frame_rgb_stats(f) for f in rgb_frames]
+    n = len(stats)
+    if not n:
+        return {"count": 0, "b_over_r_count": 0, "b_over_r_events": [],
+                "monochrome_flash_count": 0, "monochrome_flashes": [],
+                "frame_count": 0, "mean_rgb": None,
+                "sat_low": sat_low, "blue_margin": blue_margin}
+    blue_events: list[dict] = []
+    in_run = False
+    start = 0
+    peak = 0.0
+    peak_rgb = (0, 0, 0)
+    blue_frames = 0
+    blue_from_start = bool(stats) and (stats[0][2] - stats[0][0] > blue_margin)
+    for i, (r, g, b, _c, _l) in enumerate(stats):
+        is_blue = b - r > blue_margin
+        if is_blue:
+            blue_frames += 1
+        was_blue = i > 0 and (stats[i - 1][2] - stats[i - 1][0] > blue_margin)
+        if is_blue and not was_blue:
+            in_run, start, peak, peak_rgb = True, i, b - r, (r, g, b)
+        elif is_blue and in_run:
+            if b - r > peak:
+                peak, peak_rgb = b - r, (r, g, b)
+        elif in_run and not is_blue:
+            if start > 0:  # a crossing into B>R, not a clip that starts blue
+                blue_events.append({"start_s": round(start / fps, 2),
+                                    "frames": i - start,
+                                    "seconds": round((i - start) / fps, 3),
+                                    "peak_b_minus_r": round(peak, 1),
+                                    "peak_rgb": [round(v, 1)
+                                                 for v in peak_rgb]})
+            in_run = False
+    if in_run and start > 0:
+        blue_events.append({"start_s": round(start / fps, 2),
+                            "frames": n - start,
+                            "seconds": round((n - start) / fps, 3),
+                            "peak_b_minus_r": round(peak, 1),
+                            "peak_rgb": [round(v, 1) for v in peak_rgb]})
+    low = [s[3] <= sat_low for s in stats]
+    flashes: list[dict] = []
+    i = 0
+    while i < n:
+        if not low[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and low[j]:
+            j += 1
+        length = j - i
+        # isolated run: bounded by non-low frames (clip edges count as ok)
+        bounded = (i == 0 or not low[i - 1]) and (j == n or not low[j])
+        if bounded and min_flash <= length <= max_flash:
+            luma = round(sum(s[4] for s in stats[i:j]) / length, 1)
+            flashes.append({"start_s": round(i / fps, 2),
+                            "frames": length,
+                            "seconds": round(length / fps, 3),
+                            "mean_luma": luma,
+                            "bright_flash": luma >= 128.0})
+        i = j
+    total_events = len(blue_events) + len(flashes)
+    return {
+        "count": total_events,
+        "b_over_r_count": len(blue_events),
+        "b_over_r_events": blue_events[:max_events],
+        "monochrome_flash_count": len(flashes),
+        "monochrome_flashes": flashes[:max_events],
+        "frame_count": n,
+        "blue_frame_share": round(blue_frames / n, 3),
+        "blue_from_start": blue_from_start,
+        "desat_frame_share": round(sum(1 for x in low if x) / n, 3),
+        "mean_rgb": [round(sum(s[k] for s in stats) / n, 1)
+                     for k in range(3)],
+        "sat_low": sat_low,
+        "blue_margin": blue_margin,
+        "min_flash_frames": min_flash,
+        "max_flash_frames": max_flash,
+    }
+
+
+def peak_highfreq_note(samples, rate: int = 16000,
+                       win_s: float = DIAG_RMS_WIN_S,
+                       bright_zcr_hz: float = 1500.0,
+                       bright_diff_ratio: float = 0.5) -> dict:
+    """Loudness peak time + spectral hint (close high-freq slash vs rumble)."""
+    blocks = _rms_blocks(samples, rate, win_s)
+    if not blocks:
+        return {"peak_time_s": None, "peak_dbfs": None, "zcr_hz": None,
+                "diff_energy_ratio": None, "band_hint": None,
+                "note": "no audio samples"}
+    peak_db = max(blocks)
+    i = blocks.index(peak_db)
+    step = max(1, int(round(rate * win_s)))
+    c0 = i * step
+    window = samples[c0:c0 + step]
+    if len(window) < 8:
+        return {"peak_time_s": round(i * win_s + win_s / 2, 2),
+                "peak_dbfs": peak_db, "zcr_hz": None,
+                "diff_energy_ratio": None, "band_hint": None,
+                "note": "peak window too short"}
+    zc = 0
+    prev = window[0]
+    for x in window[1:]:
+        if (x >= 0) != (prev >= 0):
+            zc += 1
+        prev = x
+    zcr_hz = zc / 2.0 / (len(window) / rate)
+    energy = sum(map(operator.mul, window, window))
+    diff = [window[k] - window[k - 1] for k in range(1, len(window))]
+    diff_energy = sum(map(operator.mul, diff, diff))
+    ratio = round(diff_energy / energy, 3) if energy else 0.0
+    bright = zcr_hz >= bright_zcr_hz or ratio >= bright_diff_ratio
+    return {
+        "peak_time_s": round(i * win_s + win_s / 2, 2),
+        "peak_dbfs": peak_db,
+        "zcr_hz": round(zcr_hz, 1),
+        "diff_energy_ratio": ratio,
+        "band_hint": ("high_freq_proximity" if bright
+                      else "broad_low_rumble"),
+        "note": ("bright high-frequency peak — reads as a close-proximity "
+                 "slash / sharp impact" if bright else
+                 "low / broad-rumble peak — reads as a heavy, distant hit"),
     }
 
 
@@ -948,12 +1258,17 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
         skip("still_runs", str(exc))
 
     # --- cuts / flash / fast pace / longest still (small rgb at 30 fps) --
+    rgb_cache = None
+    n_frames_cache = 0
+    vis_cache: list[int] = []
     try:
         ch = max(2, int(round(CUT_WIDTH * h / w / 2) * 2))
         rgb_frames = list(_run_frames(
             path, f"fps={ANALYSIS_FPS},scale={CUT_WIDTH}:{ch}:flags=area",
             CUT_WIDTH * ch * 3, "rgb24", exe))
         cut_res = analyze_cuts(rgb_frames, fps=float(ANALYSIS_FPS))
+        rgb_cache, vis_cache = rgb_frames, list(cut_res["visual_cuts"])
+        n_frames_cache = cut_res["frames"]
         diffs = cut_res["diffs"]
         vis = cut_res["visual_cuts"]
         n_frames = cut_res["frames"]
@@ -994,6 +1309,37 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
     except VideoAuditSkip as exc:
         for name in ("cut_rate", "long_still"):
             skip(name, str(exc))
+
+    # --- Ref 1+2 alignment diagnostics (non-fatal telemetry, no findings) -
+    diag: dict = {
+        "note": "diagnostic telemetry only — never changes passed/verdict",
+        "rhythm_grid_snap_ratio": None,
+        "rhythm_grid": None,
+        "silence_vacuum_pairs": None,
+        "palette_flip_events": None,
+        "peak_highfreq_note": None,
+    }
+    if rgb_cache:
+        try:
+            fs = rhythm_grid_snap(vis_cache, fps=float(ANALYSIS_FPS),
+                                  total_frames=n_frames_cache)
+            diag["rhythm_grid"] = fs
+            diag["rhythm_grid_snap_ratio"] = fs["ratio"]
+            diag["palette_flip_events"] = palette_flip_events(
+                rgb_cache, fps=float(ANALYSIS_FPS))
+        except Exception as exc:  # telemetry never fails the audit
+            diag["video_diagnostics_error"] = f"{type(exc).__name__}: {exc}"
+    else:
+        diag["video_diagnostics_error"] = "no frames decoded"
+    if info.get("has_audio"):
+        try:
+            pcm, rate = _decode_pcm(path, ffmpeg=exe)
+            diag["silence_vacuum_pairs"] = audio_vacuum_pairs(pcm, rate=rate)
+            diag["peak_highfreq_note"] = peak_highfreq_note(pcm, rate=rate)
+        except Exception as exc:  # telemetry never fails the audit
+            diag["audio_diagnostics_error"] = f"{type(exc).__name__}: {exc}"
+    else:
+        diag["audio_diagnostics_error"] = "no audio stream"
 
     # --- black_cuts (hard cut to black) ----------------------------------
     try:
@@ -1053,11 +1399,13 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
         except VideoAuditSkip as exc:
             skip("loudness", str(exc))
 
-    return _finish(base, states, errors, warnings, overrides, skipped, m)
+    return _finish(base, states, errors, warnings, overrides, skipped, m,
+                   diagnostics=diag)
 
 
 def _finish(base: dict, states: dict, errors: list, warnings: list,
-            overrides: list, skipped: list, measurements: dict) -> dict:
+            overrides: list, skipped: list, measurements: dict,
+            diagnostics: dict | None = None) -> dict:
     out = dict(base)
     out["passed"] = not errors
     if errors:
@@ -1080,6 +1428,8 @@ def _finish(base: dict, states: dict, errors: list, warnings: list,
     if skipped:
         out["skipped"] = skipped
     out["measurements"] = measurements
+    if diagnostics is not None:
+        out["diagnostics"] = diagnostics
     out["limit"] = _LIMIT
     return out
 

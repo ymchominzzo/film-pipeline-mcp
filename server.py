@@ -270,6 +270,9 @@ def clip_gate_check(card: dict | list | None = None,
     ends/weapon grip), seam continuity (start_frame_ref from the previous
     clip's actual end frame; override_reason records an intentional cut),
     and a non-blocking lip-sync review reminder when has_dialogue is true.
+    Ref 1+2 alignment: excessive_vfx_in_midfight (mid-fight VFX pile vs
+    grounded physics), missing_aftermath_or_payoff (ending_hook exempt),
+    missing_reaction_anchor (face/eye CU on a phase/escalation transition).
     Every rule is overridable via overrides/checks/severity/strict.
     Returns clip-gate/1: passed, counts, errors/warnings/overrides, checks.
     """
@@ -291,7 +294,9 @@ def video_audit_check(video: str,
     (9:16, platform length). platform: tiktok | reels | shorts (safe-zone px
     tables at 1080x1920). options: overrides/waivers, checks/severity,
     strict, thresholds. Returns video-audit/1: passed, verdict, counts,
-    checks, warnings/errors/overrides, skipped, measurements.
+    checks, warnings/errors/overrides, skipped, measurements, diagnostics
+    (non-fatal Ref 1+2 telemetry: rhythm_grid_snap_ratio,
+    silence_vacuum_pairs, palette_flip_events, peak_highfreq_note).
     """
     return P.video_audit_check(video=video, platform=platform,
                                options=options, ffmpeg=ffmpeg,

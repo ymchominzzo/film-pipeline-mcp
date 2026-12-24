@@ -548,6 +548,116 @@ class TestConfigurableOverrides(unittest.TestCase):
             G.check_clip_cards({"clip_id": "c01"})
 
 
+class TestRefAlignmentVfxAftermathAnchor(unittest.TestCase):
+    def test_midfight_vfx_pile_warns_non_blocking(self):
+        card = _clean_card(
+            beat="midfight",
+            prompt=("he slashes twice while lightning and a glowing aura flare "
+                    "around the blade, dust kicking up"))
+        res = G.check_clip_card(card)
+        self.assertTrue(res["passed"])  # non-blocking
+        warns = [w for w in res.get("warnings", [])
+                 if w["rule"] == "clip_excessive_vfx_in_midfight"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(res["checks"]["excessive_vfx_in_midfight"],
+                         "warning")
+        self.assertIn("lightning", warns[0]["vfx_terms"])
+        self.assertIn("dust", warns[0]["grounded_terms"])
+        self.assertIn("mid-fight", warns[0]["detail"])
+
+    def test_vfx_at_transition_beat_is_exempt(self):
+        card = _clean_card(
+            beat="power_up transition",
+            prompt="lightning aura flares at the power-up beat; cut to his face")
+        res = G.check_clip_card(card)
+        self.assertFalse([w for w in res.get("warnings", [])
+                          if w["rule"] == "clip_excessive_vfx_in_midfight"])
+        self.assertEqual(res["checks"]["excessive_vfx_in_midfight"], "pass")
+
+    def test_grounded_midfight_physics_passes(self):
+        card = _clean_card(
+            beat="midfight",
+            prompt="he slashes twice, dust and leaves kicking up, sleeves trailing")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["excessive_vfx_in_midfight"], "pass")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+    def test_midfight_vfx_can_be_disabled(self):
+        card = _clean_card(beat="midfight",
+                           prompt="a lightning beam hits the blade")
+        res = G.check_clip_card(
+            card, options={"checks": {"excessive_vfx_in_midfight": "off"}})
+        self.assertEqual(res["checks"]["excessive_vfx_in_midfight"], "off")
+
+    def test_high_impact_without_aftermath_warns(self):
+        card = _clean_card(
+            prompt="he slashes through the enemy, the blade sweeps across the frame",
+            has_contact=True)
+        card.pop("victim_reaction")
+        res = G.check_clip_card(card)
+        warns = [w for w in res.get("warnings", [])
+                 if w["rule"] == "clip_missing_aftermath_or_payoff"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(res["checks"]["missing_aftermath_or_payoff"],
+                         "warning")
+        self.assertIn("aftermath", warns[0]["detail"])
+
+    def test_aftermath_terms_satisfy_payoff(self):
+        card = _clean_card(
+            prompt=("he slashes through the enemy, debris and dust settle, "
+                    "the enemy staggers back and rises"),
+            has_contact=True)
+        card.pop("victim_reaction")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["missing_aftermath_or_payoff"], "pass")
+        self.assertNotIn("clip_missing_aftermath_or_payoff",
+                         _rules(res, "warnings"))
+
+    def test_ending_hook_exempts_aftermath(self):
+        card = _clean_card(
+            prompt="the final flash swallows the frame as the shot cuts",
+            has_contact=True, ending_hook=True)
+        card.pop("victim_reaction")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["missing_aftermath_or_payoff"], "pass")
+        self.assertNotIn("clip_missing_aftermath_or_payoff",
+                         _rules(res, "warnings"))
+
+    def test_non_impact_beat_needs_no_aftermath(self):
+        card = _clean_card(prompt="he walks down the corridor as the frame cuts",
+                           has_contact=False)
+        card.pop("victim_reaction")
+        res = G.check_clip_card(card)
+        self.assertEqual(res["checks"]["missing_aftermath_or_payoff"], "pass")
+
+    def test_phase_transition_without_reaction_anchor_warns(self):
+        card = _clean_card(beat="phase transition",
+                           prompt="the camera pushes in as he raises the sword")
+        res = G.check_clip_card(card)
+        warns = [w for w in res.get("warnings", [])
+                 if w["rule"] == "clip_missing_reaction_anchor"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(res["checks"]["missing_reaction_anchor"], "warning")
+        self.assertIn("reaction", warns[0]["detail"])
+
+    def test_reaction_anchor_face_or_field_passes(self):
+        res = G.check_clip_card(_clean_card(
+            beat="phase transition",
+            prompt="the camera pushes in, then cut to his face, eyes narrow"))
+        self.assertEqual(res["checks"]["missing_reaction_anchor"], "pass")
+        res2 = G.check_clip_card(_clean_card(
+            beat="escalation", prompt="the camera pushes in as he raises the sword",
+            reaction_anchor="eye close-up on the ignition"))
+        self.assertEqual(res2["checks"]["missing_reaction_anchor"], "pass")
+        self.assertEqual(res2["counts"]["warnings"], 0)
+
+    def test_no_transition_no_anchor_warning(self):
+        res = G.check_clip_card(_clean_card(
+            prompt="he slashes twice, dust kicking up"))
+        self.assertEqual(res["checks"]["missing_reaction_anchor"], "pass")
+        self.assertEqual(res["counts"]["warnings"], 0)
+
+
 class TestPipelineAndServerWiring(unittest.TestCase):
     def test_pipeline_wrapper_single_and_cards(self):
         import pipeline as P
