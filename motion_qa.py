@@ -105,6 +105,11 @@ CUT_SPIKE_FACTOR = 2.5      # frame diff > 2.5x local median -> hard-cut-like sp
 CUT_SPIKE_WINDOW = 4        # +-4 frame neighbourhood for the local median
 STATIC_SUPPRESS_MIN_PEAKS = 2
 CONTINUOUS_STATIC_NOTE = "continuous_shot_no_cut_jumps"
+# opening_stall / 2026-12-25: leading low-motion warmup frames (scene/cut opening
+# delay) -> hard-cut the head instead of speeding it up.
+OPENING_STALL_FRACTION = 0.35   # below 35% of the clip's median frame motion
+OPENING_STALL_CAP_S = 1.5       # sane cap for the recommended head trim
+OPENING_STALL_MIN_FRAMES = 2    # 1 stray low frame is not a warmup stall
 PULLDOWN_FRACTION = 0.15    # 2nd most common frame interval > 15 % -> pulldown
 MIN_MID_WINDOW_S = 0.50     # shorter middle window -> segment ratios undefined
 FRAME_TAIL_PAD_S = 1.0 / 24.0  # upstream tail pad (ts[-1] + 1/24)
@@ -339,6 +344,45 @@ def _cut_spike_indices(ys, factor: float = CUT_SPIKE_FACTOR,
     return spikes
 
 
+def detect_opening_stall(ts, ys, *, fps: float | None = None,
+                         fraction: float = OPENING_STALL_FRACTION,
+                         cap_s: float = OPENING_STALL_CAP_S) -> dict:
+    """Leading low-motion warmup frames -> recommended hard-cut head trim (pure).
+
+    A leading frame is a stall frame while its frame-to-frame motion stays
+    below ``fraction`` x the clip's median motion (conservative).  The run is
+    capped at ``cap_s`` seconds.  ``recommended_head_trim_s`` is how much an
+    editor hard-cuts from the head so the shot opens mid-motion — never
+    dragged or masked with fast-forward.
+    """
+    empty = {"opening_stall_frames": 0, "recommended_head_trim_s": 0.0,
+             "opening_stall_threshold": None, "opening_stall_median": None,
+             "opening_stall_capped": False}
+    if not ys:
+        return empty
+    if fps is None or fps <= 0:
+        span = (ts[-1] - ts[0]) if len(ts) > 1 else 0.0
+        fps = (len(ts) - 1) / span if span > 0 else 0.0
+    med = float(statistics.median(ys))
+    threshold = fraction * med
+    cap_frames = int(cap_s * fps) if fps > 0 else len(ys)
+    frames = 0
+    capped = False
+    for i, y in enumerate(ys):
+        if y >= threshold:
+            break
+        frames += 1
+        if fps > 0 and frames >= cap_frames:
+            capped = bool(i + 1 < len(ys) and ys[i + 1] < threshold)
+            break
+    return {"opening_stall_frames": int(frames),
+            "recommended_head_trim_s": (round(frames / fps, 3)
+                                        if fps > 0 else 0.0),
+            "opening_stall_threshold": round(threshold, 3),
+            "opening_stall_median": round(med, 3),
+            "opening_stall_capped": capped}
+
+
 def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
                   include_curve: bool = True,
                   end_stall_ratio: float = END_STALL_RATIO,
@@ -348,7 +392,9 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
                   peak_factor: float = PEAK_FACTOR,
                   peak_count_min: int = PEAK_COUNT_MIN,
                   overall_static_min: float = OVERALL_STATIC_MIN,
-                  scene_cut_count: int | None = None) -> dict:
+                  scene_cut_count: int | None = None,
+                  opening_stall_fraction: float = OPENING_STALL_FRACTION,
+                  opening_stall_cap_s: float = OPENING_STALL_CAP_S) -> dict:
     """Measure one motion curve (ts, YAVG values) -> motion metrics dict.
 
     Mirrors ``measure_motion.py analyse()``: opening [0, 0.8 s), middle
@@ -411,6 +457,12 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
     overall_too_static = bool(overall_too_static_raw
                               and not overall_too_static_suppressed)
 
+    # --- opening_stall: leading low-motion warmup -> hard-cut head trim ---
+    stall = detect_opening_stall(ts, ys, fps=fps,
+                                 fraction=opening_stall_fraction,
+                                 cap_s=opening_stall_cap_s)
+    opening_stall = stall["opening_stall_frames"] >= OPENING_STALL_MIN_FRAMES
+
     flags: list[str] = []
     if opening_weak:
         flags.append("opening_weak")
@@ -424,6 +476,8 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
         flags.append("overall_too_static")
     if pulldown:
         flags.append("pulldown")
+    if opening_stall:
+        flags.append("opening_stall")
 
     out: dict = {
         "ok": True,
@@ -457,6 +511,12 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
         "cut_spike_count": cut_spike_count,
         "scene_cut_count": (int(effective_cut_count)
                             if scene_cut_count is not None else None),
+        "opening_stall": opening_stall,
+        "opening_stall_frames": stall["opening_stall_frames"],
+        "recommended_head_trim_s": stall["recommended_head_trim_s"],
+        "opening_stall_threshold": stall["opening_stall_threshold"],
+        "opening_stall_median": stall["opening_stall_median"],
+        "opening_stall_capped": stall["opening_stall_capped"],
         "short_clip": bool(short_clip),
         "flags": flags,
         "thresholds": {
@@ -467,6 +527,8 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
             "peak_factor": peak_factor,
             "peak_count_min": peak_count_min,
             "overall_static_min": overall_static_min,
+            "opening_stall_fraction": opening_stall_fraction,
+            "opening_stall_cap_s": opening_stall_cap_s,
         },
     }
     if include_curve:
@@ -1096,6 +1158,10 @@ def _thresholds(opts: dict) -> dict:
         "peak_count_min": int(opts.get("peak_count_min", PEAK_COUNT_MIN)),
         "overall_static_min": float(opts.get("overall_static_min",
                                              OVERALL_STATIC_MIN)),
+        "opening_stall_fraction": float(opts.get("opening_stall_fraction",
+                                                OPENING_STALL_FRACTION)),
+        "opening_stall_cap_s": float(opts.get("opening_stall_cap_s",
+                                           OPENING_STALL_CAP_S)),
     }
     if opts.get("scene_cut_count") is not None:
         th["scene_cut_count"] = opts.get("scene_cut_count")
@@ -1259,6 +1325,19 @@ def _report(base: dict, thresholds: dict, p: Path, opts: dict, info: dict,
             "detail": ("alternating frame intervals (2:3 pulldown) — real "
                        f"fps {core['fps']:g} over {fps_info.get('packets', 0)}"
                        " packets"),
+        })
+    if core.get("opening_stall"):
+        advisories.append({
+            "code": "opening_stall",
+            "detail": (f"first {core['opening_stall_frames']} frame(s) "
+                       f"(~{core['recommended_head_trim_s']:.2f} s) are low-motion "
+                       f"warmup (< {thresholds['opening_stall_fraction']:.0%} of "
+                       "median frame motion) — hard-cut "
+                       "recommended_head_trim_s from the head so the shot opens "
+                       "mid-motion instead of dragging or fast-forwarding it"),
+            "value": core["recommended_head_trim_s"],
+            "frames": core["opening_stall_frames"],
+            "threshold_s": thresholds["opening_stall_cap_s"],
         })
     if foot.get("detected"):
         advisories.append({

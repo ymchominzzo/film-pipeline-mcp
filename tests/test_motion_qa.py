@@ -164,7 +164,12 @@ class TestAnalyseCurve(unittest.TestCase):
         self.assertFalse(r["low_motion_dead_zone"])
         self.assertTrue(r["few_motion_peaks"])
         self.assertEqual(r["peak_count"], 0)
-        self.assertEqual(sorted(r["flags"]), ["few_motion_peaks", "opening_weak"])
+        self.assertEqual(sorted(r["flags"]),
+                         ["few_motion_peaks", "opening_stall", "opening_weak"])
+        # the 0.8 s low-motion warmup is flagged for a hard-cut head trim
+        self.assertTrue(r["opening_stall"])
+        self.assertEqual(r["opening_stall_frames"], 20)
+        self.assertAlmostEqual(r["recommended_head_trim_s"], 0.833, places=3)
 
     def test_constant_motion_only_few_peaks(self):
         ts, ys = _curve(6.0, 24.0, lambda t: 20.0)
@@ -321,6 +326,66 @@ class TestOverallStaticSuppression(unittest.TestCase):
         self.assertLess(r["peak_count"], 2)
         self.assertFalse(r["overall_too_static_suppressed"])
         self.assertTrue(r["overall_too_static"])
+
+
+class TestOpeningStall(unittest.TestCase):
+    """opening_stall_frames / recommended_head_trim_s — hard-cut the I2V warmup lead."""
+
+    def test_low_motion_warmup_frames_and_trim_seconds(self):
+        ts, ys = _curve(4.0, 24.0, lambda t: 2.0 if t < 0.5 else 20.0)
+        r = M.detect_opening_stall(ts, ys, fps=24.0)
+        self.assertEqual(r["opening_stall_frames"], 12)
+        self.assertAlmostEqual(r["recommended_head_trim_s"], 0.5, places=3)
+        self.assertFalse(r["opening_stall_capped"])
+        self.assertAlmostEqual(r["opening_stall_threshold"],
+                               M.OPENING_STALL_FRACTION * 20.0, places=3)
+        out = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertTrue(out["opening_stall"])
+        self.assertIn("opening_stall", out["flags"])
+        self.assertEqual(out["opening_stall_frames"], 12)
+        self.assertAlmostEqual(out["recommended_head_trim_s"], 0.5, places=3)
+
+    def test_already_active_clip_needs_no_trim(self):
+        ts, ys = _curve(4.0, 24.0, lambda t: 20.0)
+        r = M.detect_opening_stall(ts, ys, fps=24.0)
+        self.assertEqual(r["opening_stall_frames"], 0)
+        self.assertEqual(r["recommended_head_trim_s"], 0.0)
+        out = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertFalse(out["opening_stall"])
+        self.assertEqual(out["recommended_head_trim_s"], 0.0)
+        self.assertNotIn("opening_stall", out["flags"])
+        # already moving at frame 1 (above threshold) -> 0 even with later calm
+        ts2, ys2 = _curve(4.0, 24.0, lambda t: 20.0 if t < 0.1 else 8.0)
+        r2 = M.detect_opening_stall(ts2, ys2, fps=24.0)
+        self.assertEqual(r2["opening_stall_frames"], 0)
+        self.assertEqual(r2["recommended_head_trim_s"], 0.0)
+
+    def test_warmup_trim_is_capped_at_1_5_s(self):
+        # 2 s low warmup then 3 s active (median = active motion 20)
+        ts, ys = _curve(5.0, 24.0, lambda t: 1.0 if t < 2.0 else 20.0)
+        r = M.detect_opening_stall(ts, ys, fps=24.0)
+        self.assertEqual(r["opening_stall_frames"], 36)  # cap 1.5 s * 24 fps
+        self.assertEqual(r["recommended_head_trim_s"], 1.5)
+        self.assertTrue(r["opening_stall_capped"])
+        # uniform all-still clip: no relative warmup (median == stall value)
+        # -> no head trim hint (overall_too_static / few_motion_peaks cover it)
+        ts3, ys3 = _curve(4.0, 24.0, lambda t: 1.0)
+        r3 = M.detect_opening_stall(ts3, ys3, fps=24.0)
+        self.assertEqual(r3["opening_stall_frames"], 0)
+        self.assertEqual(r3["recommended_head_trim_s"], 0.0)
+        self.assertFalse(r3["opening_stall_capped"])
+
+    def test_single_stray_low_frame_is_not_flagged(self):
+        ts, ys = _curve(4.0, 24.0, lambda t: 2.0 if t == 0.0 else 20.0)
+        out = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertEqual(out["opening_stall_frames"], 1)
+        self.assertFalse(out["opening_stall"])
+        self.assertNotIn("opening_stall", out["flags"])
+
+    def test_degenerate_inputs(self):
+        r = M.detect_opening_stall([], [])
+        self.assertEqual(r["opening_stall_frames"], 0)
+        self.assertEqual(r["recommended_head_trim_s"], 0.0)
 
 
 class TestParseCurveOutput(unittest.TestCase):
