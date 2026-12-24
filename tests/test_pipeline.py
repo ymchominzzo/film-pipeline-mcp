@@ -328,18 +328,33 @@ class TestLoader(unittest.TestCase):
 # skills_index / skill_get
 # =====================================================================
 
+def _disk_skill_counts() -> dict[str, int]:
+    """Ground-truth SKILL.md count per skill pack, read from the checkouts.
+
+    The index is built from these files, so assertions follow the skill
+    packs as they grow (e.g. danceskill 10 -> 16) instead of hard-coding a
+    stale total.
+    """
+    counts: dict[str, int] = {}
+    for pack, root in loader.skill_pack_dirs().items():
+        counts[pack] = sum(
+            1 for md in root.glob("*/SKILL.md")
+            if md.is_file() and not md.parent.name.startswith("."))
+    return counts
+
+
 class TestSkillsIndex(unittest.TestCase):
     def test_index_counts_and_entry_shape(self):
         idx = P.skills_index()
         self.assertEqual(idx["schema"], "skills-index/1")
-        self.assertEqual(idx["count"], 72)
-        expected = {"affectskill": 4, "characterskill": 4, "danceskill": 10,
-                    "directingskill": 14, "scenarioskill": 4,
-                    "swordskill": 32, "worldskill": 4}
+        expected = _disk_skill_counts()
+        total = sum(expected.values())
+        self.assertGreaterEqual(total, 1)
+        self.assertEqual(idx["count"], total)
         self.assertEqual({p: info["skill_count"]
                           for p, info in idx["packs"].items()}, expected)
         self.assertEqual(sum(info["skill_count"]
-                             for info in idx["packs"].values()), 72)
+                             for info in idx["packs"].values()), total)
         ids = set()
         with_headings = 0
         for entry in idx["skills"]:
@@ -354,8 +369,8 @@ class TestSkillsIndex(unittest.TestCase):
             self.assertNotIn("_file", entry)
             ids.add(entry["id"])
         # 3 short directingskill files are bullet lists without ## headings
-        self.assertGreaterEqual(with_headings, 54)
-        self.assertEqual(len(ids), 72)
+        self.assertGreaterEqual(with_headings, total - 3)
+        self.assertEqual(len(ids), total)
         self.assertIn("affectskill/facial-facs", ids)
         self.assertIn("swordskill/kendo", ids)
         self.assertIn("directingskill/timeline-spec", ids)
@@ -363,9 +378,11 @@ class TestSkillsIndex(unittest.TestCase):
         self.assertIn("directingskill/i2v-anchor", ids)
 
     def test_pack_filter_and_query(self):
+        disk = _disk_skill_counts()
         sword = P.skills_index(pack="swordskill")
-        self.assertEqual(sword["count"], 32)
-        self.assertEqual(sword["packs"]["swordskill"]["skill_count"], 32)
+        self.assertEqual(sword["count"], disk["swordskill"])
+        self.assertEqual(sword["packs"]["swordskill"]["skill_count"],
+                         disk["swordskill"])
         self.assertEqual(sword["packs"]["worldskill"]["skill_count"], 0)
         facs = P.skills_index(query="FACS")
         self.assertIn("affectskill/facial-facs",
@@ -2071,6 +2088,7 @@ class TestPostGenCheck(unittest.TestCase):
 class TestMcpServer(unittest.TestCase):
     def test_server_exposes_structured_tools_and_skill_resources(self):
         mcp = mcp_server.mcp
+        skill_total = sum(_disk_skill_counts().values())
 
         async def run():
             tools = await mcp.list_tools()
@@ -2099,7 +2117,7 @@ class TestMcpServer(unittest.TestCase):
 
             idx = await mcp.call_tool("skills_index", {})
             self.assertIsNotNone(idx.structured_content)
-            self.assertEqual(idx.structured_content["count"], 72)
+            self.assertEqual(idx.structured_content["count"], skill_total)
 
             got = await mcp.call_tool("skill_get", {
                 "skill_id": "affectskill/facial-facs",
@@ -2163,7 +2181,7 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(shot_bl.structured_content["stage_passed"]["blocking"])
 
             res = await mcp.read_resource("skill://index")
-            self.assertEqual(json.loads(res[0].content)["count"], 72)
+            self.assertEqual(json.loads(res[0].content)["count"], skill_total)
             doc = await mcp.read_resource("skill://swordskill/kendo")
             self.assertTrue(doc[0].content.startswith("# kendo"))
             self.assertEqual(doc[0].mime_type, "text/markdown")
