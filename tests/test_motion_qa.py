@@ -247,6 +247,82 @@ class TestAnalyseCurve(unittest.TestCase):
         self.assertEqual(r["reason"], "too_few_samples")
 
 
+class TestOverallStaticSuppression(unittest.TestCase):
+    """overall_too_static false-positive guard for continuous / low-cut I2V chains."""
+
+    def _continuous(self):
+        # 5 s @24fps: low overall (~8.3 < 14) with 4 smooth non-cut peaks (16)
+        def fn(t):
+            return 16.0 if (0.95 <= t <= 1.05 or 2.9 <= t <= 3.05) else 8.0
+        return _curve(5.0, 24.0, fn)
+
+    def test_continuous_shot_no_cut_jumps_suppressed(self):
+        ts, ys = self._continuous()
+        r = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertTrue(r["overall_too_static_raw"])
+        self.assertTrue(r["overall_too_static_suppressed"])
+        self.assertFalse(r["overall_too_static"])
+        self.assertEqual(r["overall_static_note"], "continuous_shot_no_cut_jumps")
+        self.assertEqual(r["cut_spike_count"], 0)
+        self.assertIsNone(r["scene_cut_count"])
+        self.assertGreaterEqual(r["peak_count"], 2)
+        self.assertFalse(r["end_stall"])
+        self.assertEqual(r["low_motion_span_s"], 0.0)
+        self.assertNotIn("overall_too_static", r["flags"])
+
+    def test_cut_spike_clip_stays_flagged(self):
+        # 4 discrete hard-cut spikes (like the v2 T2V 15 s baseline) -> stays flagged
+        spikes = {1.0, 2.0, 3.0, 4.0}
+        ts, ys = _curve(5.0, 24.0,
+                        lambda t: 45.0 if round(t, 3) in spikes else 10.0)
+        r = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertGreaterEqual(r["cut_spike_count"], 4)
+        self.assertTrue(r["overall_too_static_raw"])
+        self.assertFalse(r["overall_too_static_suppressed"])
+        self.assertTrue(r["overall_too_static"])
+        self.assertIsNone(r["overall_static_note"])
+        self.assertIn("overall_too_static", r["flags"])
+
+    def test_end_stall_or_low_span_blocks_suppression(self):
+        # no cut spikes, low overall, but ending stalls -> still flagged
+        def fn(t):
+            if 0.95 <= t <= 1.05 or 1.9 <= t <= 2.05:
+                return 16.0
+            return 1.0 if t >= 3.0 else 8.0
+        ts, ys = _curve(5.0, 24.0, fn)
+        r = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertEqual(r["cut_spike_count"], 0)
+        self.assertTrue(r["end_stall"])
+        self.assertGreater(r["low_motion_span_s"], 0.0)
+        self.assertFalse(r["overall_too_static_suppressed"])
+        self.assertTrue(r["overall_too_static"])
+
+    def test_scene_cut_count_option_overrides_curve_estimate(self):
+        ts, ys = self._continuous()
+        r = M.analyse_curve(ts, ys, fps=24.0, include_curve=False,
+                            scene_cut_count=3)
+        self.assertEqual(r["scene_cut_count"], 3)
+        self.assertTrue(r["overall_too_static"])
+        self.assertFalse(r["overall_too_static_suppressed"])
+        spikes = {1.0, 2.0, 3.0, 4.0}
+        ts2, ys2 = _curve(5.0, 24.0,
+                          lambda t: 45.0 if round(t, 3) in spikes else 10.0)
+        r2 = M.analyse_curve(ts2, ys2, fps=24.0, include_curve=False,
+                             scene_cut_count=0)
+        self.assertEqual(r2["scene_cut_count"], 0)
+        self.assertTrue(r2["overall_too_static_suppressed"])
+        self.assertEqual(r2["overall_static_note"],
+                         "continuous_shot_no_cut_jumps")
+
+    def test_few_peaks_still_flagged(self):
+        # constant low motion (<2 peaks) is still genuinely static
+        ts, ys = _curve(6.0, 24.0, lambda t: 10.0)
+        r = M.analyse_curve(ts, ys, fps=24.0, include_curve=False)
+        self.assertLess(r["peak_count"], 2)
+        self.assertFalse(r["overall_too_static_suppressed"])
+        self.assertTrue(r["overall_too_static"])
+
+
 class TestParseCurveOutput(unittest.TestCase):
     def test_parses_frame_and_yavg_pairs(self):
         text = (
@@ -281,17 +357,23 @@ class TestSeamPure(unittest.TestCase):
         dead = M.analyse_seam_window(base + [1.0] + tail, 20)
         self.assertEqual(dead["verdict"], "dead")
         self.assertTrue(dead["dead_seam"])
-        self.assertEqual(dead["flags"], ["dead_seam"])
+        # boundary diff < 0.85 x B's own first transitions -> duplicated head frame
+        self.assertTrue(dead["duplicate_head_frame"])
+        self.assertEqual(dead["recommended_drop_frames"], 1)
+        self.assertEqual(dead["flags"], ["dead_seam", "duplicate_head_frame"])
         self.assertAlmostEqual(dead["ratio"], 0.25, places=3)
         weak = M.analyse_seam_window(base + [2.4] + tail, 20)
         self.assertEqual(weak["verdict"], "weak")
         self.assertTrue(weak["weak_seam"])
         self.assertFalse(weak["dead_seam"])
-        self.assertEqual(weak["flags"], ["weak_seam"])
+        self.assertTrue(weak["duplicate_head_frame"])
+        self.assertEqual(weak["flags"], ["weak_seam", "duplicate_head_frame"])
         ok = M.analyse_seam_window(base + [4.0] + tail, 20)
         self.assertEqual(ok["verdict"], "pass")
         self.assertFalse(ok["dead_seam"])
         self.assertFalse(ok["weak_seam"])
+        self.assertFalse(ok["duplicate_head_frame"])
+        self.assertEqual(ok["recommended_drop_frames"], 0)
         self.assertEqual(ok["flags"], [])
 
     def test_window_excludes_seam_and_clamps_edges(self):
@@ -319,6 +401,24 @@ class TestSeamPure(unittest.TestCase):
         self.assertEqual(r["verdict"], "undefined")
         self.assertFalse(r["dead_seam"])
         self.assertEqual(r["reason"], "no_surrounding_motion")
+
+    def test_detect_duplicate_head_false_when_b_head_matches_seam(self):
+        # seam sits at/above B's own first transitions -> continuous motion, no dup
+        ys = [5.0] * 10 + [8.0] + [8.5, 9.0, 8.0, 8.2, 8.4, 7.9, 8.1, 8.3] + [8.0] * 10
+        r = M.detect_duplicate_head(ys, 10)
+        self.assertFalse(r["duplicate_head_frame"])
+        self.assertEqual(r["recommended_drop_frames"], 0)
+        # a real dip below B's head motion -> duplicate head frame, drop 1
+        ys2 = [5.0] * 10 + [2.0] + [8.5, 9.0, 8.0, 8.2, 8.4, 7.9, 8.1, 8.3] + [8.0] * 10
+        r2 = M.detect_duplicate_head(ys2, 10)
+        self.assertTrue(r2["duplicate_head_frame"])
+        self.assertEqual(r2["recommended_drop_frames"], 1)
+        self.assertLess(r2["evidence"]["seam_to_b_head_ratio"],
+                        M.DUPLICATE_HEAD_VS_B_FACTOR)
+        # degenerate inputs never crash / never recommend dropping
+        self.assertFalse(M.detect_duplicate_head([], 0)["duplicate_head_frame"])
+        self.assertEqual(M.detect_duplicate_head([1.0] * 5, 99)
+                         ["recommended_drop_frames"], 0)
 
 
 class TestLaplacianVariancesPure(unittest.TestCase):
@@ -620,10 +720,14 @@ class TestSyntheticMotionQA(unittest.TestCase):
         self.assertEqual(dead["verdict"], "dead")
         self.assertTrue(dead["dead_seam"])
         self.assertFalse(dead["passed"])
-        self.assertEqual(dead["flags"], ["dead_seam"])
+        # B_dead starts on A's last frame -> duplicated head frame detected
+        self.assertTrue(dead["duplicate_head_frame"])
+        self.assertEqual(dead["recommended_drop_frames"], 1)
+        self.assertEqual(dead["flags"], ["dead_seam", "duplicate_head_frame"])
         self.assertLess(dead["ratio"], M.SEAM_DEAD_RATIO)
         self.assertAlmostEqual(dead["seam_time_s"], 1.0, delta=0.05)
         self.assertIn("fix", dead)
+        self.assertIn("recommended_drop_frames=1", dead["fix"])
 
         ok = M.check_seam(self.clips["A"], self.clips["B_pass"])
         self.assertTrue(ok["ok"])
@@ -631,6 +735,8 @@ class TestSyntheticMotionQA(unittest.TestCase):
         self.assertFalse(ok["dead_seam"])
         self.assertTrue(ok["passed"])
         self.assertGreaterEqual(ok["ratio"], M.SEAM_WEAK_RATIO)
+        self.assertFalse(ok["duplicate_head_frame"])
+        self.assertEqual(ok["recommended_drop_frames"], 0)
         self.assertEqual(ok["flags"], [])
 
         weak = M.check_seam(self.clips["A"], self.clips["B_pass"],
@@ -638,8 +744,24 @@ class TestSyntheticMotionQA(unittest.TestCase):
         self.assertEqual(weak["verdict"], "weak")
         self.assertTrue(weak["weak_seam"])
         self.assertTrue(weak["passed"])
+        # continuous motion (seam ~ B head motion) -> not a duplicated head
+        self.assertFalse(weak["duplicate_head_frame"])
+        self.assertEqual(weak["recommended_drop_frames"], 0)
         self.assertEqual(weak["flags"], ["weak_seam"])
         json.dumps(ok)
+
+    def test_seam_duplicate_head_drop_one_frame_fixes_weak_seam(self):
+        # weak-but-not-dead duplicate: A's last frame repeats as B's first
+        # frame, so B_dead (dup kept) is dead/dup while B_pass (dup dropped)
+        # passes with recommended_drop_frames == 0
+        dup = M.check_seam(self.clips["A"], self.clips["B_dead"])
+        clean = M.check_seam(self.clips["A"], self.clips["B_pass"])
+        self.assertTrue(dup["duplicate_head_frame"])
+        self.assertEqual(dup["recommended_drop_frames"], 1)
+        self.assertFalse(clean["duplicate_head_frame"])
+        self.assertEqual(clean["recommended_drop_frames"], 0)
+        self.assertGreater(clean["ratio"], dup["ratio"])
+        self.assertIsInstance(dup["duplicate_head_evidence"], dict)
 
     def test_seam_error_paths(self):
         missing = M.check_seam("/nonexistent/a.mp4", self.clips["B_pass"])

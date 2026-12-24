@@ -1401,6 +1401,11 @@ def audit_video(path, platform: str = "tiktok", options: dict | None = None,
                 "flash_spans_frames": [list(f) for f in flashes[:6]],
                 "frame_count": n_frames,
             }
+            if want_motion:
+                # motion_qa overall_too_static suppression reads the real cut
+                # count: a continuous / low-cut shot has no cut jumps to lift
+                # the frame-diff average (2026-12-25)
+                mq_opts["scene_cut_count"] = int(len(vis))
             if flashes:
                 emit("video_flash_cut",
                      f"{len(flashes)} picture(s) held under {flash_limit} frames "

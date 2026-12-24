@@ -63,11 +63,13 @@ and returns a structured ``clip-gate/1`` verdict:
    wounds/dust/tears/wetness/drawn-bloodied blade) or
    ``intentional_transform`` (intended transformation/awakening/costume
    swap); unplanned appearance/prop drift is forbidden.
-14. ``action_speed_too_slow`` — **#0.5 ACTION_SPEED_FLOOR**: for a combat /
-   action clip, ``playback_speed_x`` / ``speed_multiplier`` is missing or
-   below 1.5 — the AI 1.0× baseline reads like intentional slow motion.
-   Default 1.5–2.5×, peak 3.0× on bursts/whips/strikes + core trim; 1.0× or
-   slower only when ``intentional_slowmo: true``.
+14. ``action_speed_too_slow`` — **#0.5 ACTION_SPEED_NATURAL**: natural
+   generative playback is **1.0–1.35× (default 1.25–1.30×)**.  A declared
+   ``playback_speed_x`` below 1.0 reads like slow motion unless
+   ``intentional_slowmo: true`` (no declared speed = natural 1.0×, not
+   flagged).  Achievement of speed/punch comes from core trimming (cut dead
+   lead/tail), tight cut timing, impact hitstop/shake, whip transitions and
+   diegetic audio transients — not from speeding every layer up.
 15. ``vfx_unbound_surface`` — **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING
    (No Wallpaper · No Stamp)**: prompt/card mentions residual surface VFX
    (blood, bloody, gore, blood-soaked, splatter, 피, 혈흔, 피투성이, 그을음,
@@ -78,6 +80,29 @@ and returns a structured ``clip-gate/1`` verdict:
    real 3D surfaces (not a 2D wallpaper on the lens), propagate contact
    point → arc → spread/soak (not stamped on), and mood-only
    bloody/gore wording needs cause → surface → propagation.
+16. ``global_fast_forward_excessive`` — **#0.5 ACTION_SPEED_NATURAL**: a
+   declared ``playback_speed_x`` above 1.35× — uniform ``setpts`` speeds up
+   rain, cloth, background and all characters together (global
+   fast-forward, not perceived action speed).  Allowed only when marked
+   ``intentional_fast_forward: true`` or ``speed_ramp_effect: true``.
+17. ``speed_jump_cliff`` — adjacent-cut speed continuity: the speed delta
+   from the previous cut (``prev_playback_speed_x`` or the previous card in
+   ``check_clip_cards``) must stay ≤ 0.25× unless ramped/eased
+   (``speed_ramp_effect``) or marked ``intentional_speed_contrast: true``.
+   Prevents ``1.5× → 2.43×`` speed cliffs.
+18. ``prop_deform_without_contact`` — rigid-prop causality: a prompt that
+   asks a rigid prop (metal shutter, concrete wall, glass, door, steel …)
+   to dent/bend/buckle/ripple/wobble without any physical contact word
+   (hit/slam/strike/impact/collide or Korean 충돌/격돌/부딪/타격/맞아).
+   Rigid props react only through ``contact event → local dent/scar``,
+   never pre-contact ripple or whole-sheet cloth-like buckling.
+19. ``negative_vfx_trigger`` — positive-only material constraint: negative
+   effect phrases (``no burst``, ``no shockwave``, ``no energy``, ``no
+   splash``, ``no anime``, ``no vfx``, ``no magic``, 버스트 없, 충격파 없,
+   효과 없, 이펙트 없) tend to trigger the unwanted AI splash/burst VFX.
+   Carries a structured ``rewrite_hint`` proposing a positive-only
+   second-pass prompt phrasing (describe only the grounded physical
+   aftermath) so callers can rewrite before a 2nd generation.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -113,8 +138,9 @@ Input card keys (aliases accepted where noted)::
     entity_lock (world_anchor | anchor_frame | prev_end_frame),
     appearance_prop_flow ({mode: cumulative_damage|intentional_transform}),
     playback_speed_x (speed_multiplier), intentional_slowmo,
-    vfx_surface_binding (surface_anchor | surface_binding),
-    overrides (waivers), checks
+    intentional_fast_forward (speed_ramp_effect), prev_playback_speed_x,
+    intentional_speed_contrast, vfx_surface_binding (surface_anchor |
+    surface_binding), overrides (waivers), checks
 
 Result (``clip-gate/1``)::
 
@@ -164,7 +190,9 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "i2v_still_redescription", "excessive_vfx_in_midfight",
                 "missing_aftermath_or_payoff", "missing_reaction_anchor",
                 "entity_lock_missing", "action_speed_too_slow",
-                "vfx_unbound_surface")
+                "vfx_unbound_surface", "global_fast_forward_excessive",
+                "speed_jump_cliff", "prop_deform_without_contact",
+                "negative_vfx_trigger")
 CHECK_NAMES = _CHECK_NAMES
 
 # rule -> (check name, default severity, fix line)
@@ -256,10 +284,42 @@ RULES: dict[str, tuple[str, str, str]] = {
     ),
     "clip_action_speed_too_slow": (
         "action_speed_too_slow", "warning",
-        "#0.5 ACTION_SPEED_FLOOR: AI 1.0× baseline reads like slow motion — "
-        "set playback_speed_x (or speed_multiplier) to 1.5–2.5× (peak 3.0× "
-        "on bursts/whips/strikes) + core trim, or intentional_slowmo: true "
-        "for a deliberate slow-motion beat",
+        "#0.5 ACTION_SPEED_NATURAL: natural generative playback is 1.0–1.35× "
+        "(default 1.25–1.30×) — below 1.0× reads like slow motion; set "
+        "playback_speed_x to 1.25–1.30× or intentional_slowmo: true for a "
+        "deliberate slow-motion beat; get punch from core trim, cut timing, "
+        "hitstop/shake, whip transitions and diegetic audio transients",
+    ),
+    "clip_global_fast_forward_excessive": (
+        "global_fast_forward_excessive", "warning",
+        "#0.5 ACTION_SPEED_NATURAL: >1.35× is global fast-forward — uniform "
+        "setpts speeds up rain, cloth, background and all characters "
+        "together. Keep 1.0–1.35× (default 1.25–1.30×) and get speed from "
+        "core trimming, tight cut timing, impact hitstop/shake, whip "
+        "transitions and diegetic audio transients — or mark "
+        "intentional_fast_forward: true / speed_ramp_effect: true",
+    ),
+    "clip_speed_jump_cliff": (
+        "speed_jump_cliff", "warning",
+        "#0.5 adjacent-cut speed continuity: keep consecutive cuts within "
+        "0.25× (ease/ramp with speed_ramp_effect, or mark "
+        "intentional_speed_contrast: true) — a sudden 1.5× → 2.43× cliff "
+        "reads as a speed jump",
+    ),
+    "clip_prop_deform_without_contact": (
+        "prop_deform_without_contact", "warning",
+        "rigid-prop causality: a metal shutter, concrete wall, glass or door "
+        "must not wobble/deform like cloth or react before physical contact — "
+        "write the contact event first (slam/hit/strike/impact/collide or "
+        "충돌/격돌/부딪/타격/맞아) and then a local dent/scar at that point",
+    ),
+    "clip_negative_vfx_trigger": (
+        "negative_vfx_trigger", "warning",
+        "positive-only material constraint: drop the negative effect wording "
+        "and describe ONLY the grounded physical aftermath positively for the "
+        "2nd-pass prompt (e.g. 'bare practical camera footage; faint dust, "
+        "rain spray, and localized metallic dent only') — naming unwanted "
+        "effects ('no burst') can trigger them",
     ),
     "clip_vfx_unbound_surface": (
         "vfx_unbound_surface", "warning",
@@ -1558,7 +1618,23 @@ _SPEED_KEYS = ("playback_speed_x", "speed_multiplier", "playback_speed",
                "playback_speed_multiplier", "action_speed", "speed_x")
 _INTENTIONAL_SLOWMO_KEYS = ("intentional_slowmo", "intentional_slow_motion",
                             "intentional_slow_mo", "slowmo_intentional")
-_ACTION_SPEED_MIN = 1.5
+_INTENTIONAL_FAST_FORWARD_KEYS = (
+    "intentional_fast_forward", "fast_forward_intentional",
+    "intentional_fastforward", "fast_forward_intended")
+_SPEED_RAMP_KEYS = ("speed_ramp_effect", "speed_ramp", "ramp_effect",
+                    "speed_ease", "eased_speed")
+_INTENTIONAL_SPEED_CONTRAST_KEYS = (
+    "intentional_speed_contrast", "speed_contrast_intentional",
+    "intentional_speed_jump")
+_PREV_SPEED_KEYS = ("prev_playback_speed_x", "prev_speed_multiplier",
+                    "prev_speed_x", "prev_action_speed",
+                    "previous_playback_speed_x")
+# #0.5 ACTION_SPEED_NATURAL (2026-12-25): natural generative playback is
+# 1.0–1.35× (default 1.25–1.30×); >1.35× = global fast-forward, delta >0.25× =
+# adjacent-cut speed cliff.
+_ACTION_SPEED_MIN = 1.0
+_ACTION_SPEED_NATURAL_MAX = 1.35
+_ACTION_SPEED_MAX_DELTA = 0.25
 
 
 def _present_value(card: dict, keys):
@@ -1665,6 +1741,11 @@ def _check_entity_lock_missing(card: dict, opts: dict):
 
 
 def _check_action_speed_too_slow(card: dict, text_keys, opts: dict):
+    """#0.5 ACTION_SPEED_NATURAL: flags a declared speed below 1.0× (unless slowmo).
+
+    No declared speed is natural 1.0× — not flagged (the old 1.5× floor that
+    pushed H-1 into 2.4× global fast-forward is gone).
+    """
     if not _is_action_card(card, text_keys):
         return None  # skipped: not a combat/action clip
     if any(_truthy(card.get(key)) for key in _INTENTIONAL_SLOWMO_KEYS):
@@ -1675,24 +1756,93 @@ def _check_action_speed_too_slow(card: dict, text_keys, opts: dict):
         floor = float(opts.get("min_action_speed", _ACTION_SPEED_MIN))
     except (TypeError, ValueError):
         floor = _ACTION_SPEED_MIN
-    if speed is not None and speed >= floor:
+    if speed is None or speed >= floor:
         return []
-    if speed is None:
-        detail = ("combat/action clip has no playback_speed_x (or "
-                  "speed_multiplier) — the AI 1.0× baseline reads like "
-                  "intentional slow motion; set 1.5–2.5× (peak 3.0×) + core "
-                  "trim, or intentional_slowmo: true for a deliberate "
-                  "slow-motion beat")
-        extra: dict = {"speed_missing": True}
-    else:
-        detail = (f"combat/action clip playback speed {speed:g}× reads like "
-                  "slow motion — below the 1.5× action speed floor; set "
-                  "1.5–2.5× (peak 3.0×) + core trim, or intentional_slowmo: "
-                  "true for a deliberate slow-motion beat")
-        extra = {"playback_speed_x": speed, "min_speed": floor}
+    detail = (f"combat/action clip playback speed {speed:g}× is below the "
+              f"{floor:g}× natural generative floor — natural generative "
+              "playback is 1.0–1.35× (default 1.25–1.30×); below 1.0× reads "
+              "like slow motion — set 1.25–1.30× or intentional_slowmo: true "
+              "for a deliberate slow-motion beat")
+    extra: dict = {"playback_speed_x": speed, "min_speed": floor}
     if speed_key is not None:
         extra["speed_key"] = speed_key
     return [{"rule": "clip_action_speed_too_slow", "detail": detail, **extra}]
+
+
+def _check_global_fast_forward_excessive(card: dict, opts: dict):
+    """#0.5: a declared playback speed above 1.35× = global fast-forward."""
+    speed_key, speed_val = _present_value(card, _SPEED_KEYS)
+    speed = _as_number(speed_val)
+    if speed is None:
+        return None  # skipped: no playback speed declared
+    try:
+        above = float(opts.get("max_natural_speed", _ACTION_SPEED_NATURAL_MAX))
+    except (TypeError, ValueError):
+        above = _ACTION_SPEED_NATURAL_MAX
+    if speed <= above + 1e-9:
+        return []
+    if any(_truthy(card.get(key)) for key in
+           _INTENTIONAL_FAST_FORWARD_KEYS + _SPEED_RAMP_KEYS):
+        return []  # explicitly marked fast-forward / speed-ramp effect
+    return [{
+        "rule": "clip_global_fast_forward_excessive",
+        "detail": (f"playback_speed_x={speed:g}× exceeds {above:g}× — uniform "
+                   "setpts speeds up rain, cloth, background and all "
+                   "characters together (global fast-forward, not perceived "
+                   "action speed). Natural generative playback is 1.0–1.35× "
+                   "(default 1.25–1.30×); get punch from core trimming, tight "
+                   "cut timing, impact hitstop/shake, whip transitions and "
+                   "diegetic audio transients — or mark "
+                   "intentional_fast_forward: true / speed_ramp_effect: true"),
+        "playback_speed_x": speed,
+        "recommended_max": above,
+        **({} if speed_key is None else {"speed_key": speed_key}),
+    }]
+
+
+def _prev_speed_from(card: dict, opts: dict):
+    """Adjacent-cut previous speed: card prev_* fields or options prev_speed_x."""
+    key, val = _present_value(card, _PREV_SPEED_KEYS)
+    if val is None and opts.get("prev_speed_x") is not None:
+        key, val = "prev_speed_x", opts.get("prev_speed_x")
+    return key, _as_number(val)
+
+
+def _check_speed_jump_cliff(card: dict, opts: dict):
+    """#0.5 adjacent-cut continuity: |speed − prev speed| > 0.25× is a cliff."""
+    speed_key, speed_val = _present_value(card, _SPEED_KEYS)
+    speed = _as_number(speed_val)
+    prev_key, prev = _prev_speed_from(card, opts)
+    if speed is None or prev is None:
+        return None  # skipped: no adjacent speed pair
+    try:
+        max_delta = float(opts.get("max_speed_delta", _ACTION_SPEED_MAX_DELTA))
+    except (TypeError, ValueError):
+        max_delta = _ACTION_SPEED_MAX_DELTA
+    delta = abs(speed - prev)
+    if delta <= max_delta + 1e-9:
+        return []
+    if any(_truthy(card.get(key)) for key in
+           _SPEED_RAMP_KEYS + _INTENTIONAL_SPEED_CONTRAST_KEYS) \
+            or _truthy(opts.get("prev_speed_ramp_effect")) \
+            or _truthy(card.get("prev_speed_ramp_effect")) \
+            or _truthy(card.get("prev_intentional_speed_contrast")):
+        return []  # ramped/eased or intentional contrast
+    return [{
+        "rule": "clip_speed_jump_cliff",
+        "detail": (f"speed delta {delta:.2f}× from the previous cut ({prev:g}×) "
+                   f"to {speed:g}× exceeds the {max_delta:g}× adjacent-cut "
+                   "continuity limit — a sudden 1.5× → 2.43× cliff reads as a "
+                   "speed jump; keep consecutive cuts within 0.25× (ease/ramp "
+                   "it with speed_ramp_effect, or mark "
+                   "intentional_speed_contrast: true)"),
+        "prev_speed_x": prev,
+        "speed_x": speed,
+        "delta_x": round(delta, 4),
+        "max_delta_x": max_delta,
+        **({} if speed_key is None else {"speed_key": speed_key}),
+        **({} if prev_key is None else {"prev_speed_key": prev_key}),
+    }]
 
 
 # ---------------------------------------------------------------------
@@ -1794,6 +1944,127 @@ def _check_vfx_unbound_surface(card: dict, text_keys, opts: dict):
 
 
 # ---------------------------------------------------------------------
+# Rigid-prop causality (prop_deform_without_contact) + positive-only
+# VFX suppression (negative_vfx_trigger) — 2026-12-25
+# ---------------------------------------------------------------------
+_RIGID_PROP_TERMS = (
+    "metal shutter", "steel shutter", "shutter", "steel door", "metal door",
+    "iron gate", "iron door", "concrete wall", "concrete", "stone wall",
+    "brick wall", "wall", "glass door", "glass window", "glass", "window",
+    "door", "steel beam", "steel panel", "metal panel", "rebar", "pipe",
+    "metal pipe", "railing", "guardrail", "locker", "steel",
+    "셔터", "철문", "철제", "철망", "콘크리트", "벽면", "담벼락", "벽돌",
+    "유리문", "유리창", "유리", "창문", "문짝", "철판", "배관", "파이프",
+    "난간",
+)
+_RIGID_DEFORM_TERMS = (
+    "dent", "dents", "dented", "denting", "buckle", "buckles", "buckled",
+    "buckling", "bend", "bends", "bending", "bent", "warp", "warps",
+    "warped", "warping", "crumple", "crumples", "crumpled", "crumpling",
+    "bow", "bows", "bowed", "bowing", "wobble", "wobbles", "wobbling",
+    "ripple", "ripples", "rippling", "deform", "deforms", "deformed",
+    "deformation", "shudder", "shudders", "shuddering", "flex", "flexes",
+    "flexing", "cave in", "caves in", "caved in", "collapse", "collapses",
+    "collapsed", "crack", "cracks", "cracked", "cracking", "shatter",
+    "shatters", "shattered", "shattering", "fold", "folds", "folded",
+    "folding", "breaks", "broken",
+    "찌그러", "휘어", "휘청", "출렁", "꺾", "구부러", "오그라", "함몰",
+    "균열", "갈라", "부서", "파손", "들썩", "흔들", "만곡", "찢어",
+)
+_RIGID_CONTACT_TERMS = tuple(DEFAULT_CONTACT_WORDS) + (
+    "hits", "hitting", "impacts", "strikes", "striking", "clashes",
+    "collisions", "blows", "kicks", "kicked", "kicking", "punches",
+    "punching", "slashes", "slashing", "shoves", "shoving", "thrusts",
+    "grabs", "bites",
+    "slam", "slams", "slammed", "slamming", "collide", "collides",
+    "collided", "crash", "crashes", "crashed", "smash", "smashes",
+    "smashed", "ram", "rams", "rammed", "bump", "bumps", "bumped",
+    "press", "pressed", "body check", "collides with",
+    "충돌", "격돌", "부딪", "타격", "맞아", "맞히", "강타", "충격",
+    "치여", "때려", "후려", "걷어", "밀려", "박혀", "찍혀", "들이받",
+)
+
+
+def _check_prop_deform_without_contact(card: dict, text_keys, opts: dict):
+    """Rigid-prop causality: a rigid prop must not deform without contact."""
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    if not prompt_texts:
+        return None  # skipped: no prompt text on the card
+    text = "\n".join(t for _k, t in prompt_texts)
+    props = _match_terms(text, _RIGID_PROP_TERMS)
+    if not props:
+        return []  # no rigid prop named
+    deform = _match_terms(text, _RIGID_DEFORM_TERMS)
+    if not deform:
+        return []  # prop is not asked to deform/wobble
+    contact = _match_terms(text, _RIGID_CONTACT_TERMS)
+    if contact:
+        return []  # physical contact is specified
+    return [{
+        "rule": "clip_prop_deform_without_contact",
+        "detail": (f"rigid prop ({', '.join(props)}) asked to deform "
+                   f"({', '.join(deform)}) with no physical contact word — "
+                   "rigid-body causality: a metal shutter, concrete wall, "
+                   "glass or door must NOT wobble/deform like cloth or react "
+                   "before actual contact. Write the contact event first "
+                   "(hit/slam/strike/impact/collide or 충돌/격돌/부딪/타격/맞아) "
+                   "and then a local dent/scar at that point"),
+        "prop_terms": props,
+        "deform_terms": deform,
+        "contact_terms": [],
+        "missing_contact": True,
+    }]
+
+
+_NEG_VFX_RE = re.compile(
+    r"\bno\s+(?:bursts?|shockwaves?|energy|splash(?:es)?|anime|vfx|magic|"
+    r"effects?|impact\s+bursts?|energy\s+bursts?)\b"
+    r"|(?:버스트\s*없|충격파\s*없|이펙트\s*없|효과\s*없)",
+    re.IGNORECASE)
+_POSITIVE_VFX_PHRASING = ("bare practical camera footage; faint dust, "
+                          "rain spray, and localized metallic dent only")
+
+
+def _check_negative_vfx_trigger(card: dict, text_keys, opts: dict):
+    """Positive-only material constraint: negative effect phrases trigger VFX."""
+    prompt_texts = _collect_prompt_text(card, text_keys)
+    if not prompt_texts:
+        return None  # skipped: no prompt text on the card
+    text = "\n".join(t for _k, t in prompt_texts)
+    matches: list[str] = []
+    seen: set[str] = set()
+    for m in _NEG_VFX_RE.finditer(text):
+        phrase = m.group(0).strip()
+        key = phrase.lower()
+        if key not in seen:
+            seen.add(key)
+            matches.append(phrase)
+    if not matches:
+        return []  # positive-only / clean phrasing
+    return [{
+        "rule": "clip_negative_vfx_trigger",
+        "detail": ("negative effect wording (" + ", ".join(matches) + ") "
+                   "tends to trigger unwanted AI impact burst/splash VFX — "
+                   "negative phrasing can fire the very effect it tries to "
+                   "suppress. Rewrite the 2nd-pass prompt positive-only: "
+                   "describe only the grounded physical aftermath "
+                   f"('{_POSITIVE_VFX_PHRASING}')"),
+        "matches": matches,
+        "rewrite_hint": {
+            "strategy": "positive_only_second_pass",
+            "drop_phrases": matches,
+            "positive_phrasing": _POSITIVE_VFX_PHRASING,
+            "instruction": (
+                "Remove the negative effect phrase(s) and describe ONLY the "
+                "grounded physical aftermath positively for the 2nd-pass "
+                "prompt — e.g. 'bare practical camera footage; faint dust, "
+                "rain spray, and localized metallic dent only'. Do not name "
+                "the unwanted effect."),
+        },
+    }]
+
+
+# ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
 
@@ -1861,6 +2132,13 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_entity_lock_missing(card, opts), "entity_lock_missing")
     emit(_check_action_speed_too_slow(card, text_keys, opts),
          "action_speed_too_slow")
+    emit(_check_global_fast_forward_excessive(card, opts),
+         "global_fast_forward_excessive")
+    emit(_check_speed_jump_cliff(card, opts), "speed_jump_cliff")
+    emit(_check_prop_deform_without_contact(card, text_keys, opts),
+         "prop_deform_without_contact")
+    emit(_check_negative_vfx_trigger(card, text_keys, opts),
+         "negative_vfx_trigger")
     emit(_check_vfx_unbound_surface(card, text_keys, opts),
          "vfx_unbound_surface")
 
@@ -1925,6 +2203,8 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
     end_by_id: dict[str, object] = {}
     prev_id = None
     prev_end = None
+    prev_speed = None
+    prev_ramped = False
     errors: list[dict] = []
     warnings: list[dict] = []
     overrides: list[dict] = []
@@ -1941,8 +2221,15 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
                 prev_ref = prev_end
         elif prev_id is not None:
             prev_ref = prev_end
+        card_opts = options
+        if prev_speed is not None \
+                and not any(card.get(k) is not None for k in _PREV_SPEED_KEYS):
+            card_opts = dict(options) if isinstance(options, dict) else {}
+            card_opts.setdefault("prev_speed_x", prev_speed)
+            if prev_ramped:
+                card_opts.setdefault("prev_speed_ramp_effect", True)
         res = check_clip_card(card, prev_end_frame_ref=prev_ref,
-                              options=options)
+                              options=card_opts)
         res["card_index"] = idx
         results.append(res)
         cid = card.get("clip_id")
@@ -1950,6 +2237,10 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
             end_by_id[str(cid)] = card.get("end_frame_ref") or card.get("end_frame")
         prev_id = cid
         prev_end = card.get("end_frame_ref") or card.get("end_frame")
+        _sk, _sv = _present_value(card, _SPEED_KEYS)
+        prev_speed = _as_number(_sv)
+        prev_ramped = any(_truthy(card.get(k)) for k in
+                         _SPEED_RAMP_KEYS + _INTENTIONAL_SPEED_CONTRAST_KEYS)
         for key, bucket in (("errors", errors), ("warnings", warnings),
                             ("overrides", overrides)):
             for item in res.get(key) or []:

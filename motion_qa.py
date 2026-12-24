@@ -97,6 +97,14 @@ LOW_MOTION_MAX_S = 0.80     # longest low-motion span > 0.8 s -> dead zone
 PEAK_FACTOR = 1.80          # motion peak = above 1.8x overall
 PEAK_COUNT_MIN = 4          # < 4 peaks -> advisory (action clips)
 OVERALL_STATIC_MIN = 14.0   # overall 24fps-equivalent < 14 -> too static
+# overall_too_static false-positive guard for continuous / low-cut I2V chains
+# (2026-12-25): a hard cut jumps the frame diff, so a no-cut chained shot has a
+# low overall value even while moving.  Suppressed only when ALL hold:
+#   no cut-like spikes, not end_stall, low_motion_span_s == 0.0, peak_count >= 2
+CUT_SPIKE_FACTOR = 2.5      # frame diff > 2.5x local median -> hard-cut-like spike
+CUT_SPIKE_WINDOW = 4        # +-4 frame neighbourhood for the local median
+STATIC_SUPPRESS_MIN_PEAKS = 2
+CONTINUOUS_STATIC_NOTE = "continuous_shot_no_cut_jumps"
 PULLDOWN_FRACTION = 0.15    # 2nd most common frame interval > 15 % -> pulldown
 MIN_MID_WINDOW_S = 0.50     # shorter middle window -> segment ratios undefined
 FRAME_TAIL_PAD_S = 1.0 / 24.0  # upstream tail pad (ts[-1] + 1/24)
@@ -113,6 +121,10 @@ FOOTPLANT_CENTRE_CROP = "iw*0.36:ih*0.52:iw*0.32:ih*0.36"
 SEAM_WINDOW_FRAMES = 8
 SEAM_DEAD_RATIO = 0.50
 SEAM_WEAK_RATIO = 0.70
+# duplicate_head_frame: clip B's first frame repeats clip A's last frame -> the
+# boundary diff dips below the weak-seam ratio AND below the first internal
+# transitions inside B; the fix is to drop 1 frame from the head of B.
+DUPLICATE_HEAD_VS_B_FACTOR = 0.85
 
 # Sharpness proxy (measure_sharpness.py)
 SHARPNESS_FPS = 2.0
@@ -304,6 +316,29 @@ def longest_low(ts, ys, thresh: float) -> dict:
     return {"span_s": best, "start_s": best_at}
 
 
+def _cut_spike_indices(ys, factor: float = CUT_SPIKE_FACTOR,
+                       window: int = CUT_SPIKE_WINDOW,
+                       peak_factor: float = PEAK_FACTOR) -> list[int]:
+    """Hard-cut-like frame-diff spikes: > factor x local median and > peak_factor x overall."""
+    n = len(ys)
+    if n < 3:
+        return []
+    overall = statistics.fmean(ys)
+    spikes: list[int] = []
+    for i, y in enumerate(ys):
+        lo = max(0, i - window)
+        hi = min(n, i + window + 1)
+        neigh = [ys[j] for j in range(lo, hi) if j != i]
+        if len(neigh) < 2:
+            continue
+        med = float(statistics.median(neigh))
+        if med <= 1e-9:
+            continue
+        if y > factor * med and y > overall * peak_factor:
+            spikes.append(i)
+    return spikes
+
+
 def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
                   include_curve: bool = True,
                   end_stall_ratio: float = END_STALL_RATIO,
@@ -312,7 +347,8 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
                   low_motion_fraction: float = LOW_MOTION_FRACTION,
                   peak_factor: float = PEAK_FACTOR,
                   peak_count_min: int = PEAK_COUNT_MIN,
-                  overall_static_min: float = OVERALL_STATIC_MIN) -> dict:
+                  overall_static_min: float = OVERALL_STATIC_MIN,
+                  scene_cut_count: int | None = None) -> dict:
     """Measure one motion curve (ts, YAVG values) -> motion metrics dict.
 
     Mirrors ``measure_motion.py analyse()``: opening [0, 0.8 s), middle
@@ -357,7 +393,23 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
     ending24 = normalise_to_24(ending, fps)
     peaks24 = int(round(peaks * (24.0 / fps))) if fps > 0 else peaks
     few_motion_peaks = peaks24 < peak_count_min
-    overall_too_static = overall24 < overall_static_min
+    # --- overall_too_static + continuous-shot suppression (2026-12-25) ----
+    cut_spikes = _cut_spike_indices(ys, peak_factor=peak_factor)
+    cut_spike_count = len(cut_spikes)
+    if scene_cut_count is not None:
+        try:
+            effective_cut_count = int(scene_cut_count)
+        except (TypeError, ValueError):
+            effective_cut_count = cut_spike_count
+    else:
+        effective_cut_count = cut_spike_count
+    overall_too_static_raw = overall24 < overall_static_min
+    overall_too_static_suppressed = bool(
+        overall_too_static_raw and effective_cut_count == 0
+        and not end_stall and low_span <= 0.0
+        and peaks24 >= STATIC_SUPPRESS_MIN_PEAKS)
+    overall_too_static = bool(overall_too_static_raw
+                              and not overall_too_static_suppressed)
 
     flags: list[str] = []
     if opening_weak:
@@ -398,6 +450,13 @@ def analyse_curve(ts, ys, *, fps: float | None = None, pulldown: bool = False,
         "peaks_raw": int(peaks),
         "few_motion_peaks": few_motion_peaks,
         "overall_too_static": overall_too_static,
+        "overall_too_static_raw": overall_too_static_raw,
+        "overall_too_static_suppressed": overall_too_static_suppressed,
+        "overall_static_note": (CONTINUOUS_STATIC_NOTE
+                                if overall_too_static_suppressed else None),
+        "cut_spike_count": cut_spike_count,
+        "scene_cut_count": (int(effective_cut_count)
+                            if scene_cut_count is not None else None),
         "short_clip": bool(short_clip),
         "flags": flags,
         "thresholds": {
@@ -816,12 +875,57 @@ def analyse_seam_window(ys, seam_idx: int,
         flags.append("dead_seam")
     elif verdict == "weak":
         flags.append("weak_seam")
+    dup = detect_duplicate_head(ys, seam_idx, window=window,
+                                weak_below=weak_below)
+    if dup["duplicate_head_frame"]:
+        flags.append("duplicate_head_frame")
     return {
         "ok": True, "seam_index": seam_idx, "seam_diff": round(val, 3),
         "neighbour_median": round(med, 3), "ratio": round(ratio, 4),
         "window": [lo, hi], "n_neighbours": len(neigh), "verdict": verdict,
         "dead_seam": verdict == "dead", "weak_seam": verdict == "weak",
+        "duplicate_head_frame": dup["duplicate_head_frame"],
+        "recommended_drop_frames": dup["recommended_drop_frames"],
+        "duplicate_head_evidence": dup["evidence"],
         "flags": flags,
+    }
+
+
+def detect_duplicate_head(ys, seam_idx: int,
+                          window: int = SEAM_WINDOW_FRAMES,
+                          weak_below: float = SEAM_WEAK_RATIO,
+                          factor: float = DUPLICATE_HEAD_VS_B_FACTOR) -> dict:
+    """Detect clip B's first frame duplicating clip A's last frame (pure).
+
+    Boundary diff dips below the weak-seam ratio AND below the first internal
+    transitions inside clip B (a repeated head frame makes the join change
+    smaller than B's own motion right after it).  Returns
+    ``recommended_drop_frames`` = 1 (drop B's first frame) when duplicated.
+    """
+    none = {"duplicate_head_frame": False, "recommended_drop_frames": 0,
+            "evidence": {"seam_to_b_head_ratio": None,
+                         "seam_ratio": None, "b_head_median": None}}
+    if not ys or seam_idx is None or seam_idx < 0 or seam_idx >= len(ys):
+        return none
+    seam = float(ys[seam_idx])
+    after = [float(v) for v in ys[seam_idx + 1: seam_idx + 1 + window]]
+    before = [float(v) for v in ys[max(0, seam_idx - window): seam_idx]]
+    neigh = before + after
+    if not after or not neigh:
+        return none
+    med = float(statistics.median(neigh))
+    b_med = float(statistics.median(after))
+    if med <= 1e-9 or b_med <= 1e-9:
+        return none
+    seam_ratio = seam / med
+    head_ratio = seam / b_med
+    is_dup = bool(seam_ratio < weak_below and seam < factor * b_med)
+    return {
+        "duplicate_head_frame": is_dup,
+        "recommended_drop_frames": 1 if is_dup else 0,
+        "evidence": {"seam_to_b_head_ratio": round(head_ratio, 4),
+                     "seam_ratio": round(seam_ratio, 4),
+                     "b_head_median": round(b_med, 3)},
     }
 
 
@@ -950,15 +1054,23 @@ def check_seam(clip_a, clip_b, options: dict | None = None, *,
         "n_neighbours": res.get("n_neighbours"),
         "dead_seam": bool(res.get("dead_seam")),
         "weak_seam": bool(res.get("weak_seam")),
+        "duplicate_head_frame": bool(res.get("duplicate_head_frame")),
+        "recommended_drop_frames": int(res.get("recommended_drop_frames") or 0),
+        "duplicate_head_evidence": res.get("duplicate_head_evidence"),
         "verdict": verdict,
         "passed": verdict in ("pass", "weak", "undefined"),
         "flags": list(res.get("flags") or []),
         "thresholds": {"dead_below": dead_below, "weak_below": weak_below,
-                       "window_frames": window},
+                       "window_frames": window,
+                       "duplicate_head_vs_b_factor": DUPLICATE_HEAD_VS_B_FACTOR},
     }
     if res.get("reason"):
         out["reason"] = res["reason"]
-    if verdict == "dead":
+    if out["duplicate_head_frame"]:
+        out["fix"] = ("clip B's first frame duplicates clip A's last frame — "
+                      "drop 1 frame from B's head (recommended_drop_frames=1) "
+                      "so the seam opens on B's first real motion frame")
+    elif verdict == "dead":
         out["fix"] = ("seam is a dead frame — end clip A mid-motion and break "
                       "clip B's first shot within 0.5 s (actual end frame as "
                       "start_frame_ref)")
@@ -972,7 +1084,7 @@ def check_seam(clip_a, clip_b, options: dict | None = None, *,
 # ---------------------------------------------------------------------
 
 def _thresholds(opts: dict) -> dict:
-    return {
+    th = {
         "end_stall_ratio": float(opts.get("end_stall_ratio", END_STALL_RATIO)),
         "opening_weak_ratio": float(opts.get("opening_weak_ratio",
                                              OPENING_WEAK_RATIO)),
@@ -985,6 +1097,9 @@ def _thresholds(opts: dict) -> dict:
         "overall_static_min": float(opts.get("overall_static_min",
                                              OVERALL_STATIC_MIN)),
     }
+    if opts.get("scene_cut_count") is not None:
+        th["scene_cut_count"] = opts.get("scene_cut_count")
+    return th
 
 
 def _base(video) -> dict:
@@ -1122,6 +1237,19 @@ def _report(base: dict, thresholds: dict, p: Path, opts: dict, info: dict,
             "detail": (f"overall {core['overall_24fps']:.2f} (24fps eq.) < "
                        f"{thresholds['overall_static_min']:g} — very still; "
                        "ratios may be distorted"),
+            "value": core["overall_24fps"],
+            "threshold": thresholds["overall_static_min"],
+        })
+    elif core.get("overall_too_static_suppressed"):
+        advisories.append({
+            "code": "overall_too_static_suppressed",
+            "note": core.get("overall_static_note"),
+            "detail": (f"overall {core['overall_24fps']:.2f} (24fps eq.) < "
+                       f"{thresholds['overall_static_min']:g} but this is a "
+                       "continuous shot with no cut jumps (0 cut spikes, "
+                       "end_stall false, low_motion_span_s 0, "
+                       f"{core['peak_count']} motion peaks) — overall_too_static "
+                       "suppressed: continuous_shot_no_cut_jumps"),
             "value": core["overall_24fps"],
             "threshold": thresholds["overall_static_min"],
         })

@@ -33,8 +33,8 @@ def _clean_card(**extra):
         "has_contact": True,
         "victim_reaction": "head snaps back, torso folds, staggers two steps",
         "start_frame_anchors_checked": True,
-        # #0.5 ACTION_SPEED_FLOOR: action cards carry a 1.5–2.5× playback speed
-        "playback_speed_x": 2.0,
+        # #0.5 ACTION_SPEED_NATURAL: action cards carry a natural 1.0–1.35× speed
+        "playback_speed_x": 1.25,
     }
     card.update(extra)
     return card
@@ -701,11 +701,11 @@ class TestPipelineAndServerWiring(unittest.TestCase):
         asyncio.run(run())
 
 
-class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
-    """#0 WORLD_LOCK (entity_lock_missing) + #0.5 ACTION_SPEED_FLOOR."""
+class TestWorldLockAndActionSpeedNatural(unittest.TestCase):
+    """#0 WORLD_LOCK (entity_lock_missing) + #0.5 ACTION_SPEED_NATURAL."""
 
     def _no_lock_card(self, **extra):
-        # clean base (playback_speed_x=2.0 kept), just no entity lock fields
+        # clean base (playback_speed_x=1.25 kept), just no entity lock fields
         return _clean_card(**extra)
 
     # --- #0 WORLD_LOCK: entity_lock_missing ---------------------------
@@ -812,23 +812,21 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
             card, options={"checks": {"entity_lock_missing": "off"}})
         self.assertEqual(res2["checks"]["entity_lock_missing"], "off")
 
-    # --- #0.5 ACTION_SPEED_FLOOR: action_speed_too_slow ---------------
+    # --- #0.5 ACTION_SPEED_NATURAL: action_speed_too_slow (<1.0) -------
 
-    def test_action_clip_missing_speed_warns(self):
+    def test_action_clip_missing_speed_is_natural_not_flagged(self):
+        # #0.5 revision: natural generative playback is 1.0–1.35× — a missing
+        # playback_speed_x is the natural 1.0× baseline, no longer a warning
         card = self._no_lock_card()
         card.pop("playback_speed_x")
         res = G.check_clip_card(card)
-        warns = [w for w in res.get("warnings", [])
-                 if w["rule"] == "clip_action_speed_too_slow"]
-        self.assertEqual(len(warns), 1)
-        self.assertEqual(res["checks"]["action_speed_too_slow"], "warning")
-        self.assertTrue(warns[0]["speed_missing"])
-        self.assertIn("1.5–2.5×", warns[0]["detail"])
-        self.assertIn("3.0×", warns[0]["detail"])
-        self.assertIn("intentional_slowmo", warns[0]["detail"])
+        self.assertEqual(res["checks"]["action_speed_too_slow"], "pass")
+        self.assertEqual(res["counts"]["warnings"], 0)
+        self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                         "skipped")
 
-    def test_action_clip_below_floor_warns_and_at_or_above_passes(self):
-        for speed in (0.5, 1.0, 1.2, 1.49):
+    def test_action_clip_below_floor_warns_and_1_0_to_1_35_passes(self):
+        for speed in (0.5, 0.8, 0.99):
             res = G.check_clip_card(
                 self._no_lock_card(playback_speed_x=speed))
             self.assertEqual(res["checks"]["action_speed_too_slow"],
@@ -836,19 +834,25 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
             warn = next(w for w in res["warnings"]
                         if w["rule"] == "clip_action_speed_too_slow")
             self.assertEqual(warn["playback_speed_x"], float(speed))
-        for speed in (1.5, 2.0, 2.5, 3.0):
+            self.assertIn("1.0–1.35×", warn["detail"])
+        for speed in (1.0, 1.15, 1.25, 1.3, 1.35):
             res = G.check_clip_card(
                 self._no_lock_card(playback_speed_x=speed))
             self.assertEqual(res["checks"]["action_speed_too_slow"], "pass",
                              speed)
+            self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                             "pass", speed)
             self.assertEqual(res["counts"]["warnings"], 0, speed)
 
     def test_speed_multiplier_alias_and_string_value(self):
-        for val in (2.0, "2.0x", "2.5×"):
-            res = G.check_clip_card(
-                self._no_lock_card(speed_multiplier=val))
+        for val, expected in ((1.25, 1.25), ("1.25x", 1.25), ("1.30×", 1.3)):
+            card = self._no_lock_card(speed_multiplier=val)
+            card.pop("playback_speed_x")  # exercise the alias itself
+            res = G.check_clip_card(card)
             self.assertEqual(res["checks"]["action_speed_too_slow"], "pass",
                              val)
+            self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                             "pass", val)
             self.assertEqual(res["counts"]["warnings"], 0, val)
 
     def test_intentional_slowmo_exempts_slow_or_missing_speed(self):
@@ -874,20 +878,22 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
         beat_card = {"clip_id": "c11", "beat": "midfight",
                      "prompt": "he steps in and swings",
                      "rule_lines": ["one line only"],
-                     "start_frame_anchors_checked": True}
+                     "start_frame_anchors_checked": True,
+                     "playback_speed_x": 0.9}
         res = G.check_clip_card(beat_card)
         self.assertEqual(res["checks"]["action_speed_too_slow"], "warning")
         contact_card = {"clip_id": "c12", "has_contact": True,
                         "prompt": "the sword comes down",
                         "victim_reaction": "head snaps back",
                         "rule_lines": ["one line only"],
-                        "start_frame_anchors_checked": True}
+                        "start_frame_anchors_checked": True,
+                        "playback_speed_x": 0.9}
         self.assertEqual(
             G.check_clip_card(contact_card)["checks"]["action_speed_too_slow"],
             "warning")
 
     def test_action_speed_override_off_strict_and_min_option(self):
-        card = self._no_lock_card(playback_speed_x=1.0)
+        card = self._no_lock_card(playback_speed_x=0.9)
         res = G.check_clip_card(
             card, options={"overrides": {
                 "clip_action_speed_too_slow": "intentional slow-mo beat"}})
@@ -900,20 +906,21 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
         self.assertFalse(res3["passed"])
         self.assertIn("clip_action_speed_too_slow", _rules(res3, "errors"))
         res4 = G.check_clip_card(
-            card, options={"min_action_speed": 1.0})
+            card, options={"min_action_speed": 0.8})
         self.assertEqual(res4["checks"]["action_speed_too_slow"], "pass")
 
     def test_cards_aggregate_reports_new_rules(self):
         cards = [
             _clean_card(clip_id="c01", seq_index=0,
                         end_frame_ref="c01_end.png",
-                        playback_speed_x=2.0),
+                        playback_speed_x=1.3),
             {"clip_id": "c02", "seq_index": 1, "prev_clip_id": "c01",
              "start_frame_ref": "c01_end.png",
              "prompt": "he slashes again, blade still sweeping",
              "victim_reaction": "staggers back",
              "rule_lines": ["one line only"],
-             "start_frame_anchors_checked": True},
+             "start_frame_anchors_checked": True,
+             "playback_speed_x": 0.9},
         ]
         res = G.check_clip_cards(cards)
         self.assertEqual(res["cards"][0]["checks"]["entity_lock_missing"],
@@ -922,6 +929,14 @@ class TestWorldLockAndActionSpeedFloor(unittest.TestCase):
                          "pass")
         self.assertEqual(res["cards"][1]["checks"][
                          "action_speed_too_slow"], "warning")
+        # adjacent-cut delta 1.3 → 0.9 = 0.4× > 0.25× -> speed_jump_cliff
+        self.assertEqual(res["cards"][1]["checks"]["speed_jump_cliff"],
+                         "warning")
+        jump = next(w for w in res["warnings"]
+                    if w["rule"] == "clip_speed_jump_cliff")
+        self.assertEqual(jump["prev_speed_x"], 1.3)
+        self.assertEqual(jump["speed_x"], 0.9)
+        self.assertAlmostEqual(jump["delta_x"], 0.4, places=3)
         self.assertTrue(res["passed"])
 
 
@@ -1063,6 +1078,229 @@ class TestVfxPhysicalBindingSurface(unittest.TestCase):
         self.assertEqual(res["cards"][1]["checks"]["vfx_unbound_surface"],
                          "pass")
         self.assertTrue(res["passed"])
+
+
+class TestSpeedRulesNaturalPlayback(unittest.TestCase):
+    """#0.5 ACTION_SPEED_NATURAL — global_fast_forward_excessive + speed_jump_cliff."""
+
+    def test_above_1_35_warns_global_fast_forward(self):
+        for speed in (1.36, 1.5, 2.0, 2.43, 3.0):
+            res = G.check_clip_card(_clean_card(playback_speed_x=speed))
+            self.assertTrue(res["passed"])  # non-blocking warning
+            warns = [w for w in res.get("warnings", [])
+                     if w["rule"] == "clip_global_fast_forward_excessive"]
+            self.assertEqual(len(warns), 1, speed)
+            self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                             "warning", speed)
+            self.assertEqual(warns[0]["playback_speed_x"], float(speed))
+            self.assertEqual(warns[0]["recommended_max"], 1.35)
+            self.assertIn("global fast-forward", warns[0]["detail"])
+            # the old too-slow rule no longer fires above 1.35
+            self.assertEqual(res["checks"]["action_speed_too_slow"],
+                             "pass", speed)
+
+    def test_1_0_to_1_35_passes_without_warning(self):
+        for speed in (1.0, 1.2, 1.25, 1.3, 1.35):
+            res = G.check_clip_card(_clean_card(playback_speed_x=speed))
+            self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                             "pass", speed)
+            self.assertEqual(res["counts"]["warnings"], 0, speed)
+        card = _clean_card()
+        card.pop("playback_speed_x")
+        self.assertEqual(
+            G.check_clip_card(card)["checks"]["global_fast_forward_excessive"],
+            "skipped")
+
+    def test_fast_forward_exempt_when_marked(self):
+        for extra in ({"intentional_fast_forward": True},
+                      {"speed_ramp_effect": True},
+                      {"speed_ramp": [{"t": 0.0, "rate": 1.0},
+                                      {"t": 1.0, "rate": 2.4}]}):
+            res = G.check_clip_card(_clean_card(playback_speed_x=2.4, **extra))
+            self.assertEqual(res["checks"]["global_fast_forward_excessive"],
+                             "pass", extra)
+            self.assertEqual(res["counts"]["warnings"], 0, extra)
+
+    def test_speed_jump_cliff_from_prev_field(self):
+        card = _clean_card(playback_speed_x=2.43, prev_playback_speed_x=1.5,
+                           intentional_fast_forward=True)
+        res = G.check_clip_card(card)
+        warns = [w for w in res["warnings"]
+                 if w["rule"] == "clip_speed_jump_cliff"]
+        self.assertEqual(len(warns), 1)
+        self.assertAlmostEqual(warns[0]["delta_x"], 0.93, places=2)
+        self.assertEqual(warns[0]["prev_speed_x"], 1.5)
+        self.assertEqual(warns[0]["speed_x"], 2.43)
+        self.assertEqual(res["checks"]["speed_jump_cliff"], "warning")
+        self.assertTrue(res["passed"])
+        # delta <= 0.25 passes (1.05 -> 1.30)
+        ok = _clean_card(playback_speed_x=1.3, prev_playback_speed_x=1.05)
+        self.assertEqual(G.check_clip_card(ok)["checks"]["speed_jump_cliff"],
+                         "pass")
+        self.assertEqual(G.check_clip_card(ok)["counts"]["warnings"], 0)
+        # no previous speed -> skipped
+        self.assertEqual(G.check_clip_card(_clean_card())["checks"]
+                         ["speed_jump_cliff"], "skipped")
+
+    def test_speed_jump_cliff_exempt_ramp_or_contrast(self):
+        for extra in ({"speed_ramp_effect": True},
+                      {"intentional_speed_contrast": True}):
+            res = G.check_clip_card(_clean_card(
+                playback_speed_x=1.3, prev_playback_speed_x=1.0, **extra))
+            self.assertEqual(res["checks"]["speed_jump_cliff"], "pass", extra)
+
+    def test_speed_jump_cliff_off_and_strict(self):
+        card = _clean_card(playback_speed_x=1.3, prev_playback_speed_x=1.0)
+        off = G.check_clip_card(
+            card, options={"checks": {"speed_jump_cliff": "off"}})
+        self.assertEqual(off["checks"]["speed_jump_cliff"], "off")
+        strict = G.check_clip_card(card, options={"strict": True})
+        self.assertFalse(strict["passed"])
+        self.assertIn("clip_speed_jump_cliff", _rules(strict, "errors"))
+
+    def test_clip_cards_chain_prev_speed(self):
+        cards = [
+            _clean_card(clip_id="c01", playback_speed_x=1.3),
+            _clean_card(clip_id="c02", playback_speed_x=1.3),
+            _clean_card(clip_id="c03", playback_speed_x=2.4),
+        ]
+        res = G.check_clip_cards(cards)
+        self.assertEqual(res["cards"][1]["checks"]["speed_jump_cliff"],
+                         "pass")
+        self.assertEqual(res["cards"][2]["checks"]["speed_jump_cliff"],
+                         "warning")
+        self.assertEqual(res["cards"][2]["checks"]
+                         ["global_fast_forward_excessive"], "warning")
+        # uniform 1.30× across cuts -> no cliff anywhere
+        even = G.check_clip_cards([
+            _clean_card(clip_id=f"c{i}", playback_speed_x=1.3)
+            for i in range(4)])
+        self.assertEqual(even["counts"]["warnings"], 0)
+        self.assertTrue(even["passed"])
+
+
+class TestRigidPropCausality(unittest.TestCase):
+    """Rigid-prop causality: prop_deform_without_contact (non-blocking prompt lint)."""
+
+    def _warns(self, res):
+        return [w for w in res.get("warnings", [])
+                if w["rule"] == "clip_prop_deform_without_contact"]
+
+    def test_untriggered_shutter_ripple_warns(self):
+        for prompt in (
+            "the rain beats down and the metal shutter ripples like cloth",
+            "the steel shutter buckles and bows before anyone reaches it",
+            "she runs past; the concrete wall cracks and bends",
+            "철문이 접촉 없이 출렁이며 찌그러진다",
+        ):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertTrue(res["passed"])  # non-blocking warning
+            warns = self._warns(res)
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertEqual(res["checks"]["prop_deform_without_contact"],
+                             "warning", prompt)
+            self.assertIn("rigid", warns[0]["detail"])
+            self.assertTrue(warns[0]["missing_contact"])
+            self.assertTrue(warns[0]["prop_terms"])
+            self.assertTrue(warns[0]["deform_terms"])
+
+    def test_contact_specified_is_not_flagged(self):
+        for prompt in (
+            "he slams the zombie into the metal shutter; a localized dent "
+            "buckles at the impact point",
+            "the survivor kicks the shutter; the steel panel dents where the "
+            "boot hits",
+            "좀비를 셔터에 부딪혀 강타하자 충돌 지점이 찌그러든다",
+            "the shutter is dented from the earlier hit",
+        ):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(self._warns(res), [], prompt)
+            self.assertEqual(res["checks"]["prop_deform_without_contact"],
+                             "pass", prompt)
+
+    def test_false_positive_safety_soft_body_and_no_text(self):
+        # cloth / coat are soft bodies — never flagged even with ripple/bend
+        res = G.check_clip_card(_clean_card(
+            prompt="his coat ripples in the wind, sleeves bend as he runs"))
+        self.assertEqual(res["checks"]["prop_deform_without_contact"],
+                         "pass")
+        # rigid prop named without deformation is clean
+        res2 = G.check_clip_card(_clean_card(
+            prompt="rain runs down the steel shutter, camera pushes in"))
+        self.assertEqual(res2["checks"]["prop_deform_without_contact"],
+                         "pass")
+        # no prompt text -> skipped
+        card = _clean_card()
+        card.pop("prompt")
+        self.assertEqual(
+            G.check_clip_card(card)["checks"]["prop_deform_without_contact"],
+            "skipped")
+
+    def test_prop_deform_override_off_strict(self):
+        card = _clean_card(prompt="the metal shutter buckles with no one near it")
+        off = G.check_clip_card(
+            card, options={"checks": {"prop_deform_without_contact": "off"}})
+        self.assertEqual(off["checks"]["prop_deform_without_contact"], "off")
+        strict = G.check_clip_card(card, options={"strict": True})
+        self.assertFalse(strict["passed"])
+        self.assertIn("clip_prop_deform_without_contact",
+                      _rules(strict, "errors"))
+
+
+class TestNegativeVfxTrigger(unittest.TestCase):
+    """Positive-only material constraint: negative_vfx_trigger + rewrite_hint."""
+
+    def _warns(self, res):
+        return [w for w in res.get("warnings", [])
+                if w["rule"] == "clip_negative_vfx_trigger"]
+
+    def test_negative_effect_phrases_warn_with_rewrite_hint(self):
+        for prompt in (
+            "the zombie hits the shutter, no burst, no shockwave",
+            "practical punch impact — no energy splash, no anime flash",
+            "bare fight, no VFX, no magic flash",
+            "타격 순간 버스트 없, 충격파 없, 이펙트 없",
+        ):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertTrue(res["passed"])
+            warns = self._warns(res)
+            self.assertEqual(len(warns), 1, prompt)
+            self.assertEqual(res["checks"]["negative_vfx_trigger"],
+                             "warning", prompt)
+            hint = warns[0]["rewrite_hint"]
+            self.assertEqual(hint["strategy"], "positive_only_second_pass")
+            self.assertIn("bare practical camera footage",
+                          hint["positive_phrasing"])
+            self.assertTrue(hint["drop_phrases"])
+            self.assertTrue(warns[0]["matches"])
+            json.dumps(warns[0])
+        # Korean matches include the Korean phrases
+        ko = self._warns(G.check_clip_card(_clean_card(
+            prompt="타격 순간 버스트 없, 충격파 없")))[0]
+        self.assertIn("버스트 없", ko["matches"])
+        self.assertIn("충격파 없", ko["matches"])
+
+    def test_positive_only_clean_prompt_not_flagged(self):
+        for prompt in (
+            "bare practical camera footage; faint dust, rain spray, and "
+            "localized metallic dent only",
+            "the survivor slams the zombie into the shutter; dust puffs and "
+            "rain spray scatter, the panel dents at the boot",
+            "현장 촬영 같은 화면; 옅은 먼지와 빗물만 튄다",
+        ):
+            res = G.check_clip_card(_clean_card(prompt=prompt))
+            self.assertEqual(self._warns(res), [], prompt)
+            self.assertEqual(res["checks"]["negative_vfx_trigger"], "pass",
+                             prompt)
+
+    def test_negative_vfx_override_off_strict(self):
+        card = _clean_card(prompt="no burst, practical impact only")
+        off = G.check_clip_card(
+            card, options={"checks": {"negative_vfx_trigger": "off"}})
+        self.assertEqual(off["checks"]["negative_vfx_trigger"], "off")
+        strict = G.check_clip_card(card, options={"strict": True})
+        self.assertFalse(strict["passed"])
+        self.assertIn("clip_negative_vfx_trigger", _rules(strict, "errors"))
 
 
 if __name__ == "__main__":
