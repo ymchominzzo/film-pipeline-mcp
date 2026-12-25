@@ -24,7 +24,32 @@ Public API (0 paid calls, pure standard library):
 * ``syllables_to_visemes(text)`` -> deduplicated/simplified mouth-state
   sequence + every bilabial lip-closure anchor
 * ``build_viseme_prompt_hint(text, start_s=0.0, duration_s=None,
-  max_beats=8)`` -> concise positive-phrasing English prompt line
+  max_beats=8, syllable_timings=None)`` -> concise positive-phrasing English
+  prompt line.  **The hint is 100% English mouth-shape descriptions** (ASCII
+  only: ``lips press closed (m)`` — no Hangul / archaic glyphs ever reach the
+  visual prompt; raw Hangul in a video prompt makes Veo render floating
+  gibberish text, caught by ``clip_gate``'s ``raw_hangul_in_visual_prompt``).
+*
+  **Non-even syllable timing (강박 · 정박 금지)** — pass ``syllable_timings``
+  (a list of ``(syllable, start_s, end_s)`` tuples or dicts with
+  ``start_s``/``end_s`` in post-cut coordinates) so a held vowel gets its
+  real long span, a fast pickup syllable gets its real short span and a rest
+  gap explicitly says ``lips softly closed/resting`` instead of dividing the
+  duration evenly.  Every window carries an explicit pace + duration tag
+  (``rapid (130ms)`` / ``steady (320ms)`` / ``long (640ms)`` / ``held
+  (950ms)`` / ``brief rest (200ms, lips softly closed)``).  Without timings
+  on a multi-syllable (>= 4 syllables) singing line, ``timing_mode`` is
+  flagged ``uniform_estimate`` (clip_gate ``uniform_viseme_timing``).
+*
+  **Archaic Hunminjeongeum (옛한글) phoneme visemes** for multilingual /
+  foreign-language lyrics — 순경음 비읍 ``ㅸ [v/β/f]`` -> ``LOWER_LIP_TEETH``,
+  순경음 피읖 ``ㆄ [f/pʰ]`` -> ``LOWER_LIP_TEETH_PUFF``, 순경음 미음 ``ㅱ
+  [w̃/m]`` -> ``ROUNDED_BILABIAL_GLIDE``, 반치음 ``ㅿ [z/ʐ]`` ->
+  ``VOICED_TEETH_SLIT``, 여린히읗 ``ㆆ [ʔ]`` -> ``GLOTTAL_HOLD``, 아래아
+  ``ㆍ [ɒ/ʌ]`` -> ``ROUND_LOW_OPEN``, 아래애 ``ㆎ`` -> ``ROUND_LOW_OPEN`` +
+  brief ``SMILE_SLIT`` glide.  ``phoneme_tokens(text)`` maps foreign phoneme
+  symbols (``v f z ʔ ɒ ʌ β ʐ pʰ``) to those archaic Hunminjeongeum codes so a
+  non-Korean lyric can feed the same viseme pipeline.
 * ``viseme_prompt_report(text, ...)`` -> structured ``hangul-viseme-prompt/1``
 
 CLI::
@@ -46,6 +71,11 @@ __all__ = [
     "NEUTRAL_PASS", "WIDE_OPEN", "MID_OPEN", "ROUND_SMALL", "ROUND_PUCKER",
     "FLAT_WIDE", "SMILE_SLIT", "CONSONANT_VISEME", "VOWEL_VISEME",
     "VISEME_PHRASE", "BILABIAL_JAMO",
+    "LOWER_LIP_TEETH", "LOWER_LIP_TEETH_PUFF", "ROUNDED_BILABIAL_GLIDE",
+    "VOICED_TEETH_SLIT", "GLOTTAL_HOLD", "ROUND_LOW_OPEN",
+    "ARCHAIC_VISEME", "PHONEME_TO_ARCHAIC", "BILABIAL_LABEL", "JAMO_LABEL",
+    "phoneme_tokens", "normalize_syllable_timings", "classify_pace",
+    "TIMING_SYLLABLE_TIMINGS", "TIMING_UNIFORM_ESTIMATE", "TIMING_UNIFORM_SHORT",
 ]
 
 SCHEMA = "hangul-visemes/1"
@@ -73,8 +103,65 @@ ROUND_SMALL = "ROUND_SMALL"
 ROUND_PUCKER = "ROUND_PUCKER"
 FLAT_WIDE = "FLAT_WIDE"
 SMILE_SLIT = "SMILE_SLIT"
+# archaic Hunminjeongeum (옛한글) phoneme visemes — multilingual lyrics
+LOWER_LIP_TEETH = "LOWER_LIP_TEETH"
+LOWER_LIP_TEETH_PUFF = "LOWER_LIP_TEETH_PUFF"
+ROUNDED_BILABIAL_GLIDE = "ROUNDED_BILABIAL_GLIDE"
+VOICED_TEETH_SLIT = "VOICED_TEETH_SLIT"
+GLOTTAL_HOLD = "GLOTTAL_HOLD"
+ROUND_LOW_OPEN = "ROUND_LOW_OPEN"
+
+# timing modes reported on hangul-viseme-prompt/1
+TIMING_SYLLABLE_TIMINGS = "syllable_timings"
+TIMING_UNIFORM_ESTIMATE = "uniform_estimate"
+TIMING_UNIFORM_SHORT = "uniform_short"
+UNIFORM_FLAG_MIN_SYLLABLES = 4
+MIN_REST_GAP_S = 0.05
 
 BILABIAL_JAMO = ("ㅁ", "ㅂ", "ㅃ", "ㅍ")
+
+# ASCII labels — the emitted prompt hint never contains Hangul glyphs.
+# (raw Hangul / jamo in a visual prompt -> Veo renders floating gibberish)
+BILABIAL_LABEL = {"ㅁ": "m", "ㅂ": "b", "ㅃ": "pp", "ㅍ": "p"}
+JAMO_LABEL = {
+    "ㅁ": "m", "ㅂ": "b", "ㅃ": "pp", "ㅍ": "p",
+    "ㅸ": "v", "ᄫ": "v", "ㆄ": "f", "ᅗ": "f",
+    "ㅱ": "w", "ᄝ": "w", "ㅿ": "z", "ᅀ": "z",
+    "ㆆ": "glottal stop", "ᅙ": "glottal stop",
+    "ㆍ": "aw", "ᆞ": "aw", "ㆎ": "ay", "ᆡ": "ay",
+}
+
+# archaic Hunminjeongeum letters: glyph -> (jamo_type, primary, secondary)
+# compat jamo (U+31xx) and choseong/jungseong forms (U+11xx) both accepted.
+ARCHAIC_VISEME: dict[str, tuple[str, str, str | None]] = {
+    "ㅸ": ("consonant", LOWER_LIP_TEETH, None),              # U+3178
+    "ᄫ": ("consonant", LOWER_LIP_TEETH, None),              # U+112B
+    "ㆄ": ("consonant", LOWER_LIP_TEETH_PUFF, None),         # U+3184
+    "ᅗ": ("consonant", LOWER_LIP_TEETH_PUFF, None),         # U+1157
+    "ㅱ": ("consonant", ROUNDED_BILABIAL_GLIDE, None),       # U+3171
+    "ᄝ": ("consonant", ROUNDED_BILABIAL_GLIDE, None),       # U+111D
+    "ㅿ": ("consonant", VOICED_TEETH_SLIT, None),           # U+317F
+    "ᅀ": ("consonant", VOICED_TEETH_SLIT, None),            # U+1140
+    "ㆆ": ("consonant", GLOTTAL_HOLD, None),                # U+3186
+    "ᅙ": ("consonant", GLOTTAL_HOLD, None),                # U+1159
+    "ㆍ": ("vowel", ROUND_LOW_OPEN, None),                  # U+318D
+    "ᆞ": ("vowel", ROUND_LOW_OPEN, None),                  # U+119E
+    "ㆎ": ("vowel", ROUND_LOW_OPEN, SMILE_SLIT),            # U+318E
+    "ᆡ": ("vowel", ROUND_LOW_OPEN, SMILE_SLIT),            # U+11A1
+}
+
+# foreign-language phoneme symbol -> archaic Hunminjeongeum jamo
+PHONEME_TO_ARCHAIC: dict[str, str] = {
+    "v": "ㅸ", "β": "ㅸ", "f": "ㆄ", "pʰ": "ㆄ",
+    "z": "ㅿ", "ʐ": "ㅿ", "ʔ": "ㆆ",
+    "ɒ": "ㆍ", "ʌ": "ㆍ",
+}
+
+# pace tags (explicit tempo + duration in the prompt hint)
+PACE_RAPID_MAX_MS = 180
+PACE_STEADY_MAX_MS = 420
+PACE_LONG_MAX_MS = 750
+PACE_BRIEF_REST_MAX_MS = 500
 
 # Hunminjeongeum 오음 -> physical viseme
 CONSONANT_VISEME: dict[str, str] = {
@@ -129,7 +216,20 @@ VISEME_PHRASE: dict[str, str] = {
     ROUND_PUCKER: "puckered O",
     FLAT_WIDE: "flat lips",
     SMILE_SLIT: "narrow smile",
+    # archaic Hunminjeongeum phoneme visemes
+    LOWER_LIP_TEETH: "lower lip brushes upper teeth",
+    LOWER_LIP_TEETH_PUFF: "lower lip on upper teeth with a soft breath puff",
+    ROUNDED_BILABIAL_GLIDE: "lips softly close then round outward",
+    VOICED_TEETH_SLIT: "teeth narrow in a voiced slit",
+    GLOTTAL_HOLD: "brief crisp breath-hold, lips still",
+    ROUND_LOW_OPEN: "rounded low open jaw between ah and oh",
 }
+
+# visemes whose phrase gets an ASCII phoneme label suffix: "lips press closed (m)"
+_LABELLED_VISEMES = frozenset((
+    LIPS_CLOSED, LOWER_LIP_TEETH, LOWER_LIP_TEETH_PUFF,
+    ROUNDED_BILABIAL_GLIDE, VOICED_TEETH_SLIT, GLOTTAL_HOLD, ROUND_LOW_OPEN,
+))
 
 # punctuation / whitespace pause weights (in syllable units)
 PUNCT_PAUSE_WEIGHT = {
@@ -173,12 +273,17 @@ def viseme_for_consonant(jamo: str) -> str | None:
     """Consonant jamo (onset or coda) -> physical viseme, cluster-aware."""
     if not jamo:
         return None
+    if jamo in ARCHAIC_VISEME:
+        return ARCHAIC_VISEME[jamo][1]
     rep = CODA_CLUSTER_REPRESENTATIVE.get(jamo, jamo)
     return CONSONANT_VISEME.get(rep)
 
 
 def visemes_for_vowel(jamo: str) -> tuple[str, str | None] | None:
     """Vowel jamo -> (primary viseme, brief transition viseme or None)."""
+    if jamo in ARCHAIC_VISEME:
+        _kind, primary, secondary = ARCHAIC_VISEME[jamo]
+        return primary, secondary
     return VOWEL_VISEME.get(jamo)
 
 
@@ -240,6 +345,16 @@ def decompose_hangul(text: str) -> list[dict]:
                 "bilabial_closure": bilabial,
                 "pause_weight": 0.0,
             })
+            continue
+        if ch in ARCHAIC_VISEME:
+            jamo_type, primary, secondary = ARCHAIC_VISEME[ch]
+            rec = {"index": i, "char": ch, "kind": "jamo",
+                   "jamo_type": jamo_type, "jamo": ch,
+                   "viseme": primary, "bilabial_closure": False,
+                   "archaic": True, "pause_weight": 0.0}
+            if secondary is not None:
+                rec["secondary_viseme"] = secondary
+            out.append(rec)
             continue
         if ch in CONSONANT_VISEME:
             out.append({"index": i, "char": ch, "kind": "jamo",
@@ -402,11 +517,120 @@ def syllables_to_visemes(text: str) -> dict:
 # prompt hint
 # ---------------------------------------------------------------------
 
+def _jamo_ascii_label(jamo) -> str:
+    """ASCII phoneme label for a jamo (the prompt hint never carries Hangul)."""
+    if not jamo:
+        return ""
+    if jamo in JAMO_LABEL:
+        return JAMO_LABEL[jamo]
+    s = str(jamo)
+    return s if all(ord(c) < 128 for c in s) else ""
+
+
 def _state_phrase(st: dict) -> str:
     base = VISEME_PHRASE.get(st["viseme"], st["viseme"].lower())
-    if st["viseme"] == LIPS_CLOSED:
-        return f"{base} ({st['jamo']})"
+    if st["viseme"] in _LABELLED_VISEMES:
+        label = _jamo_ascii_label(st.get("jamo"))
+        if label:
+            return f"{base} ({label})"
     return base
+
+
+# ---------------------------------------------------------------------
+# non-even syllable timing (강박·정박 금지) + pace tags + archaic phonemes
+# ---------------------------------------------------------------------
+
+def classify_pace(duration_ms, kind: str = "syllable") -> str:
+    """Explicit tempo tag from a real window duration.
+
+    Syllable: ``rapid`` (<180ms) / ``steady`` (<420ms) / ``long`` (<750ms) /
+    ``held`` (>=750ms).  Rest: ``brief rest`` (<=500ms) / ``rest``.
+    """
+    ms = max(0.0, float(duration_ms or 0.0))
+    if kind == "rest":
+        return "brief rest" if ms <= PACE_BRIEF_REST_MAX_MS else "rest"
+    if ms < PACE_RAPID_MAX_MS:
+        return "rapid"
+    if ms < PACE_STEADY_MAX_MS:
+        return "steady"
+    if ms < PACE_LONG_MAX_MS:
+        return "long"
+    return "held"
+
+
+def normalize_syllable_timings(syllable_timings) -> list[dict]:
+    """Normalize ``syllable_timings`` -> ``[{'text','start_s','end_s'}, ...]``.
+
+    Accepts ``(syllable, start_s, end_s)`` tuples/lists or dicts with
+    ``start_s``/``end_s`` (``text``/``syllable``/``char`` optional).  Times
+    are **post-cut coordinates**.  Raises ValueError on a malformed entry.
+    """
+    out: list[dict] = []
+    for i, item in enumerate(list(syllable_timings or [])):
+        if isinstance(item, dict):
+            s = item.get("start_s", item.get("start"))
+            e = item.get("end_s", item.get("end"))
+            txt = item.get("syllable", item.get("text", item.get("char")))
+        elif isinstance(item, (list, tuple)) and len(item) >= 3:
+            txt, s, e = item[0], item[1], item[2]
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            txt, s, e = None, item[0], item[1]
+        else:
+            raise ValueError(
+                f"syllable_timings[{i}] must be (syllable, start_s, end_s) or a dict")
+        try:
+            s_f, e_f = float(s), float(e)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"syllable_timings[{i}] needs numeric start_s/end_s") from exc
+        if not (math.isfinite(s_f) and math.isfinite(e_f)) or e_f <= s_f:
+            raise ValueError(
+                f"syllable_timings[{i}] must satisfy start_s < end_s "
+                f"(got {s_f} -> {e_f})")
+        out.append({"text": None if txt is None else str(txt),
+                    "start_s": s_f, "end_s": e_f})
+    return out
+
+
+def phoneme_tokens(text: str) -> list[dict]:
+    """Foreign-language phoneme symbols -> archaic Hunminjeongeum visemes.
+
+    Maps ``v/β`` -> ㅸ (순경음 비읍, ``LOWER_LIP_TEETH``), ``f/pʰ`` -> ㆄ
+    (순경음 피읖, ``LOWER_LIP_TEETH_PUFF``), ``w`` -> ㅱ (순경음 미음,
+    ``ROUNDED_BILABIAL_GLIDE``), ``z/ʐ`` -> ㅿ (반치음,
+    ``VOICED_TEETH_SLIT``), ``ʔ`` -> ㆆ (여린히읗, ``GLOTTAL_HOLD``),
+    ``ɒ/ʌ`` -> ㆍ (아래아, ``ROUND_LOW_OPEN``).  Literal archaic glyphs in the
+    input are also recognised.  Returns a list of token dicts
+    ``{'symbol','jamo','jamo_type','viseme','secondary_viseme'}``.
+    """
+    out: list[dict] = []
+    s = str(text or "")
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        two = s[i:i + 2]
+        jamo = None
+        if two == "pʰ":
+            jamo = PHONEME_TO_ARCHAIC["pʰ"]
+            i += 2
+        elif ch in PHONEME_TO_ARCHAIC:
+            jamo = PHONEME_TO_ARCHAIC[ch]
+            i += 1
+        elif ch == "w":
+            jamo = "ㅱ"
+            i += 1
+        elif ch in ARCHAIC_VISEME:
+            jamo = ch
+            i += 1
+        else:
+            i += 1
+            continue
+        jamo_type, primary, secondary = ARCHAIC_VISEME[jamo]
+        out.append({"symbol": s[i - 1] if i >= 1 else ch, "jamo": jamo,
+                    "jamo_type": jamo_type, "viseme": primary,
+                    "secondary_viseme": secondary,
+                    "phrase": VISEME_PHRASE.get(primary, primary.lower())})
+    return out
 
 
 def _dedup_phrase_states(states: list[dict]) -> list[dict]:
@@ -508,23 +732,130 @@ def _group_tokens(tokens: list[dict], max_beats: int,
     return groups
 
 
+def _group_phrases(states: list[dict]) -> list[str]:
+    """Ordered deduplicated English viseme phrases for one syllable's states."""
+    grouped: list[str] = []
+    seen_last = None
+    for st in states:
+        if st["viseme"] == NEUTRAL_PASS:
+            continue
+        if st["viseme"] == seen_last:
+            continue
+        grouped.append(_state_phrase(st))
+        seen_last = st["viseme"]
+    return grouped
+
+
 def _plan_prompt_beats(text: str, start_s: float = 0.0,
                        duration_s: float | None = None,
-                       max_beats: int = DEFAULT_MAX_BEATS) -> dict:
+                       max_beats: int = DEFAULT_MAX_BEATS,
+                       syllable_timings=None) -> dict:
     text = str(text or "")
     start_s = float(start_s)
     max_beats = max(1, int(max_beats))
     tokens, anchors = _beat_tokens(text)
     total_weight = sum(t["weight"] for t in tokens)
     estimated = duration_s is None
+    syllable_tokens = [t for t in tokens if t["kind"] == "syllable"]
+
+    # ------------------------------------------------------------------
+    # non-even syllable timing path (real post-cut windows + rest gaps)
+    # ------------------------------------------------------------------
+    if syllable_timings is not None:
+        timings = normalize_syllable_timings(syllable_timings)
+        if not syllable_tokens:
+            raise ValueError(
+                "syllable_timings were given but the text has no Hangul syllables")
+        if len(timings) != len(syllable_tokens):
+            raise ValueError(
+                f"syllable_timings has {len(timings)} entries but the text has "
+                f"{len(syllable_tokens)} syllables")
+        for tok, tm in zip(syllable_tokens, timings):
+            tok["start_s"] = tm["start_s"]
+            tok["end_s"] = tm["end_s"]
+        first_start = timings[0]["start_s"]
+        last_end = timings[-1]["end_s"]
+        timeline_start = start_s
+        if duration_s is None:
+            timeline_end = last_end
+        else:
+            duration_s = max(0.0, float(duration_s))
+            timeline_end = max(duration_s, last_end)
+        beats: list[dict] = []
+
+        def add_rest(rs: float, re: float, prev_end: float | None = None) -> None:
+            ms_i = int(round(max(0.0, (re - rs) * 1000.0)))
+            pace = classify_pace(ms_i, kind="rest")
+            beats.append({
+                "index": len(beats), "kind": "rest",
+                "start_s": round(rs, 3), "end_s": round(re, 3),
+                "duration_ms": ms_i, "pace": pace,
+                "syllables": "", "visemes": ["lips softly closed/resting"],
+                "phrase": "lips softly closed/resting",
+                "prompt": f"{pace} ({ms_i}ms, lips softly closed)",
+            })
+
+        if first_start - timeline_start > MIN_REST_GAP_S:
+            add_rest(timeline_start, first_start)
+        for si, tok in enumerate(syllable_tokens):
+            s = timings[si]["start_s"]
+            e = timings[si]["end_s"]
+            if si > 0:
+                prev_end = timings[si - 1]["end_s"]
+                if s - prev_end > MIN_REST_GAP_S:
+                    add_rest(prev_end, s)
+            ms = max(0.0, (e - s) * 1000.0)
+            ms_i = int(round(ms))
+            pace = classify_pace(ms_i, kind="syllable")
+            grouped = _group_phrases(tok.get("states") or [])
+            if len(grouped) > MAX_PHRASES_PER_BEAT:
+                chosen = [i for i, ph in enumerate(grouped)
+                          if ph.startswith("lips press closed")]
+                for i in range(len(grouped)):
+                    if len(chosen) >= MAX_PHRASES_PER_BEAT:
+                        break
+                    if i not in chosen:
+                        chosen.append(i)
+                chosen = sorted(chosen[:MAX_PHRASES_PER_BEAT])
+                grouped = [grouped[i] for i in chosen]
+            phrase = " then ".join(grouped) if grouped else "lips stay softly parted"
+            beats.append({
+                "index": len(beats), "kind": "syllable",
+                "start_s": round(s, 3), "end_s": round(e, 3),
+                "duration_ms": ms_i, "pace": pace,
+                "syllables": tok["char"], "syllable": tok["char"],
+                "visemes": grouped, "phrase": phrase,
+                "prompt": f"{phrase} — {pace} ({ms_i}ms)",
+            })
+        if timeline_end - last_end > MIN_REST_GAP_S:
+            add_rest(last_end, timeline_end)
+        return {
+            "text": text, "start_s": start_s,
+            "duration_s": round(timeline_end, 3),
+            "duration_estimated": False, "max_beats": max_beats,
+            "beats": beats, "anchors": anchors, "total_weight": total_weight,
+            "timing_mode": TIMING_SYLLABLE_TIMINGS,
+            "timing_mode_uniform": False,
+        }
+
+    # ------------------------------------------------------------------
+    # uniform (legacy) path — divides the duration evenly by weight
+    # ------------------------------------------------------------------
     if duration_s is None:
         duration_s = total_weight * DEFAULT_SYLLABLE_S if total_weight > 0 else 0.0
     duration_s = max(0.0, float(duration_s))
+    n_syllables = len(syllable_tokens)
+    if n_syllables >= UNIFORM_FLAG_MIN_SYLLABLES:
+        timing_mode = TIMING_UNIFORM_ESTIMATE
+    else:
+        timing_mode = TIMING_UNIFORM_SHORT
     if total_weight <= 0 or not tokens or not any(t["states"] for t in tokens):
         return {
             "text": text, "start_s": start_s, "duration_s": round(duration_s, 3),
             "duration_estimated": estimated, "max_beats": max_beats,
             "beats": [], "anchors": anchors, "total_weight": total_weight,
+            "timing_mode": timing_mode,
+            "timing_mode_uniform": timing_mode == TIMING_UNIFORM_ESTIMATE,
         }
     # cumulative timing per token
     t = start_s
@@ -533,23 +864,15 @@ def _plan_prompt_beats(text: str, start_s: float = 0.0,
         t += duration_s * (tok["weight"] / total_weight)
         tok["end_s"] = t
     groups = _group_tokens(tokens, max_beats, duration_s)
-    beats: list[dict] = []
+    beats = []
     for gi, group in enumerate(groups):
         states = [st for tok in group for st in tok["states"]]
-        grouped: list[tuple[str, bool, str]] = []  # (phrase, anchor, viseme)
-        seen_last = None
-        for st in states:
-            if st["viseme"] == NEUTRAL_PASS:
-                continue
-            if st["viseme"] == seen_last:
-                continue
-            grouped.append((_state_phrase(st),
-                            st["viseme"] == LIPS_CLOSED, st["viseme"]))
-            seen_last = st["viseme"]
+        grouped = _group_phrases(states)
         # keep each beat compact: every bilabial closure first, then the
         # remaining shapes in original order up to MAX_PHRASES_PER_BEAT
         if len(grouped) > MAX_PHRASES_PER_BEAT:
-            chosen = [i for i, g in enumerate(grouped) if g[1]]
+            chosen = [i for i, ph in enumerate(grouped)
+                      if ph.startswith("lips press closed")]
             for i in range(len(grouped)):
                 if len(chosen) >= MAX_PHRASES_PER_BEAT:
                     break
@@ -557,13 +880,19 @@ def _plan_prompt_beats(text: str, start_s: float = 0.0,
                     chosen.append(i)
             chosen = sorted(chosen[:MAX_PHRASES_PER_BEAT])
             grouped = [grouped[i] for i in chosen]
-        phrases = [g[0] for g in grouped]
+        phrases = [g for g in grouped]
         syllables = "".join(tok["char"] for tok in group
                             if tok["kind"] == "syllable")
+        gs = round(group[0]["start_s"], 3)
+        ge = round(group[-1]["end_s"], 3)
+        ms_i = int(round(max(0.0, (ge - gs) * 1000.0)))
         beats.append({
             "index": gi,
-            "start_s": round(group[0]["start_s"], 3),
-            "end_s": round(group[-1]["end_s"], 3),
+            "kind": "syllable",
+            "start_s": gs,
+            "end_s": ge,
+            "duration_ms": ms_i,
+            "pace": classify_pace(ms_i, kind="syllable"),
             "syllables": syllables,
             "visemes": phrases,
             "phrase": " then ".join(phrases) if phrases
@@ -573,48 +902,81 @@ def _plan_prompt_beats(text: str, start_s: float = 0.0,
         "text": text, "start_s": start_s, "duration_s": round(duration_s, 3),
         "duration_estimated": estimated, "max_beats": max_beats,
         "beats": beats, "anchors": anchors, "total_weight": total_weight,
+        "timing_mode": timing_mode,
+        "timing_mode_uniform": timing_mode == TIMING_UNIFORM_ESTIMATE,
     }
 
 
-def build_viseme_prompt_hint(text: str, start_s: float = 0.0,
-                             duration_s: float | None = None,
-                             max_beats: int = DEFAULT_MAX_BEATS) -> str:
-    """Concise positive-phrasing English lip-shape line for Veo/Flow/Kling.
+def _anchor_rule(plan: dict) -> str:
+    anchor_jamo = []
+    for st in plan.get("anchors") or []:
+        if st["jamo"] not in anchor_jamo:
+            anchor_jamo.append(st["jamo"])
+    if not anchor_jamo:
+        return ""
+    labels = []
+    for j in anchor_jamo:
+        lab = BILABIAL_LABEL.get(j, "m")
+        if lab not in labels:
+            labels.append(lab)
+    return (" Close the lips fully on every bilabial " + "/".join(labels)
+            + " and release into the vowel.")
 
-    Example: ``Lip-sync mouth shapes — 0.00–0.62s: lips press closed (ㅁ) then
-    relaxed mid-open; ... Close the lips fully on every ㅁ/ㅂ/ㅃ/ㅍ and
-    release into the vowel.``  Returns ``""`` when no Hangul is present.
-    """
-    plan = _plan_prompt_beats(text, start_s=start_s, duration_s=duration_s,
-                              max_beats=max_beats)
+
+def _hint_from_plan(plan: dict) -> str:
     beats = plan["beats"]
     if not beats:
         return ""
     parts = []
+    timing = plan.get("timing_mode") == TIMING_SYLLABLE_TIMINGS
     for b in beats:
-        parts.append(f"{b['start_s']:.2f}–{b['end_s']:.2f}s: {b['phrase']}")
+        if timing:
+            parts.append(f"{b['start_s']:.2f}–{b['end_s']:.2f}s: {b['prompt']}")
+        else:
+            parts.append(f"{b['start_s']:.2f}–{b['end_s']:.2f}s: {b['phrase']}")
     head = "Lip-sync mouth shapes — " + "; ".join(parts) + "."
-    anchor_jamo = []
-    for st in plan["anchors"]:
-        if st["jamo"] not in anchor_jamo:
-            anchor_jamo.append(st["jamo"])
-    if anchor_jamo:
-        head += (" Close the lips fully on every "
-                 + "/".join(anchor_jamo)
-                 + " and release into the vowel.")
-    head += " Keep the lips moving on every syllable from the first frame."
+    head += _anchor_rule(plan)
+    if timing:
+        head += (" Follow these exact syllable windows; rest gaps stay softly "
+                 "closed.")
+    else:
+        head += " Keep the lips moving on every syllable from the first frame."
     return head
+
+
+def build_viseme_prompt_hint(text: str, start_s: float = 0.0,
+                             duration_s: float | None = None,
+                             max_beats: int = DEFAULT_MAX_BEATS,
+                             syllable_timings=None) -> str:
+    """Concise positive-phrasing English lip-shape line for Veo/Flow/Kling.
+
+    Example: ``Lip-sync mouth shapes — 0.00–0.62s: lips press closed (m)
+    then mid-open; ... Close the lips fully on every bilabial m/b and
+    release into the vowel.``  The hint is 100% ASCII English mouth-shape
+    descriptions (no Hangul/jamo glyphs ever reach the visual prompt).
+
+    With ``syllable_timings`` (post-cut ``(syllable, start_s, end_s)`` per
+    syllable) each window keeps its real span and every window carries a
+    pace + duration tag (``rapid (130ms)`` / ``steady (320ms)`` / ``long
+    (640ms)`` / ``held (950ms)`` / ``brief rest (200ms, lips softly
+    closed)``).  Returns ``""`` when no Hangul is present.
+    """
+    plan = _plan_prompt_beats(text, start_s=start_s, duration_s=duration_s,
+                              max_beats=max_beats,
+                              syllable_timings=syllable_timings)
+    return _hint_from_plan(plan)
 
 
 def viseme_prompt_report(text: str, start_s: float = 0.0,
                          duration_s: float | None = None,
                          max_beats: int = DEFAULT_MAX_BEATS,
-                         include_syllables: bool = False) -> dict:
+                         include_syllables: bool = False,
+                         syllable_timings=None) -> dict:
     """Structured ``hangul-viseme-prompt/1`` report (beats + prompt line)."""
     plan = _plan_prompt_beats(text, start_s=start_s, duration_s=duration_s,
-                              max_beats=max_beats)
-    hint = build_viseme_prompt_hint(text, start_s=start_s,
-                                    duration_s=duration_s, max_beats=max_beats)
+                              max_beats=max_beats,
+                              syllable_timings=syllable_timings)
+    hint = _hint_from_plan(plan)
     vis = syllables_to_visemes(text)
     out = {
         "schema": PROMPT_SCHEMA,
@@ -632,8 +994,16 @@ def viseme_prompt_report(text: str, start_s: float = 0.0,
         "syllable_count": vis["syllable_count"],
         "prompt_hint": hint,
         "prompt_words": len(hint.split()) if hint else 0,
+        "timing_mode": plan.get("timing_mode"),
+        "timing_mode_uniform": bool(plan.get("timing_mode_uniform")),
         "limit": _LIMIT,
     }
+    if plan.get("timing_mode_uniform"):
+        out["timing_note"] = (
+            "uniform_estimate — the duration was divided evenly by syllable "
+            "weight; pass syllable_timings (post-cut start_s/end_s per "
+            "syllable) so held vowels and fast pickups keep their real spans "
+            "and rest gaps stay closed")
     if include_syllables:
         out["syllables"] = vis["syllables"]
     return out
@@ -650,20 +1020,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--max-beats", type=int, default=DEFAULT_MAX_BEATS)
+    parser.add_argument("--timings", default=None,
+                        help="JSON list of (syllable, start_s, end_s) post-cut timings")
     parser.add_argument("--decompose", action="store_true",
                         help="include the full syllable decomposition")
     parser.add_argument("--prompt-only", action="store_true",
                         help="print only the prompt hint line")
     args = parser.parse_args(argv)
+    timings = None
+    if args.timings:
+        try:
+            timings = json.loads(args.timings)
+        except ValueError as exc:
+            parser.error(f"--timings must be JSON: {exc}")
     if args.prompt_only:
         print(build_viseme_prompt_hint(args.text, start_s=args.start,
                                        duration_s=args.duration,
-                                       max_beats=args.max_beats))
+                                       max_beats=args.max_beats,
+                                       syllable_timings=timings))
         return 0
     rep = viseme_prompt_report(args.text, start_s=args.start,
                                duration_s=args.duration,
                                max_beats=args.max_beats,
-                               include_syllables=args.decompose)
+                               include_syllables=args.decompose,
+                               syllable_timings=timings)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0
 

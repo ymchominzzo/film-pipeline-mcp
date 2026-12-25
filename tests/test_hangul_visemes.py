@@ -266,9 +266,9 @@ class TestPromptHint(unittest.TestCase):
         self.assertIsInstance(hint, str)
         self.assertTrue(hint.startswith("Lip-sync mouth shapes — "))
         self.assertIn("0.00–", hint)
-        self.assertIn("lips press closed (ㅁ)", hint)
-        self.assertIn("lips press closed (ㅂ)", hint)
-        self.assertIn("Close the lips fully on every ㅁ/ㅂ", hint)
+        self.assertIn("lips press closed (m)", hint)
+        self.assertIn("lips press closed (b)", hint)
+        self.assertIn("Close the lips fully on every bilabial m/b", hint)
         self.assertIn("Keep the lips moving on every syllable", hint)
         lowered = hint.lower()
         for banned in (" don't", " do not", " no ", "not ", "never "):
@@ -352,7 +352,7 @@ class TestPromptHint(unittest.TestCase):
             capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
         self.assertIn("Lip-sync mouth shapes", proc.stdout)
-        self.assertIn("lips press closed (ㅁ)", proc.stdout)
+        self.assertIn("lips press closed (m)", proc.stdout)
         proc2 = subprocess.run(
             [sys.executable, str(ROOT / "hangul_visemes.py"),
              C02, "--duration", "3.81", "--decompose"],
@@ -386,9 +386,232 @@ class TestPromptHint(unittest.TestCase):
                 {"text": C02, "duration_s": 3.81})
             body = call.structured_content
             self.assertEqual(body["schema"], "hangul-viseme-prompt/1")
-            self.assertIn("lips press closed (ㅁ)", body["prompt_hint"])
+            self.assertIn("lips press closed (m)", body["prompt_hint"])
 
         asyncio.run(run())
+
+
+
+def _no_hangul(text: str) -> bool:
+    """True when text carries no Hangul / archaic-jamo glyphs."""
+    for ch in text:
+        code = ord(ch)
+        if (0xAC00 <= code <= 0xD7A3 or 0x1100 <= code <= 0x11FF
+                or 0x3130 <= code <= 0x318F):
+            return False
+    return True
+
+class TestArchaicHunminjeongeum(unittest.TestCase):
+    """옛한글 phoneme visemes (multilingual lyrics) — 100% English hint output."""
+
+    def test_every_archaic_glyph_maps_to_its_viseme(self):
+        expected = {
+            "ㅸ": (H.LOWER_LIP_TEETH, None),
+            "ᄫ": (H.LOWER_LIP_TEETH, None),
+            "ㆄ": (H.LOWER_LIP_TEETH_PUFF, None),
+            "ᅗ": (H.LOWER_LIP_TEETH_PUFF, None),
+            "ㅱ": (H.ROUNDED_BILABIAL_GLIDE, None),
+            "ᄝ": (H.ROUNDED_BILABIAL_GLIDE, None),
+            "ㅿ": (H.VOICED_TEETH_SLIT, None),
+            "ᅀ": (H.VOICED_TEETH_SLIT, None),
+            "ㆆ": (H.GLOTTAL_HOLD, None),
+            "ᅙ": (H.GLOTTAL_HOLD, None),
+            "ㆍ": (H.ROUND_LOW_OPEN, None),
+            "ᆞ": (H.ROUND_LOW_OPEN, None),
+            "ㆎ": (H.ROUND_LOW_OPEN, H.SMILE_SLIT),
+            "ᆡ": (H.ROUND_LOW_OPEN, H.SMILE_SLIT),
+        }
+        for glyph, (primary, secondary) in expected.items():
+            jtype, vis, sec = H.ARCHAIC_VISEME[glyph]
+            self.assertEqual(vis, primary, glyph)
+            self.assertEqual(sec, secondary, glyph)
+            recs = H.decompose_hangul(glyph)
+            self.assertEqual(len(recs), 1, glyph)
+            self.assertEqual(recs[0]["kind"], "jamo", glyph)
+            self.assertEqual(recs[0]["viseme"], primary, glyph)
+            self.assertTrue(recs[0].get("archaic"), glyph)
+            if jtype == "vowel":
+                self.assertEqual(H.visemes_for_vowel(glyph),
+                                 (primary, secondary), glyph)
+            else:
+                self.assertEqual(H.viseme_for_consonant(glyph), primary, glyph)
+
+    def test_archaic_glyph_codepoints(self):
+        # compat jamo block (U+3178, U+3184, U+3171, U+317F, U+3186,
+        # U+318D, U+318E) and the choseong/jungseong forms
+        for cp, glyph in ((0x3178, "ㅸ"), (0x3184, "ㆄ"), (0x3171, "ㅱ"),
+                          (0x317F, "ㅿ"), (0x3186, "ㆆ"), (0x318D, "ㆍ"),
+                          (0x318E, "ㆎ"), (0x112B, "ᄫ"), (0x1157, "ᅗ"),
+                          (0x111D, "ᄝ"), (0x1140, "ᅀ"), (0x1159, "ᅙ"),
+                          (0x119E, "ᆞ"), (0x11A1, "ᆡ")):
+            self.assertEqual(chr(cp), glyph)
+            self.assertIn(glyph, H.ARCHAIC_VISEME)
+
+    def test_archaic_phrases_in_hint_are_ascii_english(self):
+        hint = H.build_viseme_prompt_hint(
+            "ㅸㆍㅿㆆㆎ", start_s=0.0, duration_s=2.0)
+        self.assertTrue(hint)
+        self.assertIn("lower lip brushes upper teeth (v)", hint)
+        self.assertIn("rounded low open jaw between ah and oh (aw)", hint)
+        self.assertIn("teeth narrow in a voiced slit (z)", hint)
+        self.assertIn("brief crisp breath-hold, lips still", hint)
+        self.assertIn("narrow smile", hint)  # ㆎ glide
+        self.assertTrue(_no_hangul(hint), hint)
+
+    def test_phoneme_tokens_foreign_symbols(self):
+        toks = H.phoneme_tokens("v f z ʔ ɒ")
+        self.assertEqual([t["viseme"] for t in toks], [
+            H.LOWER_LIP_TEETH, H.LOWER_LIP_TEETH_PUFF, H.VOICED_TEETH_SLIT,
+            H.GLOTTAL_HOLD, H.ROUND_LOW_OPEN])
+        self.assertEqual([t["jamo"] for t in toks],
+                         ["ㅸ", "ㆄ", "ㅿ", "ㆆ", "ㆍ"])
+        # multi-char symbol pʰ -> ㆄ, w -> ㅱ, literal archaic glyph
+        toks2 = H.phoneme_tokens("pʰ w β ㅿ")
+        self.assertEqual([t["viseme"] for t in toks2], [
+            H.LOWER_LIP_TEETH_PUFF, H.ROUNDED_BILABIAL_GLIDE,
+            H.LOWER_LIP_TEETH, H.VOICED_TEETH_SLIT])
+        self.assertEqual(H.phoneme_tokens("hello"), [])
+        self.assertEqual(H.phoneme_tokens(None), [])
+
+    def test_all_prompt_hints_are_ascii_only(self):
+        for text, dur in ((C01, 4.208), (C02, 3.81), (C03, 4.292),
+                          ("ㅸㆍㅿ", 1.5), ("ㆄㆆㅱ", 1.2)):
+            hint = H.build_viseme_prompt_hint(text, duration_s=dur)
+            self.assertTrue(_no_hangul(hint), (text, hint))
+
+
+class TestNonEvenSyllableTiming(unittest.TestCase):
+    """강박·정박 금지 — real syllable_timings + pace/duration tags."""
+
+    def test_fast_pickup_rest_and_held_vowel_windows(self):
+        # "그래도" — two rapid pickup syllables, brief rest, 1.0 s held vowel
+        timings = [("그", 0.00, 0.09), ("래", 0.09, 0.17), ("도", 0.25, 1.25)]
+        rep = H.viseme_prompt_report("그래도", syllable_timings=timings)
+        self.assertEqual(rep["timing_mode"], "syllable_timings")
+        self.assertFalse(rep["timing_mode_uniform"])
+        self.assertEqual(rep["duration_s"], 1.25)
+        beats = rep["beats"]
+        self.assertEqual([b["kind"] for b in beats],
+                         ["syllable", "syllable", "rest", "syllable"])
+        self.assertEqual((beats[0]["start_s"], beats[0]["end_s"]), (0.0, 0.09))
+        self.assertEqual(beats[0]["pace"], "rapid")
+        self.assertEqual(beats[0]["duration_ms"], 90)
+        self.assertEqual((beats[1]["start_s"], beats[1]["end_s"]), (0.09, 0.17))
+        self.assertEqual(beats[1]["pace"], "rapid")
+        self.assertEqual((beats[2]["start_s"], beats[2]["end_s"]), (0.17, 0.25))
+        self.assertEqual(beats[2]["pace"], "brief rest")
+        self.assertEqual(beats[2]["duration_ms"], 80)
+        self.assertIn("lips softly closed/resting", beats[2]["phrase"])
+        self.assertEqual((beats[3]["start_s"], beats[3]["end_s"]), (0.25, 1.25))
+        self.assertEqual(beats[3]["pace"], "held")
+        self.assertEqual(beats[3]["duration_ms"], 1000)
+        hint = rep["prompt_hint"]
+        # exact non-even timestamp windows in the English prompt hint
+        self.assertIn("0.00–0.09s:", hint)
+        self.assertIn("0.09–0.17s:", hint)
+        self.assertIn("0.17–0.25s: brief rest (80ms, lips softly closed)", hint)
+        self.assertIn("0.25–1.25s:", hint)
+        self.assertIn("rapid (90ms)", hint)
+        self.assertIn("rapid (80ms)", hint)
+        self.assertIn("held (1000ms)", hint)
+        self.assertIn("Follow these exact syllable windows", hint)
+        self.assertTrue(_no_hangul(hint), hint)
+
+    def test_pace_classification_boundaries(self):
+        self.assertEqual(H.classify_pace(120), "rapid")
+        self.assertEqual(H.classify_pace(179), "rapid")
+        self.assertEqual(H.classify_pace(180), "steady")
+        self.assertEqual(H.classify_pace(320), "steady")
+        self.assertEqual(H.classify_pace(419), "steady")
+        self.assertEqual(H.classify_pace(420), "long")
+        self.assertEqual(H.classify_pace(749), "long")
+        self.assertEqual(H.classify_pace(750), "held")
+        self.assertEqual(H.classify_pace(950), "held")
+        self.assertEqual(H.classify_pace(200, kind="rest"), "brief rest")
+        self.assertEqual(H.classify_pace(500, kind="rest"), "brief rest")
+        self.assertEqual(H.classify_pace(650, kind="rest"), "rest")
+
+    def test_leading_trailing_rest_and_duration(self):
+        timings = [{"syllable": "내", "start_s": 0.10, "end_s": 0.40},
+                   {"syllable": "일", "start_s": 0.40, "end_s": 0.90}]
+        rep = H.viseme_prompt_report("내일", syllable_timings=timings,
+                                     duration_s=1.40)
+        kinds = [b["kind"] for b in rep["beats"]]
+        self.assertEqual(kinds, ["rest", "syllable", "syllable", "rest"])
+        self.assertEqual((rep["beats"][0]["start_s"], rep["beats"][0]["end_s"]),
+                         (0.0, 0.10))
+        self.assertEqual(rep["beats"][0]["pace"], "brief rest")
+        self.assertEqual((rep["beats"][-1]["start_s"], rep["beats"][-1]["end_s"]),
+                         (0.9, 1.4))
+        self.assertEqual(rep["beats"][-1]["pace"], "brief rest")  # 500ms boundary
+        self.assertEqual(rep["duration_s"], 1.4)
+        self.assertIn("0.90–1.40s: brief rest (500ms, lips softly closed)",
+                      rep["prompt_hint"])
+        # a longer gap (650ms) is a full "rest", not a brief one
+        rep2 = H.viseme_prompt_report(
+            "내일", syllable_timings=timings, duration_s=1.55)
+        self.assertEqual(rep2["beats"][-1]["pace"], "rest")
+        self.assertIn("0.90–1.55s: rest (650ms, lips softly closed)",
+                      rep2["prompt_hint"])
+
+    def test_no_rest_when_windows_are_contiguous(self):
+        timings = [("가", 0.0, 0.3), ("나", 0.3, 0.6), ("다", 0.6, 0.9)]
+        rep = H.viseme_prompt_report("가나다", syllable_timings=timings)
+        self.assertEqual([b["kind"] for b in rep["beats"]],
+                         ["syllable", "syllable", "syllable"])
+        self.assertNotIn("lips softly closed", rep["prompt_hint"])
+
+    def test_timings_validation_errors(self):
+        with self.assertRaises(ValueError):
+            H.build_viseme_prompt_hint("그래도",
+                                       syllable_timings=[("그", 0.0, 0.1)])
+        with self.assertRaises(ValueError):
+            H.build_viseme_prompt_hint(
+                "가나", syllable_timings=[("가", 0.5, 0.5), ("나", 0.5, 1.0)])
+        with self.assertRaises(ValueError):
+            H.build_viseme_prompt_hint(
+                "가나", syllable_timings=[("가", 0.0, 0.5)])
+        with self.assertRaises(ValueError):
+            H.build_viseme_prompt_hint("hello",
+                                       syllable_timings=[("a", 0.0, 0.5)])
+
+    def test_uniform_estimate_flag_for_multisyllable_singing(self):
+        rep = H.viseme_prompt_report(C02, duration_s=3.81)
+        self.assertEqual(rep["timing_mode"], "uniform_estimate")
+        self.assertTrue(rep["timing_mode_uniform"])
+        self.assertIn("syllable_timings", rep["timing_note"])
+        # < 4 syllables: not flagged
+        short = H.viseme_prompt_report("안녕", duration_s=1.0)
+        self.assertEqual(short["timing_mode"], "uniform_short")
+        self.assertFalse(short["timing_mode_uniform"])
+        self.assertNotIn("timing_note", short)
+
+    def test_timing_mode_does_not_force_uniform_windows(self):
+        timings = [("그", 0.00, 0.09), ("래", 0.09, 0.17), ("도", 0.25, 1.25)]
+        hint = H.build_viseme_prompt_hint("그래도", syllable_timings=timings)
+        # windows differ — not evenly divided
+        self.assertIn("0.00–0.09s", hint)
+        self.assertIn("0.25–1.25s", hint)
+        self.assertNotIn("0.00–0.42s", hint)
+
+    def test_cli_timings_smoke(self):
+        timings = json.dumps([["그", 0.0, 0.09], ["래", 0.09, 0.17],
+                              ["도", 0.25, 1.25]])
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "hangul_visemes.py"), "그래도",
+             "--timings", timings, "--prompt-only"],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+        self.assertIn("held (1000ms)", proc.stdout)
+        self.assertIn("brief rest (80ms, lips softly closed)", proc.stdout)
+        proc2 = subprocess.run(
+            [sys.executable, str(ROOT / "hangul_visemes.py"), "그래도",
+             "--timings", timings],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc2.returncode, 0, proc2.stderr[-300:])
+        data = json.loads(proc2.stdout)
+        self.assertEqual(data["timing_mode"], "syllable_timings")
+        self.assertEqual(len(data["beats"]), 4)
 
 
 if __name__ == "__main__":

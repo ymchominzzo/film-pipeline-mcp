@@ -1303,6 +1303,378 @@ class TestNegativeVfxTrigger(unittest.TestCase):
         self.assertIn("clip_negative_vfx_trigger", _rules(strict, "errors"))
 
 
+# =====================================================================
+# DIRECTING HARD GATES (Gates 2/3/4) — fail-closed errors
+# =====================================================================
+
+def _gate_card(cid="c01", **extra):
+    """A card that satisfies every directing hard gate by default."""
+    card = {
+        "clip_id": cid,
+        "prompt": "he turns slowly toward the rain, coat trailing mid-motion",
+        "shot_purpose": "establish the hero's hesitation before the chorus",
+        "camera_intent": "slow push-in with a slight parallax to reveal the cafe light",
+        "angle": "three_quarter_left",
+        "framing": "medium",
+        "motion_intent": "camera push-in + head turn",
+        "cast_id": "cast_1",
+    }
+    card.update(extra)
+    return card
+
+
+class TestDirectingHardGates(unittest.TestCase):
+    """check_sequence_directing_gates + check_clip_card(directing_gates)."""
+
+    # ---- Gate 2a: missing_shot_purpose ------------------------------
+    def test_missing_shot_purpose_and_camera_intent(self):
+        c1 = _gate_card("c01")
+        c1.pop("shot_purpose")
+        c2 = _gate_card("c02")
+        c2["camera_intent"] = "   "
+        res = G.check_sequence_directing_gates([c1, c2])
+        self.assertEqual(res["schema"], "clip-gate/1")
+        self.assertEqual(res["mode"], "sequence_directing")
+        self.assertFalse(res["passed"])
+        self.assertEqual(res["verdict"], "fail")
+        errs = [e for e in res["errors"] if e["rule"] == "clip_missing_shot_purpose"]
+        self.assertEqual(len(errs), 2)
+        self.assertEqual(errs[0]["missing_fields"], ["shot_purpose"])
+        self.assertEqual(errs[1]["missing_fields"], ["camera_intent"])
+        self.assertEqual(errs[0]["severity"], "error")
+        self.assertEqual(res["checks"]["missing_shot_purpose"], "error")
+        del_ok = G.check_sequence_directing_gates([_gate_card("c01")])
+        self.assertTrue(del_ok["passed"], del_ok.get("errors"))
+
+    def test_missing_shot_purpose_via_clip_gate_card_option(self):
+        card = _gate_card("c01")
+        card.pop("shot_purpose")
+        card.pop("camera_intent")
+        # default single-card behaviour is unchanged (checks skipped, no error)
+        legacy = G.check_clip_card(card)
+        self.assertTrue(legacy["passed"])
+        self.assertEqual(legacy["checks"]["missing_shot_purpose"], "skipped")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_missing_shot_purpose", _rules(res, "errors"))
+        self.assertEqual(res["checks"]["missing_shot_purpose"], "error")
+
+    # ---- Gate 2b: repeated_front_bust_angle -------------------------
+    def test_two_consecutive_front_bust_closeup_blocked(self):
+        c1 = _gate_card("c01", angle="front", framing="closeup")
+        c2 = _gate_card("c02", angle="front", framing="closeup")
+        res = G.check_sequence_directing_gates([c1, c2])
+        self.assertFalse(res["passed"])
+        errs = [e for e in res["errors"]
+                if e["rule"] == "clip_repeated_front_bust_angle"]
+        self.assertEqual([e["clip_id"] for e in errs], ["c02"])
+        self.assertEqual(errs[0]["angle"], "front")
+        self.assertEqual(errs[0]["framing"], "closeup")
+        self.assertEqual(res["checks"]["repeated_front_bust_angle"], "error")
+
+    def test_front_bust_medium_closeup_and_bust_family(self):
+        for framing in ("bust", "medium-closeup", "MCU", "close-up",
+                        "head-and-shoulders"):
+            c1 = _gate_card("c01", angle="front-facing", framing=framing)
+            c2 = _gate_card("c02", angle="front-facing", framing=framing)
+            res = G.check_sequence_directing_gates([c1, c2])
+            self.assertFalse(res["passed"], framing)
+            self.assertTrue(any(e["rule"] == "clip_repeated_front_bust_angle"
+                                for e in res["errors"]), framing)
+
+    def test_two_identical_but_not_bust_is_allowed_until_three(self):
+        pair = [_gate_card("c01", angle="front", framing="wide"),
+                _gate_card("c02", angle="front", framing="wide")]
+        self.assertTrue(G.check_sequence_directing_gates(pair)["passed"])
+        triple = [_gate_card("c01", angle="high_angle", framing="medium"),
+                  _gate_card("c02", angle="high_angle", framing="medium"),
+                  _gate_card("c03", angle="high_angle", framing="medium")]
+        res = G.check_sequence_directing_gates(triple)
+        self.assertFalse(res["passed"])
+        errs = [e for e in res["errors"]
+                if e["rule"] == "clip_repeated_front_bust_angle"]
+        self.assertEqual([e["clip_id"] for e in errs], ["c03"])
+        self.assertEqual(res["metrics"]["repeated_runs"][0]["run_length"], 3)
+
+    def test_angle_change_breaks_the_run(self):
+        cuts = [_gate_card("c01", angle="front", framing="closeup"),
+                _gate_card("c02", angle="profile", framing="closeup"),
+                _gate_card("c03", angle="front", framing="closeup")]
+        self.assertTrue(G.check_sequence_directing_gates(cuts)["passed"])
+
+    def test_prompt_text_fallback_detects_front_closeup(self):
+        p1 = _gate_card("c01", prompt="she sings directly toward the camera as "
+                                       "the camera pushes in to a close-up")
+        p2 = _gate_card("c02", prompt="he sings directly toward the camera, "
+                                       "medium close-up, facing the camera")
+        for c in (p1, p2):
+            c.pop("angle")
+            c.pop("framing")
+            c.pop("motion_intent")
+        res = G.check_sequence_directing_gates([p1, p2])
+        af = res["metrics"]["angles_framings"]
+        self.assertEqual(af[0]["angle"], "front")
+        self.assertEqual(af[0]["framing"], "closeup")
+        self.assertEqual(af[1]["framing"], "medium_closeup")
+        self.assertEqual(af[0]["source"], "text_fallback")
+
+    # ---- Gate 2c: static_talking_head_loop --------------------------
+    def test_two_consecutive_static_talking_heads_blocked(self):
+        c1 = _gate_card("c01", motion_intent="static", lip="ON", lyric="그래도 안녕")
+        c2 = _gate_card("c02", motion_intent="none", has_dialogue=True)
+        res = G.check_sequence_directing_gates([c1, c2])
+        self.assertFalse(res["passed"])
+        errs = [e for e in res["errors"]
+                if e["rule"] == "clip_static_talking_head_loop"]
+        self.assertEqual(len(errs), 2)
+        self.assertEqual(errs[0]["run"], ["c01", "c02"])
+
+    def test_intentional_hold_exempts(self):
+        c1 = _gate_card("c01", motion_intent="static", lip="ON",
+                        intentional_hold=True, hold_reason="dramatic last-note hold")
+        c2 = _gate_card("c02", motion_intent="static", has_dialogue=True,
+                        intentional_hold=True, hold_reason="silent stare beat")
+        res = G.check_sequence_directing_gates([c1, c2])
+        self.assertTrue(res["passed"], res.get("errors"))
+        # hold flag without a reason is NOT an exemption
+        c3 = _gate_card("c03", motion_intent="static", lip="ON",
+                        intentional_hold=True)
+        res2 = G.check_clip_card(c3, options={"directing_gates": True})
+        self.assertFalse(res2["passed"])
+        self.assertIn("clip_static_talking_head_loop", _rules(res2, "errors"))
+
+    def test_single_static_talking_head_card_option_flag(self):
+        card = _gate_card("c01", motion_intent="static", lip="ON")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_static_talking_head_loop", _rules(res, "errors"))
+
+    # ---- Gate 3: vfx_purpose_gate -----------------------------------
+    def test_unmotivated_vfx_blocked(self):
+        for prompt in ("a warm rim glow behind her hair",
+                       "golden flare bursts across the street",
+                       "spark particles drift in the air",
+                       "a magical aura blooms around the blade",
+                       "푸른 플레어가 터진다",
+                       "충격파가 퍼진다",
+                       "노란 빛줄기가 뻗는다",
+                       "특수효과가 화면에 떠오른다"):
+            card = _gate_card("c01", prompt=prompt)
+            res = G.check_clip_card(card, options={"directing_gates": True})
+            self.assertFalse(res["passed"], prompt)
+            self.assertIn("clip_unmotivated_vfx_blocked", _rules(res, "errors"),
+                          prompt)
+            err = [e for e in res["errors"]
+                   if e["rule"] == "clip_unmotivated_vfx_blocked"][0]
+            self.assertEqual(sorted(err["missing_fields"]),
+                             ["vfx_purpose", "vfx_source", "vfx_target"])
+
+    def test_vfx_with_three_field_scenario_contract_passes(self):
+        card = _gate_card(
+            "c01", prompt="a golden flare bursts from the doorway sign",
+            vfx_purpose="signal the dawn turn of the story (ending ignition)",
+            vfx_source="the cafe doorway sign lamp as the sun clears the roof",
+            vfx_target="the wet street and the three silhouettes")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertTrue(res["passed"], res.get("errors"))
+        self.assertEqual(res["checks"]["vfx_purpose_gate"], "pass")
+
+    def test_vfx_partial_contract_still_blocked_and_nested_contract(self):
+        card = _gate_card("c01", prompt="soft glow on the wet asphalt",
+                          vfx_purpose="show she is safe now")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        err = [e for e in res["errors"]
+               if e["rule"] == "clip_unmotivated_vfx_blocked"][0]
+        self.assertEqual(err["missing_fields"], ["vfx_source", "vfx_target"])
+        nested = _gate_card(
+            "c02", prompt="soft glow on the wet asphalt",
+            vfx_contract={"purpose": "safe", "source": "window lamp",
+                          "target": "asphalt"})
+        res2 = G.check_clip_card(nested, options={"directing_gates": True})
+        self.assertTrue(res2["passed"], res2.get("errors"))
+
+    def test_no_vfx_contradiction(self):
+        card = _gate_card("c01", prompt="a soft glow on her cheek", no_vfx=True)
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_vfx_token_contradicts_no_vfx", _rules(res, "errors"))
+        clean = _gate_card("c02", prompt="rain slides off the wet awning",
+                           no_vfx=True)
+        res2 = G.check_clip_card(clean, options={"directing_gates": True})
+        self.assertTrue(res2["passed"], res2.get("errors"))
+
+    def test_benign_words_are_not_vfx_tokens(self):
+        for prompt in ("a single light bulb over the cafe door",
+                       "the wet road sparkling under the streetlights"):
+            card = _gate_card("c01", prompt=prompt)
+            res = G.check_clip_card(card, options={"directing_gates": True})
+            self.assertTrue(res["passed"], (prompt, res.get("errors")))
+            self.assertEqual(res["checks"]["vfx_purpose_gate"], "pass", prompt)
+        # Korean benign words (피부/피격/피해) — allow_text_in_frame isolates
+        # the VFX token scan from the raw-Hangul gate
+        for prompt in ("피부가 젖어 있다", "피격당한 자세로 웅크린다",
+                       "피해를 입지 않았다"):
+            card = _gate_card("c01", prompt=prompt, allow_text_in_frame=True)
+            res = G.check_clip_card(card, options={"directing_gates": True})
+            self.assertTrue(res["passed"], (prompt, res.get("errors")))
+            self.assertEqual(res["checks"]["vfx_purpose_gate"], "pass", prompt)
+
+    # ---- Gate 4a: raw_hangul_in_visual_prompt -----------------------
+    def test_raw_hangul_in_prompt_blocked(self):
+        card = _gate_card("c01",
+                          prompt='he sings the line "유리 너머가 궁금해서" directly')
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_raw_hangul_in_visual_prompt", _rules(res, "errors"))
+        err = [e for e in res["errors"]
+               if e["rule"] == "clip_raw_hangul_in_visual_prompt"][0]
+        self.assertGreaterEqual(err["matches"], 1)
+        self.assertIn("prompt", err["fields"])
+
+    def test_hangul_allow_text_in_frame_exempts(self):
+        card = _gate_card("c01", prompt="a sign reads 영업중",
+                          allow_text_in_frame=True)
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertTrue(res["passed"], res.get("errors"))
+
+    def test_archaic_jamo_in_prompt_blocked(self):
+        card = _gate_card("c01", prompt="she mouths ㅸㆍㅿ slowly")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_raw_hangul_in_visual_prompt", _rules(res, "errors"))
+
+    def test_hangul_visemes_english_hint_is_gate_clean(self):
+        import hangul_visemes as H
+        hint = H.build_viseme_prompt_hint(
+            "유리 너머가 궁금해서",
+            syllable_timings=[("유", 0.0, 0.12), ("리", 0.12, 0.22),
+                              ("너", 0.30, 0.50), ("머", 0.50, 0.68),
+                              ("가", 0.68, 0.9), ("궁", 1.0, 1.2),
+                              ("금", 1.2, 1.4), ("해", 1.4, 1.7),
+                              ("서", 1.7, 2.0)])
+        card = _gate_card("c01", prompt=f"she sings, mouth shapes: {hint}")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertTrue(res["passed"], res.get("errors"))
+        self.assertEqual(res["checks"]["hangul_in_visual_prompt"], "pass")
+
+    # ---- Gate 4b: character_name_label_risk -------------------------
+    def test_character_name_label_risk(self):
+        card = _gate_card(
+            "c01",
+            prompt="Oh Miso: long soft wavy dark-brown hair. Kang Doyun: "
+                   "messy layered black hair with long bangs.")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        errs = [e for e in res["errors"]
+                if e["rule"] == "clip_character_name_label_risk"]
+        self.assertEqual(len(errs), 1)
+        self.assertIn("Oh Miso", errs[0]["labels"])
+        self.assertIn("Kang Doyun", errs[0]["labels"])
+        # declared Korean names via options are caught too
+        card2 = _gate_card("c02", prompt="서준이 웃는다")
+        res2 = G.check_clip_card(
+            card2, options={"directing_gates": True,
+                            "character_names": ["서준", "서연"]})
+        self.assertFalse(res2["passed"])
+        self.assertTrue(any(e["rule"] == "clip_character_name_label_risk"
+                            for e in res2["errors"]))
+        # normal production labels are not names
+        card3 = _gate_card(
+            "c03", prompt="Scene: a rainy street. Lighting: cool dusk key. "
+                          "Audio: light rain. Lip-sync OFF: mouth closed.")
+        res3 = G.check_clip_card(card3, options={"directing_gates": True})
+        self.assertTrue(res3["passed"], res3.get("errors"))
+
+    # ---- Gate 4c: uniform_viseme_timing -----------------------------
+    def test_uniform_viseme_timing_blocked_without_timings(self):
+        card = _gate_card("c01", lip="ON", lyric="여전히 궁금한 너의 오늘",
+                          prompt="she sings toward the camera")
+        res = G.check_clip_card(card, options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_uniform_viseme_timing", _rules(res, "errors"))
+        err = [e for e in res["errors"]
+               if e["rule"] == "clip_uniform_viseme_timing"][0]
+        self.assertEqual(err["syllable_count"], 10)
+
+    def test_uniform_viseme_timing_exemptions(self):
+        timings = [["여", 0.0, 0.1], ["전", 0.1, 0.2], ["히", 0.2, 0.3],
+                   ["궁", 0.3, 0.6]]
+        with_t = _gate_card("c01", lip="ON", lyric="여전히 궁금",
+                            syllable_timings=timings)
+        res = G.check_clip_card(with_t, options={"directing_gates": True})
+        self.assertTrue(res["passed"], res.get("errors"))
+        allow = _gate_card("c02", lip="ON", lyric="여전히 궁금한 너의 오늘",
+                           allow_uniform_viseme=True)
+        res2 = G.check_clip_card(allow, options={"directing_gates": True})
+        self.assertTrue(res2["passed"], res2.get("errors"))
+        short = _gate_card("c03", lip="ON", lyric="안녕")
+        res3 = G.check_clip_card(short, options={"directing_gates": True})
+        self.assertTrue(res3["passed"], res3.get("errors"))
+        no_lip = _gate_card("c04", lip="OFF", lyric="여전히 궁금한 너의 오늘")
+        res4 = G.check_clip_card(no_lip, options={"directing_gates": True})
+        self.assertTrue(res4["passed"], res4.get("errors"))
+
+    # ---- sequence aggregation / overrides / CLI ----------------------
+    def test_check_clip_cards_directing_gates_merges_sequence_errors(self):
+        c1 = _gate_card("c01", angle="front", framing="closeup")
+        c2 = _gate_card("c02", angle="front", framing="closeup")
+        legacy = G.check_clip_cards([c1, c2])
+        self.assertTrue(legacy["passed"])
+        res = G.check_clip_cards([c1, c2], options={"directing_gates": True})
+        self.assertFalse(res["passed"])
+        self.assertIn("clip_repeated_front_bust_angle", _rules(res, "errors"))
+        self.assertIn("sequence_directing_gates", res)
+        self.assertFalse(res["sequence_directing_gates"]["passed"])
+
+    def test_overrides_respected_for_directing_gates(self):
+        c1 = _gate_card("c01", prompt=None, angle="front", framing="closeup")
+        c1.pop("prompt")
+        c1["shot_purpose"] = ""
+        c2 = _gate_card("c02", angle="front", framing="closeup")
+        res = G.check_sequence_directing_gates(
+            [c1, c2], options={"overrides": {
+                "missing_shot_purpose": "instrument-only ambient cut",
+                "repeated_front_bust_angle": "deliberate match cut"}})
+        self.assertTrue(res["passed"], res.get("errors"))
+        rules = [o["rule"] for o in res["overrides"]]
+        self.assertIn("clip_missing_shot_purpose", rules)
+        self.assertIn("clip_repeated_front_bust_angle", rules)
+
+    def test_sequence_gate_accepts_plan_dict_and_cli(self):
+        import json as _json
+        import subprocess as _sp
+        import tempfile as _tf
+        from pathlib import Path as _P
+        plan = {"cuts": [_gate_card("c01", angle="front", framing="closeup"),
+                         _gate_card("c02", angle="front", framing="closeup")]}
+        res = G.check_sequence_directing_gates(plan)
+        self.assertFalse(res["passed"])
+        with _tf.TemporaryDirectory() as td:
+            p = _P(td) / "plan.json"
+            p.write_text(_json.dumps(plan), encoding="utf-8")
+            proc = _sp.run([sys.executable, str(ROOT / "clip_gate.py"),
+                            "sequence", str(p)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 1, proc.stderr[-300:])
+        self.assertIn("repeated_front_bust_angle", proc.stdout)
+
+    def test_sequence_gate_clean_plan_passes(self):
+        cuts = [_gate_card("c01", angle="three_quarter_left", framing="medium"),
+                _gate_card("c02", angle="front", framing="closeup"),
+                _gate_card("c03", angle="low_angle", framing="wide")]
+        res = G.check_sequence_directing_gates(cuts)
+        self.assertTrue(res["passed"], res.get("errors"))
+        self.assertEqual(set(res["checks"]), set(G.DIRECTING_GATE_CHECKS))
+        self.assertTrue(all(v == "pass" for v in res["checks"].values()))
+
+    def test_check_clip_cards_legacy_has_new_checks_skipped(self):
+        res = G.check_clip_cards([_clean_card(clip_id="c01")])
+        self.assertEqual(set(res["cards"][0]["checks"]), set(G.CHECK_NAMES))
+        self.assertEqual(res["cards"][0]["checks"]["missing_shot_purpose"],
+                         "skipped")
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(
         sys.modules[__name__])

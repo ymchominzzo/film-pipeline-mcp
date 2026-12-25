@@ -72,6 +72,22 @@ INSTRUCTIONS = (
     "duration_s, max_beats) maps Korean lyric syllables to lip/jaw viseme "
     "beats (bilabial ㅁ/ㅂ/ㅃ/ㅍ = LIPS_CLOSED anchors) and a compact "
     "English prompt hint. "
+    "#0.1 CHARACTER_ID_LOCK identity hard gate: identity_gate_check(cuts?, "
+    "manifest?, clip?, cast_id?, options?) — overlap-chain depth > 2 "
+    "(overlap_chain_too_deep), unregistered/missing cast_id against a "
+    "cast-manifest/1 (cast_1..cast_N anchor_path + hair/eye/outfit/style), "
+    "and compare_cut_identity (palette cosine, hue cosine, edge/line style "
+    "ratio, skin-tone shift, skin-coverage proxy, intra-clip start↔tail "
+    "drift -> identity_drift_blocked / style_drift_blocked). Directing hard "
+    "gates (clip_gate_check options={'directing_gates': true} or "
+    "clip_gate.check_sequence_directing_gates): repeated_front_bust_angle, "
+    "missing_shot_purpose, static_talking_head_loop, vfx_purpose_gate "
+    "(vfx_purpose + vfx_source + vfx_target, no_vfx contradiction), "
+    "raw_hangul_in_visual_prompt, character_name_label_risk, "
+    "uniform_viseme_timing. hangul_viseme_prompt_check accepts "
+    "syllable_timings (post-cut (syllable, start_s, end_s)) for non-even "
+    "singing windows + pace tags, and maps archaic Hunminjeongeum "
+    "phonemes (ㅸ ㆄ ㅱ ㅿ ㆆ ㆍ ㆎ) to English mouth-shape visemes. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -399,7 +415,8 @@ def hangul_viseme_prompt_check(text: str | None = None,
                                start_s: float = 0.0,
                                duration_s: float | None = None,
                                max_beats: int = 8,
-                               include_syllables: bool = False) -> dict[str, object]:
+                               include_syllables: bool = False,
+                               syllable_timings: list | None = None) -> dict[str, object]:
     """Korean lyric -> physical lip/jaw viseme beats + English prompt hint.
 
     Pure stdlib (0 paid calls). Decomposes Hangul syllables into
@@ -408,12 +425,61 @@ def hangul_viseme_prompt_check(text: str | None = None,
     listed in bilabial_anchors), 치음 -> NARROW_SLIT, 설음 ->
     SLIGHT_OPEN_TONGUE, 아음 -> OPEN_BACK, 후음 -> NEUTRAL_PASS; vowels ->
     WIDE_OPEN / MID_OPEN / ROUND_SMALL / ROUND_PUCKER / FLAT_WIDE /
-    SMILE_SLIT plus brief diphthong transitions. Returns
-    hangul-viseme-prompt/1: beats, visemes, bilabial_anchors, prompt_hint.
+    SMILE_SLIT plus brief diphthong transitions. Archaic Hunminjeongeum
+    letters (ㅸ v -> LOWER_LIP_TEETH, ㆄ f -> LOWER_LIP_TEETH_PUFF, ㅱ w ->
+    ROUNDED_BILABIAL_GLIDE, ㅿ z -> VOICED_TEETH_SLIT, ㆆ glottal stop ->
+    GLOTTAL_HOLD, ㆍ aw -> ROUND_LOW_OPEN, ㆎ ay -> ROUND_LOW_OPEN + glide)
+    are mapped too. The emitted prompt_hint is 100% English mouth-shape
+    descriptions (ASCII labels — no Hangul/jamo glyphs reach the prompt).
+
+    syllable_timings: list of (syllable, start_s, end_s) or dicts in
+    POST-CUT coordinates — held vowels get their real long span, fast
+    pickup syllables their real short span, and rest gaps explicitly say
+    'lips softly closed/resting'. Every window carries pace + duration tags
+    (rapid (130ms) / steady (320ms) / long (640ms) / held (950ms) /
+    brief rest (200ms, lips softly closed)). Without timings on >= 4
+    syllables timing_mode is flagged uniform_estimate. Returns
+    hangul-viseme-prompt/1: beats, visemes, bilabial_anchors, prompt_hint,
+    timing_mode.
     """
     return P.hangul_viseme_prompt_check(
         text=text, start_s=start_s, duration_s=duration_s,
-        max_beats=max_beats, include_syllables=include_syllables)
+        max_beats=max_beats, include_syllables=include_syllables,
+        syllable_timings=syllable_timings)
+
+
+@mcp.tool()
+def identity_gate_check(cuts: list | dict | str | None = None,
+                        manifest: dict | str | None = None,
+                        clip: str | None = None,
+                        cast_id: str | None = None,
+                        options: dict | None = None,
+                        max_chain: int | None = None,
+                        ffmpeg: str = "ffmpeg",
+                        ffprobe: str = "ffprobe") -> dict[str, object]:
+    """#0.1 CHARACTER_ID_LOCK fail-closed identity hard gate (0 paid calls).
+
+    Three checks, all identity-gate/1 (passed, verdict, errors, metrics, fix):
+    * cuts (+ manifest?) -> overlap-chain depth: more than max_chain (2)
+      consecutive overlap-seeded cuts without resetting to a canonical cast
+      anchor is a hard overlap_chain_too_deep error; with a cast-manifest/1
+      every character-bearing cut must declare a registered cast_id
+      (missing_cast_id / unregistered_cast_id).
+    * clip + cast_id + manifest -> compare_cut_identity: samples the cut at
+      in_s/mid/tail (options in_s, out_s, times) and compares it to the cast
+      anchor signature — palette cosine, hue cosine, edge/line style ratio,
+      skin-tone shift, skin-coverage (character-count proxy), intra-clip
+      drift -> identity_drift_blocked / style_drift_blocked below thresholds
+      (tunable: min_palette_similarity 0.75, min_style_similarity 0.65,
+      max_skin_tone_shift_deg 30, internal palette 0.78 / style 0.60 /
+      skin-luma 35, min internal skin coverage 0.30). Pixel proxies only —
+      a face-embedding model is stronger for fine facial identity.
+    * manifest only -> manifest validity (cast_anchor_missing).
+    """
+    return P.identity_gate_check(
+        cuts=cuts, manifest=manifest, clip=clip, cast_id=cast_id,
+        options=options, max_chain=max_chain, ffmpeg=ffmpeg,
+        ffprobe=ffprobe)
 
 
 @mcp.tool()

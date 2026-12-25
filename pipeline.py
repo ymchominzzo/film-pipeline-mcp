@@ -54,6 +54,7 @@ from pathlib import Path
 
 import clip_gate
 import hangul_visemes
+import identity_gate
 import loader
 import motion_qa
 import overlap_match
@@ -66,7 +67,7 @@ __all__ = [
     "pre_gen_check", "post_gen_check", "clip_gate_check",
     "clip_gate_check_cards", "video_audit_check", "motion_qa_check",
     "match_overlap_frame_check", "extract_overlap_seed_check",
-    "hangul_viseme_prompt_check",
+    "hangul_viseme_prompt_check", "identity_gate_check",
     "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
@@ -2182,6 +2183,14 @@ def clip_gate_check(card: dict | list | None = None,
     lip-sync review reminder when has_dialogue is true.  Every rule is
     overridable via overrides / checks / severity / strict — returns a
     structured clip-gate/1 verdict (passed = errors == 0).
+
+    Pass ``options={'directing_gates': True}`` (card or list) to also run the
+    fail-closed directing hard gates (Gates 2/3/4): repeated front
+    bust/closeup angle, missing shot_purpose/camera_intent, static
+    talking-head loop, unmotivated VFX (vfx_purpose + vfx_source +
+    vfx_target contract), raw Hangul in the visual prompt, character-name
+    labels and uniform (even) viseme timing.  For a cut list the same gates
+    run via ``clip_gate.check_sequence_directing_gates(cuts)``.
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "
@@ -2314,7 +2323,8 @@ def hangul_viseme_prompt_check(text: str | None = None,
                                start_s: float = 0.0,
                                duration_s: float | None = None,
                                max_beats: int = 8,
-                               include_syllables: bool = False) -> dict:
+                               include_syllables: bool = False,
+                               syllable_timings: list | None = None) -> dict:
     """Hangul lyric -> physical lip/jaw viseme beats + prompt hint (0 paid).
 
     Pure stdlib.  Decomposes Hangul syllables (choseong/jungseong/jongseong)
@@ -2322,14 +2332,59 @@ def hangul_viseme_prompt_check(text: str | None = None,
     (순음 ㅁ/ㅂ/ㅃ/ㅍ = LIPS_CLOSED anchors, 치음 = NARROW_SLIT, 설음 =
     SLIGHT_OPEN_TONGUE, 아음 = OPEN_BACK, 후음 = NEUTRAL_PASS; vowels ->
     WIDE_OPEN / MID_OPEN / ROUND_SMALL / ROUND_PUCKER / FLAT_WIDE /
-    SMILE_SLIT + brief diphthong transitions).  Returns
-    ``hangul-viseme-prompt/1``: beats, bilabial_anchors, visemes, prompt_hint.
+    SMILE_SLIT + brief diphthong transitions).  Archaic Hunminjeongeum
+    letters (ㅸ ㆄ ㅱ ㅿ ㆆ ㆍ ㆎ) map to their phoneme visemes.  The emitted
+    prompt hint is 100% English mouth-shape descriptions (no Hangul glyphs).
+
+    Pass ``syllable_timings`` [(syllable, start_s, end_s) in post-cut
+    coordinates] for non-even timing: held vowels keep their long span,
+    fast pickups their short span and rest gaps say 'lips softly closed' —
+    every window gets a pace + duration tag (rapid/steady/long/held, brief
+    rest).  Without timings on >= 4 syllables ``timing_mode`` is flagged
+    ``uniform_estimate``.  Returns ``hangul-viseme-prompt/1``: beats,
+    bilabial_anchors, visemes, prompt_hint, timing_mode.
     """
     if text is None:
         raise ValueError("hangul_viseme_prompt_check needs text")
     return hangul_visemes.viseme_prompt_report(
         str(text), start_s=start_s, duration_s=duration_s,
-        max_beats=max_beats, include_syllables=include_syllables)
+        max_beats=max_beats, include_syllables=include_syllables,
+        syllable_timings=syllable_timings)
+
+
+def identity_gate_check(cuts=None, manifest=None, clip=None, cast_id=None,
+                        options: dict | None = None,
+                        max_chain: int | None = None,
+                        ffmpeg: str = "ffmpeg",
+                        ffprobe: str = "ffprobe") -> dict:
+    """#0.1 CHARACTER_ID_LOCK hard gate — fail-closed identity lock (0 paid).
+
+    Three checks, all returning ``identity-gate/1`` (``passed``, ``verdict``,
+    ``errors``, ``metrics``, ``fix``):
+
+    * ``cuts`` -> ``check_overlap_chain_depth`` (hard ``overlap_chain_too_deep``
+      when more than ``max_chain`` (default 2) consecutive cuts seed from
+      ``overlap:*`` without resetting to a canonical cast anchor) and, when
+      ``manifest`` is given, ``check_cast_id_registration`` (hard
+      ``missing_cast_id`` / ``unregistered_cast_id`` against the canonical
+      ``cast-manifest/1``: cast_1..cast_N with anchor_path, hair/eye hints,
+      outfit_lock, style_ref, optional anchor_signature).
+    * ``clip`` + ``cast_id`` + ``manifest`` -> ``compare_cut_identity``:
+      samples the cut (image or clip at ``in_s``/mid/tail) and compares it
+      against the cast anchor signature — palette cosine, hue cosine,
+      edge/line-density style ratio, skin-tone shift, skin-coverage
+      (character-count proxy) and intra-clip start↔tail drift.  Hard errors
+      ``identity_drift_blocked`` / ``style_drift_blocked`` below thresholds
+      (tunable via options: min_palette_similarity 0.75, min_style_similarity
+      0.65, max_skin_tone_shift_deg 30, internal palette 0.78 / style 0.60 /
+      skin-luma 35 ...).  Pixel proxies only — a face-embedding model is
+      stronger for fine facial identity; human review still checks the face.
+    * ``manifest`` alone -> manifest validity report (``cast_anchor_missing``).
+    """
+    return identity_gate.check_identity_gate(
+        cuts=cuts, manifest=manifest, clip=clip, cast_id=cast_id,
+        options=options, max_chain=max_chain, ffmpeg=ffmpeg,
+        ffprobe=ffprobe)
 
 
 def post_gen_check(frames=None, spec: dict | None = None,

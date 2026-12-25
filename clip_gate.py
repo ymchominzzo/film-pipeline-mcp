@@ -154,14 +154,19 @@ field only — whether the generator obeys the card is human review.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 __all__ = [
     "check_clip_card", "check_clip_cards", "lint_clip_card",
+    "check_sequence_directing_gates",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
     "MOTION_CAMERA_PATTERNS",
+    "VFX_PURPOSE_PATTERNS", "VFX_PURPOSE_FIELDS", "HANGUL_PROMPT_RE",
+    "DIRECTING_GATE_CHECKS",
 ]
 
 SCHEMA = "clip-gate/1"
@@ -192,8 +197,18 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "entity_lock_missing", "action_speed_too_slow",
                 "vfx_unbound_surface", "global_fast_forward_excessive",
                 "speed_jump_cliff", "prop_deform_without_contact",
-                "negative_vfx_trigger")
+                "negative_vfx_trigger",
+                # --- directing hard gates (opt-in per card / sequence gate) ---
+                "missing_shot_purpose", "static_talking_head_loop",
+                "vfx_purpose_gate", "hangul_in_visual_prompt",
+                "character_name_label_risk", "uniform_viseme_timing")
 CHECK_NAMES = _CHECK_NAMES
+DIRECTING_GATE_CHECKS = (
+    "missing_shot_purpose", "repeated_front_bust_angle",
+    "static_talking_head_loop", "vfx_purpose_gate",
+    "hangul_in_visual_prompt", "character_name_label_risk",
+    "uniform_viseme_timing",
+)
 
 # rule -> (check name, default severity, fix line)
 RULES: dict[str, tuple[str, str, str]] = {
@@ -329,6 +344,68 @@ RULES: dict[str, tuple[str, str, str]] = {
         "propagation (drip/seep/spread/arc/from impact/따라 번/흐르/묻어), "
         "or declare vfx_surface_binding / surface_anchor; never use "
         "mood-only bloody/gore wording without a cause",
+    ),
+    # ------------------------------------------------------------------
+    # DIRECTING HARD GATES (fail-closed errors) — Gates 2/3/4
+    # ------------------------------------------------------------------
+    "clip_missing_shot_purpose": (
+        "missing_shot_purpose", "error",
+        "every cut must declare why it exists (shot_purpose) and what the "
+        "camera is doing and why (camera_intent) — no shot without a purpose",
+    ),
+    "clip_repeated_front_bust_angle": (
+        "repeated_front_bust_angle", "error",
+        "break the repeated shot with a different (angle, framing): 2+ "
+        "consecutive static front-facing bust/medium-closeup/closeup cuts (or "
+        "3+ identical angle+framing) reads as a stuck camera — change angle "
+        "(30° rule) or shot size and give each cut its own shot_purpose",
+    ),
+    "clip_static_talking_head_loop": (
+        "static_talking_head_loop", "error",
+        "a talking/singing character cannot sit on a static motion_intent for "
+        "consecutive cuts — add camera/body motion or declare the dramatic "
+        "hold explicitly (intentional_hold: true + hold_reason)",
+    ),
+    "clip_unmotivated_vfx_blocked": (
+        "vfx_purpose_gate", "error",
+        "#0.1 VFX_PURPOSE_CONTRACT: a prompt with any VFX/effect token must "
+        "declare the scenario contract — vfx_purpose (서사 목적: why now), "
+        "vfx_source (물리적 발생원: what emits it) and vfx_target (affected "
+        "subject/space). No floating effects without a scenario — otherwise "
+        "remove the effect wording or set no_vfx: true and describe only "
+        "grounded physics",
+    ),
+    "clip_vfx_token_contradicts_no_vfx": (
+        "vfx_purpose_gate", "error",
+        "no_vfx: true contradicts the prompt text — remove every VFX/effect "
+        "token (flare/glow/spark/burst/particles/aura/bloom/magic/energy/"
+        "beam/플레어/글로우/스파크/파티클/오라/발광/충격파/이펙트/마법/에너지) "
+        "or drop no_vfx and fill vfx_purpose + vfx_source + vfx_target",
+    ),
+    "clip_raw_hangul_in_visual_prompt": (
+        "hangul_in_visual_prompt", "error",
+        "never put raw Korean lyric strings / Hangul (U+AC00–D7A3, "
+        "U+1100–11FF, U+3130–318F) in the visual generation prompt — the "
+        "video model renders floating gibberish text (e.g. '아에수 항각'). "
+        "Convert lyrics to English mouth-shape viseme descriptions ONLY via "
+        "hangul_visemes.build_viseme_prompt_hint(text, syllable_timings=...). "
+        "If on-screen text is genuinely wanted, set allow_text_in_frame: true",
+    ),
+    "clip_character_name_label_risk": (
+        "character_name_label_risk", "error",
+        "character display names (e.g. 'Kang Doyun:' / 'Oh Miso:' / '(Oh "
+        "Miso)') in a visual prompt get rendered as floating on-screen text "
+        "labels — refer to the registered cast_id (cast_1..cast_N) and its "
+        "appearance description only, never the name",
+    ),
+    "clip_uniform_viseme_timing": (
+        "uniform_viseme_timing", "error",
+        "evenly-divided (정박) viseme timing cannot follow real singing — "
+        "pass syllable_timings [(syllable, start_s, end_s) in post-cut "
+        "coordinates] to hangul_visemes.build_viseme_prompt_hint so held "
+        "vowels keep their long span, fast pickups their short span and rest "
+        "gaps say 'lips softly closed/resting'; or set "
+        "allow_uniform_viseme: true for a deliberate even delivery",
     ),
 }
 
@@ -2068,6 +2145,713 @@ def _check_negative_vfx_trigger(card: dict, text_keys, opts: dict):
 # public API
 # ---------------------------------------------------------------------
 
+# ---------------------------------------------------------------------
+# DIRECTING HARD GATES (fail-closed errors) — Gates 2 / 3 / 4
+#
+#   Gate 2 directing_variety_gate : repeated_front_bust_angle,
+#                                   missing_shot_purpose,
+#                                   static_talking_head_loop
+#   Gate 3 vfx_purpose_gate       : unmotivated_vfx_blocked,
+#                                   vfx_token_contradicts_no_vfx
+#   Gate 4 hangul_in_visual_prompt + character_name_label_risk
+#   + uniform_viseme_timing (non-even syllable timing)
+#
+# The user's mandate: "차단게이트 무조건 박아야됨." — these are hard
+# `error`s (pass/fail closed), never advisory warnings.  They run in
+# `check_sequence_directing_gates(cuts)` (plan gate) and, per card, inside
+# `check_clip_card` / `check_clip_cards` when options `directing_gates: true`
+# is passed (legacy single-card behaviour is unchanged otherwise).
+# ---------------------------------------------------------------------
+
+def _clip_label(card: dict):
+    for key in ("clip_id", "cut_id", "id", "shot_id", "cut"):
+        if card.get(key) not in (None, ""):
+            return str(card[key])
+    return None
+
+
+# ---- shared helpers -------------------------------------------------
+
+def _as_cut_list_local(cuts) -> list:
+    if isinstance(cuts, (str, Path)):
+        p = Path(str(cuts))
+        if not p.is_file():
+            raise ValueError(f"cuts file not found: {cuts}")
+        return _as_cut_list_local(json.loads(p.read_text(encoding="utf-8")))
+    if isinstance(cuts, dict):
+        for key in ("cuts", "cards", "cut_plan", "clips", "shots"):
+            if isinstance(cuts.get(key), list):
+                return cuts[key]
+        raise ValueError("cuts dict needs a list under cuts/cards/cut_plan")
+    if isinstance(cuts, (list, tuple)):
+        return list(cuts)
+    raise TypeError("cuts must be a list of cut dicts, a dict, or a JSON path")
+
+
+def _opts_dict(options) -> dict:
+    if options is None:
+        return {}
+    if not isinstance(options, dict):
+        raise TypeError("options must be a dict or None")
+    return options
+
+
+# ---- Gate 2a: missing_shot_purpose ----------------------------------
+
+def _check_missing_shot_purpose(card: dict, opts: dict):
+    missing = []
+    if not _nonempty_str(card.get("shot_purpose")):
+        missing.append("shot_purpose")
+    if not _nonempty_str(card.get("camera_intent")):
+        missing.append("camera_intent")
+    if not missing:
+        return []
+    return [{
+        "rule": "clip_missing_shot_purpose",
+        "detail": ("shot purpose contract missing: " + ", ".join(missing)
+                   + " — every cut must say why it exists (shot_purpose) and "
+                   "what the camera is doing and why (camera_intent)"),
+        "missing_fields": missing,
+    }]
+
+
+# ---- Gate 2b: static_talking_head_loop -------------------------------
+
+_STATIC_MOTION_WORDS = (
+    "static", "none", "still", "fixed", "locked", "no_motion", "nomotion",
+    "no motion", "정지", "고정", "없음",
+)
+_TALKING_PROMPT_RE = re.compile(
+    r"\bsing(?:s|ing)\b|\blip[-\s]?sync\s*(?::\s*)?on\b|"
+    r"\bspeaks?\s+the\s+line\b|\btalking\b",
+    re.I)
+
+
+def _motion_intent(card: dict):
+    for key in ("motion_intent", "character_motion_intent", "motion_mode"):
+        val = _nonempty_str(card.get(key))
+        if val:
+            return val
+    return None
+
+
+def _is_static_motion(card: dict) -> bool:
+    mi = _motion_intent(card)
+    if mi is None:
+        return False
+    m = re.sub(r"[\s\-]+", "_", mi.strip().lower())
+    for w in _STATIC_MOTION_WORDS:
+        ww = re.sub(r"[\s\-]+", "_", w)
+        if m == ww or ww in m:
+            return True
+    return False
+
+
+def _is_talking_singing(card: dict, text_keys=()) -> bool:
+    for key in ("has_dialogue", "lip_sync", "singing", "sing", "is_singing"):
+        if _truthy(card.get(key)):
+            return True
+    lip = card.get("lip")
+    if isinstance(lip, str) and lip.strip().lower() in (
+            "on", "true", "yes", "1", "lip-sync", "sync"):
+        return True
+    for _key, text in _collect_prompt_text(card, text_keys or _TEXT_KEYS):
+        if _TALKING_PROMPT_RE.search(text):
+            return True
+    return False
+
+
+def _has_intentional_hold(card: dict) -> bool:
+    return (_truthy(card.get("intentional_hold"))
+            and bool(_nonempty_str(card.get("hold_reason"))))
+
+
+def _is_static_talking_head(card: dict, text_keys=()) -> bool:
+    if not _is_static_motion(card):
+        return False
+    if _has_intentional_hold(card):
+        return False
+    return _is_talking_singing(card, text_keys)
+
+
+def _check_static_talking_head_loop(card: dict, text_keys, opts: dict):
+    if not _is_static_talking_head(card, text_keys):
+        return []
+    return [{
+        "rule": "clip_static_talking_head_loop",
+        "detail": ("motion_intent is static/none on a talking/singing "
+                   "character without an intentional dramatic hold "
+                   "(intentional_hold: true + hold_reason) — give the cut "
+                   "camera or body motion"),
+        "motion_intent": _motion_intent(card),
+    }]
+
+
+# ---- Gate 2c: repeated_front_bust_angle (sequence level) -------------
+
+_FRONT_ANGLE_ALIASES = frozenset((
+    "front", "frontal", "front_facing", "front_on", "front_view",
+    "eye_level", "eye_level_front", "straight_on", "straight_on_front",
+    "centered_front", "centred_front",
+))
+_BUST_FRAMING_ALIASES = frozenset((
+    "bust", "bust_shot", "head_shoulders", "head_and_shoulders",
+    "medium_closeup", "medium_close_up", "mcu", "closeup", "close_up", "cu",
+))
+_FRAMING_TEXT_PATTERNS = (
+    ("extreme_closeup", re.compile(
+        r"\bextreme\s+close[-\s]?up\b|\bECU\b")),
+    ("medium_closeup", re.compile(
+        r"\bmedium\s+close[-\s]?up\b|\bMCU\b")),
+    ("bust", re.compile(
+        r"\bbust\s+shot\b|\bhead[-\s]and[-\s]shoulders\b")),
+    ("closeup", re.compile(r"\bclose[-\s]?up\b")),
+    ("medium", re.compile(
+        r"\bmedium\s+shot\b|\bcowboy\s+shot\b")),
+    ("wide", re.compile(
+        r"\bwide\s+(?:shot|view|cinematic\s+view|establishing|frame)\b|"
+        r"\bestablishing\s+shot\b|\bfull\s+shot\b|\blong\s+shot\b")),
+)
+_ANGLE_TEXT_PATTERNS = (
+    ("front", re.compile(
+        r"\bdirectly\s+toward\s+the\s+camera\b|\btoward\s+the\s+camera\b|"
+        r"\bfacing\s+the\s+camera\b|\bfront[-\s]facing\b|\bstraight\s+on\b")),
+    ("over_shoulder", re.compile(r"\bover[-\s]the[-\s]shoulder\b")),
+    ("profile", re.compile(r"\bprofile\b|\bside\s+view\b")),
+    ("back", re.compile(r"\bfrom\s+behind\b")),
+    ("low_angle", re.compile(r"\blow[-\s]angle\b")),
+    ("high_angle", re.compile(r"\bhigh[-\s]angle\b")),
+)
+_FRAMING_KEYS = ("framing", "shot_size", "shot_scale", "frame_size", "shot_framing")
+_ANGLE_KEYS = ("angle", "camera_angle", "shot_angle", "camera_angle_deg")
+
+
+def _norm_token(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return re.sub(r"[\s\-]+", "_", value.strip().lower())
+
+
+def _cut_angle_framing(card: dict, text_keys=()) -> dict:
+    """(angle, framing) of one cut: declared fields first, then a
+    conservative prompt-text fallback (only for clear phrases)."""
+    angle_raw = None
+    for key in _ANGLE_KEYS:
+        angle_raw = _nonempty_str(card.get(key))
+        if angle_raw:
+            break
+    framing_raw = None
+    for key in _FRAMING_KEYS:
+        framing_raw = _nonempty_str(card.get(key))
+        if framing_raw:
+            break
+    source = "declared" if (angle_raw or framing_raw) else "text"
+    angle = _norm_token(angle_raw) if angle_raw else None
+    framing = _norm_token(framing_raw) if framing_raw else None
+    if angle is None or framing is None:
+        text = "\n".join(t for _k, t in _collect_prompt_text(card, text_keys or _TEXT_KEYS))
+        if angle is None:
+            for name, pat in _ANGLE_TEXT_PATTERNS:
+                if pat.search(text):
+                    angle = name
+                    break
+        if framing is None:
+            for name, pat in _FRAMING_TEXT_PATTERNS:
+                if pat.search(text):
+                    framing = name
+                    break
+    return {"angle": angle, "framing": framing,
+            "declared": bool(angle_raw or framing_raw),
+            "text_fallback": (angle is not None or framing is not None)
+                             and not (angle_raw or framing_raw)}
+
+
+# ---- Gate 3: vfx_purpose_gate (NO math/weight heuristic) -------------
+
+VFX_PURPOSE_FIELDS = ("vfx_purpose", "vfx_source", "vfx_target")
+
+VFX_PURPOSE_PATTERNS = (
+    ("lens flare", re.compile(r"\blens\s+flares?\b", re.I)),
+    ("golden flare", re.compile(r"\bgolden\s+flares?\b", re.I)),
+    ("rim glow", re.compile(r"\brim\s+glow(?:s|ing)?\b", re.I)),
+    ("flare", re.compile(r"\bflares?\b|\bflared\b|\bflaring\b", re.I)),
+    ("glow", re.compile(r"\bglow(?:s|ing|ed)?\b", re.I)),
+    ("spark", re.compile(r"\bsparks?\b|\bsparkl(?:e|es|ed)\b", re.I)),
+    ("burst", re.compile(r"\bbursts?\b|\bbursting\b", re.I)),
+    ("shockwave", re.compile(r"\bshock\s?wave\b", re.I)),
+    ("particles", re.compile(r"\bparticles?\b|\bparticulate\b", re.I)),
+    ("aura", re.compile(r"\bauras?\b", re.I)),
+    ("bloom", re.compile(r"\bblooms?\b|\bblooming\b", re.I)),
+    ("magic", re.compile(r"\bmagic(?:al)?\b", re.I)),
+    ("energy", re.compile(r"\benergy\b|\benergies\b", re.I)),
+    ("beam", re.compile(r"\bbeams?\b", re.I)),
+    ("플레어", re.compile(r"플레어")),
+    ("글로우", re.compile(r"글로우")),
+    ("스파크", re.compile(r"스파크")),
+    ("파티클", re.compile(r"파티클")),
+    ("오라", re.compile(r"오라")),
+    ("발광", re.compile(r"발광")),
+    ("충격파", re.compile(r"충격파")),
+    ("빛무리", re.compile(r"빛무리")),
+    ("빛줄기", re.compile(r"빛줄기")),
+    ("이펙트", re.compile(r"이펙트")),
+    ("특수효과", re.compile(r"특수효과")),
+    ("마법", re.compile(r"마법")),
+    ("에너지", re.compile(r"에너지")),
+)
+# benign normal words masked before the VFX scan (never effects)
+_VFX_BENIGN_PHRASES = (
+    "light bulb", "light bulbs", "lightbulb", "피부", "피격", "피해",
+)
+
+
+def _mask_benign_vfx(text: str) -> str:
+    out = text
+    for phrase in _VFX_BENIGN_PHRASES:
+        out = re.sub(re.escape(phrase), " ", out, flags=re.I)
+    return out
+
+
+def _scan_vfx_tokens(text: str) -> dict:
+    masked = _mask_benign_vfx(text)
+    hits: dict[str, int] = {}
+    for name, pat in VFX_PURPOSE_PATTERNS:
+        n = len(pat.findall(masked))
+        if n:
+            hits[name] = n
+    return hits
+
+
+def _vfx_contract_values(card: dict) -> dict:
+    contract = card.get("vfx_contract")
+    if not isinstance(contract, dict):
+        contract = {}
+    out = {}
+    for field, short in (("vfx_purpose", "purpose"),
+                         ("vfx_source", "source"),
+                         ("vfx_target", "target")):
+        val = card.get(field)
+        if not _nonempty_str(val):
+            val = contract.get(field) or contract.get(short)
+        out[field] = _nonempty_str(val)
+    return out
+
+
+def _check_vfx_purpose_gate(card: dict, text_keys, opts: dict):
+    texts = _collect_prompt_text(card, text_keys)
+    total: dict[str, int] = {}
+    snippets: list[str] = []
+    for _key, text in texts:
+        hits = _scan_vfx_tokens(text)
+        for name, n in hits.items():
+            total[name] = total.get(name, 0) + n
+        if hits and len(snippets) < 4:
+            for name, pat in VFX_PURPOSE_PATTERNS:
+                if name in hits:
+                    m = pat.search(_mask_benign_vfx(text))
+                    if m:
+                        s = max(0, m.start() - 30)
+                        e = min(len(text), m.end() + 30)
+                        sn = text[s:e].replace("\n", " ")
+                        if sn not in snippets:
+                            snippets.append(sn)
+                    break
+    no_vfx = _truthy(card.get("no_vfx"))
+    if total and no_vfx:
+        return [{
+            "rule": "clip_vfx_token_contradicts_no_vfx",
+            "detail": ("no_vfx: true contradicts the visual prompt — VFX "
+                       "tokens found: " + ", ".join(sorted(total))),
+            "vfx_tokens": total, "snippets": snippets,
+        }]
+    if not total:
+        return []
+    contract = _vfx_contract_values(card)
+    missing = [f for f in VFX_PURPOSE_FIELDS if not contract.get(f)]
+    if not missing:
+        return []
+    return [{
+        "rule": "clip_unmotivated_vfx_blocked",
+        "detail": ("VFX/effect token(s) in the visual prompt without the "
+                   "3-field scenario contract — tokens: "
+                   + ", ".join(f"{k} x{v}" for k, v in sorted(total.items()))
+                   + "; missing: " + ", ".join(missing)),
+        "vfx_tokens": total,
+        "missing_fields": missing,
+        "snippets": snippets,
+    }]
+
+
+# ---- Gate 4a: raw_hangul_in_visual_prompt ----------------------------
+
+HANGUL_PROMPT_RE = re.compile(r"[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]+")
+
+
+def _check_hangul_in_visual_prompt(card: dict, text_keys, opts: dict):
+    if _truthy(card.get("allow_text_in_frame")):
+        return []
+    hit_fields = []
+    snippets: list[str] = []
+    total = 0
+    for key, text in _collect_prompt_text(card, text_keys):
+        matches = list(HANGUL_PROMPT_RE.finditer(text))
+        if not matches:
+            continue
+        hit_fields.append(key)
+        total += len(matches)
+        for m in matches[:4]:
+            s = max(0, m.start() - 16)
+            e = min(len(text), m.end() + 16)
+            sn = text[s:e].replace("\n", " ")
+            if sn not in snippets:
+                snippets.append(sn)
+    if not total:
+        return []
+    return [{
+        "rule": "clip_raw_hangul_in_visual_prompt",
+        "detail": ("raw Hangul found in the visual generation prompt "
+                   f"({total} match(es) in {', '.join(hit_fields)}) — the "
+                   "video model renders floating gibberish text; convert the "
+                   "lyric to English mouth-shape viseme descriptions with "
+                   "hangul_visemes.py instead"),
+        "matches": total, "fields": hit_fields, "snippets": snippets[:5],
+    }]
+
+
+# ---- Gate 4b: character_name_label_risk ------------------------------
+
+_NAME_LABEL_RE = re.compile(
+    r"(?:^|[.!?]\s+)([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){0,2})\s*:")
+_PAREN_NAME_RE = re.compile(
+    r"\(([A-Z][A-Za-z'’\-]+\s+[A-Z][A-Za-z'’\-]+)\)")
+_NAME_LABEL_EXCLUDE_WORDS = frozenset((
+    "scene", "lighting", "audio", "style", "camera", "composition", "mood",
+    "action", "subject", "character", "setting", "shot", "note", "notes",
+    "prompt", "wardrobe", "time", "location", "background", "foreground",
+    "lens", "format", "aspect", "motion", "expression", "title",
+    "transition", "music", "sound", "sfx", "vfx", "duration", "resolution",
+    "lip", "sync", "off", "on", "voice", "language", "text", "subtitle",
+    "speaker", "dialogue", "lyric", "lyrics", "tempo", "rhythm", "color",
+    "colour", "grade", "palette", "frame", "framing", "angle", "focus",
+    "depth", "output", "input", "reference", "references", "visual",
+))
+
+
+def _declared_character_names(card: dict, opts: dict) -> list[str]:
+    names: list[str] = []
+
+    def add(v):
+        if isinstance(v, str) and v.strip():
+            names.append(v.strip())
+        elif isinstance(v, (list, tuple)):
+            for item in v:
+                add(item)
+        elif isinstance(v, dict):
+            for key in ("name", "display_name", "label"):
+                if isinstance(v.get(key), str) and v[key].strip():
+                    names.append(v[key].strip())
+
+    for src in (opts.get("character_names"), card.get("character_names"),
+                card.get("cast_names"), card.get("cast_display_names")):
+        add(src)
+    return names
+
+
+def _check_character_name_label_risk(card: dict, text_keys, opts: dict):
+    names = _declared_character_names(card, opts)
+    labels: list[str] = []
+    snippets: list[str] = []
+    for _key, text in _collect_prompt_text(card, text_keys):
+        for nm in names:
+            if nm and nm.lower() in text.lower() and nm not in labels:
+                labels.append(nm)
+                idx = text.lower().find(nm.lower())
+                snippets.append(text[max(0, idx - 24):idx + len(nm) + 24].replace("\n", " "))
+        for m in _NAME_LABEL_RE.finditer(text):
+            label = m.group(1).strip()
+            words = [w.lower() for w in re.split(r"\s+", label)]
+            if any(w in _NAME_LABEL_EXCLUDE_WORDS for w in words):
+                continue
+            # single generic capitalized word + colon is too ambiguous
+            # unless it is a declared character name
+            if label not in labels:
+                labels.append(label)
+            snippets.append(text[max(0, m.start(1) - 24):m.end(1) + 24].replace("\n", " "))
+        for m in _PAREN_NAME_RE.finditer(text):
+            label = m.group(1).strip()
+            if label not in labels:
+                labels.append(label)
+            snippets.append(text[max(0, m.start() - 12):m.end() + 12].replace("\n", " "))
+    if not labels:
+        return []
+    return [{
+        "rule": "clip_character_name_label_risk",
+        "detail": ("character display-name label(s) in the visual prompt: "
+                   + ", ".join(f"'{x}'" for x in labels[:6])
+                   + " — the video model renders them as floating on-screen "
+                   "text; use the registered cast_id + appearance description"),
+        "labels": labels[:12], "snippets": snippets[:5],
+    }]
+
+
+# ---- Gate 4c / timing: uniform_viseme_timing -------------------------
+
+def _hangul_syllable_count(text: str) -> int:
+    return sum(1 for ch in text if 0xAC00 <= ord(ch) <= 0xD7A3)
+
+
+def _has_syllable_timings(card: dict) -> bool:
+    for key in ("syllable_timings", "syllable_timing", "viseme_timings"):
+        val = card.get(key)
+        if isinstance(val, (list, tuple)) and len(val) > 0:
+            return True
+    return False
+
+
+def _check_uniform_viseme_timing(card: dict, text_keys, opts: dict):
+    if _truthy(card.get("allow_uniform_viseme")):
+        return []
+    if not _is_talking_singing(card, text_keys):
+        return []
+    if _has_syllable_timings(card):
+        return []
+    lyric = card.get("lyric")
+    if not isinstance(lyric, str) or not lyric.strip():
+        lyric = "\n".join(t for _k, t in _collect_prompt_text(card, text_keys or _TEXT_KEYS))
+    n = _hangul_syllable_count(lyric or "")
+    timing_mode = _nonempty_str(card.get("timing_mode"))
+    flagged = n >= 4 or (timing_mode or "").lower() == "uniform_estimate"
+    if not flagged:
+        return []
+    return [{
+        "rule": "clip_uniform_viseme_timing",
+        "detail": (f"singing/lip-sync cut with {n} Hangul syllables uses "
+                   "evenly-divided (uniform_estimate) viseme timing and "
+                   "declares no syllable_timings — held vowels and fast "
+                   "pickup syllables will be out of beat"),
+        "syllable_count": n,
+    }]
+
+
+# ---- sequence gate ---------------------------------------------------
+
+def _emit_into(cand: dict, card: dict, options: dict, label, idx,
+               errors: list, warnings: list, overrides: list,
+               states: dict) -> None:
+    policy = _policy(card, options)
+    rule = cand["rule"]
+    check = RULES[rule][0]
+    severity = _rule_severity(rule, policy)
+    if severity == "off":
+        _add_state(states, check, "off")
+        return
+    detail = cand.get("detail") or ""
+    extra = {k: v for k, v in cand.items() if k not in ("rule", "detail")}
+    reason = _override_reason(rule, policy)
+    if reason:
+        rec = _override_record(rule, label, reason, detail)
+        rec["card_index"] = idx
+        overrides.append(rec)
+        _add_state(states, check, "override")
+        return
+    issue = _issue(rule, severity, detail, label, **extra)
+    issue["card_index"] = idx
+    if severity == "error":
+        errors.append(issue)
+        _add_state(states, check, "error")
+    else:
+        warnings.append(issue)
+        _add_state(states, check, "warning")
+
+
+def check_sequence_directing_gates(cuts, options: dict | None = None) -> dict:
+    """HARD fail-closed directing gates over an ordered cut list / plan.
+
+    Runs the three requested hard gates plus the hangul/name/timing gates:
+
+    * **Gate 2 directing_variety_gate**
+      - ``missing_shot_purpose`` — cut lacks ``shot_purpose`` or ``camera_intent``
+      - ``static_talking_head_loop`` — 2+ consecutive cuts with static/none
+        ``motion_intent`` on a talking/singing character without
+        ``intentional_hold: true`` + ``hold_reason``
+      - ``repeated_front_bust_angle`` — 2+ consecutive cuts sharing the same
+        front-facing bust / medium-closeup / closeup (``angle`` + ``framing``
+        fields, conservative prompt-text fallback), or 3+ consecutive cuts
+        with identical (angle, framing) of any type
+    * **Gate 3 vfx_purpose_gate** (scenario contract, no math weights)
+      - ``unmotivated_vfx_blocked`` — any VFX token without all three of
+        ``vfx_purpose`` + ``vfx_source`` + ``vfx_target``
+      - ``vfx_token_contradicts_no_vfx`` — ``no_vfx: true`` but VFX token
+        still in the prompt
+    * **Gate 4 hangul_in_visual_prompt + character_name_label_risk**
+      - ``raw_hangul_in_visual_prompt`` — raw Hangul in the visual prompt
+        (unless ``allow_text_in_frame: true``)
+      - ``character_name_label_risk`` — character display name label
+    * **uniform_viseme_timing** — singing cut >= 4 syllables with no
+      ``syllable_timings`` unless ``allow_uniform_viseme: true``
+
+    Returns ``clip-gate/1`` (``mode: "sequence_directing"``, ``passed``,
+    ``verdict``, ``errors``, ``checks``, ``metrics``).
+    """
+    options = _opts_dict(options)
+    cut_list = _as_cut_list_local(cuts)
+    text_keys = tuple(options.get("text_keys") or _TEXT_KEYS)
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    overrides: list[dict] = []
+    states: dict[str, str] = {}
+    labels: list[str] = []
+    af: list[dict] = []
+
+    def card_of(idx):
+        card = cut_list[idx]
+        if not isinstance(card, dict):
+            raise TypeError(f"cuts[{idx}] must be a dict")
+        return card
+
+    for idx, card in enumerate(cut_list):
+        card = card_of(idx)
+        label = _clip_label(card) or f"index_{idx}"
+        labels.append(label)
+        af.append(_cut_angle_framing(card, text_keys))
+        for cand in _check_missing_shot_purpose(card, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+        for cand in _check_vfx_purpose_gate(card, text_keys, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+        for cand in _check_hangul_in_visual_prompt(card, text_keys, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+        for cand in _check_character_name_label_risk(card, text_keys, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+        for cand in _check_uniform_viseme_timing(card, text_keys, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+
+    # ---- static talking-head runs (2+ consecutive) --------------------
+    run_start = None
+    for idx in range(len(cut_list) + 1):
+        hit = (idx < len(cut_list)
+               and _is_static_talking_head(card_of(idx), text_keys))
+        if hit and run_start is None:
+            run_start = idx
+        if not hit and run_start is not None:
+            run_end = idx - 1
+            if run_end > run_start:
+                run = labels[run_start:run_end + 1]
+                for j in range(run_start + 1, run_end + 1):
+                    cand = {
+                        "rule": "clip_static_talking_head_loop",
+                        "detail": (
+                            f"static talking-head loop: {run_end - run_start + 1} "
+                            f"consecutive cuts ({' -> '.join(run)}) have "
+                            "motion_intent static/none on a talking/singing "
+                            "character without intentional_hold + hold_reason"),
+                        "run": run,
+                    }
+                    _emit_into(cand, card_of(j), options, labels[j], j,
+                               errors, warnings, overrides, states)
+            run_start = None
+    # single static talking-head cuts still emit a per-cut error
+    for idx in range(len(cut_list)):
+        if _is_static_talking_head(card_of(idx), text_keys):
+            # only when the run did not already emit for this cut
+            already = any(e.get("rule") == "clip_static_talking_head_loop"
+                          and e.get("card_index") == idx for e in errors)
+            if not already:
+                run_len = 1
+                for cand in _check_static_talking_head_loop(
+                        card_of(idx), text_keys, options):
+                    _emit_into(cand, card_of(idx), options, labels[idx],
+                               idx, errors, warnings, overrides, states)
+
+    # ---- repeated_front_bust_angle (consecutive same angle+framing) ---
+    runs: list[dict] = []
+    i = 0
+    n = len(cut_list)
+    while i < n:
+        a = af[i]["angle"]
+        f = af[i]["framing"]
+        if not a or not f:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and af[j]["angle"] == a and af[j]["framing"] == f:
+            j += 1
+        if j - i >= 2:
+            runs.append({"angle": a, "framing": f,
+                         "start_index": i, "end_index": j - 1,
+                         "run_length": j - i,
+                         "cuts": labels[i:j]})
+        i = j
+
+    for run in runs:
+        a, f = run["angle"], run["framing"]
+        front_bust = a in _FRONT_ANGLE_ALIASES and f in _BUST_FRAMING_ALIASES
+        length = run["end_index"] - run["start_index"] + 1
+        start_emit = run["start_index"] + 1 if front_bust else (
+            run["start_index"] + 2 if length >= 3 else None)
+        if start_emit is None:
+            continue
+        for j in range(start_emit, run["end_index"] + 1):
+            why = ("static front-facing bust/closeup repeated"
+                   if front_bust else "identical (angle, framing) x3+")
+            cand = {
+                "rule": "clip_repeated_front_bust_angle",
+                "detail": (
+                    f"repeated shot: {length} consecutive cuts "
+                    f"({ ' -> '.join(run['cuts']) }) share the same "
+                    f"(angle={a}, framing={f}) — {why}"),
+                "angle": a, "framing": f, "run": run["cuts"], "run_length": length,
+            }
+            _emit_into(cand, card_of(j), options, labels[j], j, errors,
+                       warnings, overrides, states)
+
+    for name in DIRECTING_GATE_CHECKS:
+        states.setdefault(name, "pass")
+    passed = not errors
+    checks = {name: states.get(name, "pass") for name in DIRECTING_GATE_CHECKS}
+    undeclared = [labels[k] for k in range(n)
+                  if not af[k]["angle"] or not af[k]["framing"]]
+    metrics = {
+        "cuts": n,
+        "angles_framings": [
+            {"cut_id": labels[k], "angle": af[k]["angle"],
+             "framing": af[k]["framing"],
+             "source": ("declared" if af[k]["declared"] else
+                        ("text_fallback" if af[k]["text_fallback"] else "none"))}
+            for k in range(n)],
+        "undeclared_angle_framing_cuts": undeclared,
+        "repeated_runs": runs,
+        "talking_singing_cuts": [labels[k] for k in range(n)
+                                 if _is_talking_singing(card_of(k), text_keys)],
+    }
+    out = {
+        "schema": SCHEMA,
+        "tool": TOOL,
+        "mode": "sequence_directing",
+        "passed": passed,
+        "verdict": "pass" if passed else "fail",
+        "counts": {"cuts": n, "errors": len(errors),
+                   "warnings": len(warnings), "overrides": len(overrides)},
+        "checks": checks,
+        "metrics": metrics,
+    }
+    if errors:
+        out["errors"] = errors
+    if warnings:
+        out["warnings"] = warnings
+    if overrides:
+        out["overrides"] = overrides
+    out["limit"] = ("directing hard gates (0 paid calls) — declaration/text "
+                    "contract lint only; the generator obeying the card and "
+                    "the final picture are human review")
+    return out
+
+
+
 def check_clip_card(card: dict, *, prev_end_frame_ref=None,
                     options: dict | None = None) -> dict:
     """Lint one pre-generation clip card -> structured ``clip-gate/1`` JSON."""
@@ -2142,6 +2926,24 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_vfx_unbound_surface(card, text_keys, opts),
          "vfx_unbound_surface")
 
+    # --- directing hard gates (Gates 2/3/4) — opt-in per card ---
+    if _truthy(opts.get("directing_gates", False)):
+        emit(_check_missing_shot_purpose(card, opts), "missing_shot_purpose")
+        emit(_check_static_talking_head_loop(card, text_keys, opts),
+             "static_talking_head_loop")
+        emit(_check_vfx_purpose_gate(card, text_keys, opts), "vfx_purpose_gate")
+        emit(_check_hangul_in_visual_prompt(card, text_keys, opts),
+             "hangul_in_visual_prompt")
+        emit(_check_character_name_label_risk(card, text_keys, opts),
+             "character_name_label_risk")
+        emit(_check_uniform_viseme_timing(card, text_keys, opts),
+             "uniform_viseme_timing")
+    else:
+        for _name in ("missing_shot_purpose", "static_talking_head_loop",
+                      "vfx_purpose_gate", "hangul_in_visual_prompt",
+                      "character_name_label_risk", "uniform_viseme_timing"):
+            _add_state(states, _name, "skipped")
+
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
                        or card.get("prev_clip_end_frame_ref")
@@ -2199,6 +3001,12 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
     """
     if not isinstance(cards, (list, tuple)):
         raise TypeError("cards must be a list of clip-card dicts")
+    seq_directing = bool(isinstance(options, dict)
+                         and _truthy(options.get("directing_gates")))
+    per_card_options = options
+    if seq_directing:
+        per_card_options = dict(options)
+        per_card_options.pop("directing_gates", None)
     results: list[dict] = []
     end_by_id: dict[str, object] = {}
     prev_id = None
@@ -2221,10 +3029,11 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
                 prev_ref = prev_end
         elif prev_id is not None:
             prev_ref = prev_end
-        card_opts = options
+        card_opts = per_card_options
         if prev_speed is not None \
                 and not any(card.get(k) is not None for k in _PREV_SPEED_KEYS):
-            card_opts = dict(options) if isinstance(options, dict) else {}
+            card_opts = (dict(per_card_options)
+                         if isinstance(per_card_options, dict) else {})
             card_opts.setdefault("prev_speed_x", prev_speed)
             if prev_ramped:
                 card_opts.setdefault("prev_speed_ramp_effect", True)
@@ -2250,7 +3059,20 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
                     item.setdefault("clip_id", str(cid))
                 bucket.append(item)
 
-    passed = all(r.get("passed") for r in results)
+    seq = None
+    if seq_directing:
+        seq = check_sequence_directing_gates(cards, options=options)
+        for item in seq.get("errors") or []:
+            item = dict(item)
+            item.setdefault("scope", "sequence_directing")
+            errors.append(item)
+        for item in seq.get("overrides") or []:
+            item = dict(item)
+            item.setdefault("scope", "sequence_directing")
+            overrides.append(item)
+
+    passed = (all(r.get("passed") for r in results)
+              and (seq is None or seq.get("passed")))
     out: dict = {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -2260,6 +3082,8 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
                    "warnings": len(warnings), "overrides": len(overrides)},
         "cards": results,
     }
+    if seq is not None:
+        out["sequence_directing_gates"] = seq
     if errors:
         out["errors"] = errors
     if warnings:
@@ -2275,3 +3099,43 @@ def lint_clip_card(card: dict, *, prev_end_frame_ref=None,
     """Alias of ``check_clip_card`` (lint naming used by other tools)."""
     return check_clip_card(card, prev_end_frame_ref=prev_end_frame_ref,
                            options=options)
+
+
+# ---------------------------------------------------------------------
+# CLI — card / cards / sequence directing gates (0 paid calls)
+# ---------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="clip_gate: clip-card lint + directing hard gates")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_card = sub.add_parser("card", help="lint one clip card (JSON file)")
+    p_card.add_argument("path")
+    p_card.add_argument("--directing", action="store_true",
+                        help="enable the directing hard gates (Gates 2/3/4)")
+
+    p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
+    p_cards.add_argument("path")
+    p_cards.add_argument("--directing", action="store_true")
+
+    p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
+    p_seq.add_argument("path")
+
+    args = parser.parse_args(argv)
+    data = json.loads(Path(args.path).read_text(encoding="utf-8"))
+    options = {"directing_gates": True} if getattr(args, "directing", False) else None
+    if args.cmd == "card":
+        res = check_clip_card(data, options=options)
+    elif args.cmd == "cards":
+        res = check_clip_cards(_as_cut_list_local(data), options=options)
+    else:
+        res = check_sequence_directing_gates(data, options=None)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res.get("passed") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
