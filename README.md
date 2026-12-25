@@ -20,6 +20,11 @@ https://github.com/ymchominzzo/film-pipeline-mcp
 > - **자연 생성 재생 속도는 `1.0–1.35×`(기본 `1.25–1.30×`)**. `1.35×` 초과는 비·옷자락·배경·주인공부터 좀비까지 함께 빨라지는 **전역 빨리감기(global fast-forward)** — `intentional_fast_forward: true` 또는 `speed_ramp_effect: true` 명시 비트만. `clip_gate_check`가 `global_fast_forward_excessive`로 검사.
 > - **인접 컷 속도 연속성**: 연속 컷 배속 차이 **`≤ 0.25×`**(램프/의도 대비 제외) — `1.5× → 2.43×` 속도 절벽(`speed_jump_cliff`) 금지.
 > - **체감 속도 ≠ 전역 빨리감기**: 코어 트림 · 컷 타이밍 · 임팩트 히트스톱/셰이크 · 휩 전환 · 디제틱 사운드 트랜지언트로. `1.0×` 미만은 **명시적 의도 슬로 모션 비트**(`intentional_slowmo: true`)뿐(`action_speed_too_slow`).
+>
+> ## #0.6 HANDLE_OVERLAP (I2V 핸들 겹침 물리 매칭 — 2026-12-25)
+>
+> - **연속 I2V 체인은 블라인드 `2.5s` 컷 금지** — `C(n)` 시작 프레임은 `C(n-1)`의 **`cut_out - overlap_s`(기본 `2.5s`, `2.0–3.0s` 핸들)** 프레임이다(`extract_overlap_seed_check`). 생성 후 `match_overlap_frame_check`가 `C(n)` raw `[1.8, 3.5]s` 안에서 **위치·실루엣(visual+edge) + 배경 정렬(`bg_shift_px`) + 동작 방향 연속성(`motion_dir_delta_deg`)** 합산 `composite_error ≤ ε`(기본 `0.18`)인 착지 프레임 `k*`를 찾아 **`hard_cut_at_match`** 한다.
+> - `composite_error > ε`면 억지 하드 컷 금지 — **`angle_cut_or_whip_fallback`**(`30°` 앵글 컷 / 4–6프레임 휩 블러). 개막·하드 컷 단독 샷의 `2.0–3.0s` 프리롤 규칙은 그대로 유지.
 
 영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
 Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
@@ -169,11 +174,11 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (48개)
+## 도구 목록 (51개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (9)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (12)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
@@ -182,6 +187,9 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) ⑧ **#0 WORLD_LOCK**(2026-12-24): `entity_lock_missing`(다중 컷 카드 — `seq_index > 0` 또는 `multi_shot: true` — 에 `entity_lock`/`anchor_frame`/`prev_end_frame` 누락, 또는 액션 컷에 단독 `t2v` 모드 → 앵커 프레임 + I2V 체이닝 요구. `appearance_prop_flow` 선택 필드로 `cumulative_damage`/`intentional_transform` 선언) ⑨ **#0.5 ACTION_SPEED_NATURAL**(2026-12-25 개정): `action_speed_too_slow`(선언한 `playback_speed_x`가 `< 1.0` → 자연 배속 **1.0–1.35×**, 기본 **1.25–1.30×**; 미선언은 자연 1.0×로 통과, `intentional_slowmo: true`면 예외), `global_fast_forward_excessive`(`> 1.35×` 전역 빨리감기 경고 — `intentional_fast_forward`/`speed_ramp_effect` 면제), `speed_jump_cliff`(인접 컷 배속 차이 `> 0.25×` — `prev_playback_speed_x` 또는 `check_clip_cards` 이전 카드에서 연결, `speed_ramp_effect`/`intentional_speed_contrast` 면제) ⑩ **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING**(2026-12-25): `vfx_unbound_surface`(잔류 표면 VFX — `blood`/`bloody`/`gore`/`blood-soaked`/`splatter`/`피`/`혈흔`/`피투성이`/`그을음`/`soot`/`scorch`/`얼룩`/`stain` — 에 3D 표면 결속이 없을 때 경고: `vfx_surface_binding`/`surface_anchor` 필드도 없고 호스트(skin·blade·shutter·floor·ground·sleeve) + 전파 단서(drip/seep/spread/arc/from impact/따라 번/흐르/묻어)도 없으면 **No Wallpaper(3D 표면 부착) · No Stamp(접촉점→궤적→번짐)** 위반) ⑪ **강체 인과**(2026-12-25): `prop_deform_without_contact`(프롬프트가 금속 셔터·콘크리트 벽·유리·문 같은 강체 소품을 출렁/찌그러/휘게 하면서 물리 접촉어(hit/slam/strike/impact/collide·충돌/격돌/부딪/타격/맞아)가 없을 때 경고 — 접촉 전 리플·판 전체 휘어짐 금지) ⑫ **긍정 전용 재질 제약**(2026-12-25): `negative_vfx_trigger`(`no burst`/`no shockwave`/`no energy`/`no splash`/`no anime`/`no vfx`/`no magic`·버스트 없/충격파 없/효과 없/이펙트 없 같은 부정 효과 문구 → 오히려 AI 버스트 VFX를 유발; 구조화 `rewrite_hint`로 2차 생성용 긍정문 재작성안 제시: `bare practical camera footage; faint dust, rain spray, and localized metallic dent only`) |
 | `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트). `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 `motion-qa/1`(아래 모션 QA 절)도 비차단 진단으로 싣는다(기본 꺼짐 — 같은 단일 디코드에 가지로 합류, 15초 720p 기준 +~3초) |
 | `motion_qa_check` | `video`(완성 mp4), `clip_b?`(주면 접합 검사), `options?`(`include_curve`, `footplant`, `sharpness`, `use_numpy`, `sharpness_fps`, 임계값 override …), `ffmpeg`, `ffprobe` | **모션 QA — `h3-combat-impact`(MIT) 이식** (0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe`). `clip_b` 없으면 `motion-qa/1`: 24fps 환산 모션 곡선(`motion_curve_24fps`), `end_stall`(마지막 2 s/중단 < 0.60), `opening_weak`(오프닝 0.8 s < 0.50×중단), `opening_stall`/`opening_stall_frames`/`recommended_head_trim_s`(앞 저모션 워밍업 → 머리 하드컷 초), `low_motion_span_s`(전체의 35% 아래 지속 > 0.8 s), `peak_count`(1.8× 초과 피크 수·24fps 환산, < 4는 액션 클립 권고), `overall_too_static`(24fps 환산 < 14; **연속/저컷 I2V 체인 예외** — 컷 점프 0(`cut_spike_count`/`scene_cut_count`) & `end_stall` false & `low_motion_span_s` 0 & `peak_count` ≥ 2면 `overall_too_static_suppressed` + `overall_static_note: continuous_shot_no_cut_jumps`, `overall_too_static_raw`에 원값 보존), 실제 fps·2:3 pulldown, `footplant_slide`(경계 ≥ 18.5 & 경계/중앙 ≥ 1.35·1 s 버킷 — 휴리스틱), `sharpness`(회색 Laplacian 분산 median/p10). `clip_b`를 주면 `motion-qa-seam/1`: 경계 프레임 차분 < ±8 이웃 중위수의 0.50× = dead seam, < 0.70× weak. `duplicate_head_frame`(B 첫 프레임이 A 마지막 프레임을 반복 — 경계 차분이 weak 미만이면서 B 자체 첫 전환들보다 0.85× 아래) + `recommended_drop_frames`(0 또는 1). `attribution`(MIT, Copyright (c) 2026 ayase0307) 포함 |
+| `match_overlap_frame_check` | `prev_clip?` + `prev_cut_out_s?` (또는 `prev_frame?` + `prev_motion_vec?`), `next_clip`, `options?`(`search_start_s=1.8`, `search_end_s=3.5`, `tolerance_epsilon=0.18`, `step_frames`, `top_n`, `work_width=320`, `overlap_s=2.5`, `weights`, `use_numpy`, `bg_shift_scale_px` …), `ffmpeg`, `ffprobe` | **핸들 겹침 물리 프레임 매칭 `overlap-match/1`**(0원, 표준 라이브러리+`ffmpeg`/`ffprobe`, NumPy 선택) — `prev_clip`의 `prev_cut_out_s` 프레임(직전 프레임→컷 벡터 포함)을 기준으로 `next_clip` raw `[1.8, 3.5]s` 후보 프레임을 스캔해 `visual_diff`(MAE)·`edge_diff`(상대 엣지 구조차)·`bg_shift_px`(외곽 4패치 블록 매칭, 소스 px)·`motion_dir_delta_deg`/`motion_cosine`(Lucas-Kanade 블록 광류 방향 연속성) 가중 합 `composite_error` 산출 → `best_frame_idx`, `best_time_s`, `tolerance_epsilon`, `within_tolerance`, `recommended_action`(`hard_cut_at_match` / `angle_cut_or_whip_fallback`), `top_candidates`(상위 5). `composite_error ≤ ε`면 하드 컷, 초과면 30° 앵글 컷·휩 폴백 |
+| `extract_overlap_seed_check` | `clip`, `cut_out_s`, `overlap_s=2.5`, `out_path?`, `ffmpeg`, `ffprobe` | **`overlap-seed/1`** — `C(n-1)`의 `cut_out_s - overlap_s` 프레임(기본 `2.5s`, `2.0–3.0s` 핸들)을 `C(n)` I2V 시작 프레임 PNG로 추출(`seed_time_s`, `seed_frame_index`, `overlap_within_rule`, `out_path`, `written`). 그 뒤 생성된 raw에 `match_overlap_frame_check` |
+| `hangul_viseme_prompt_check` | `text`, `start_s=0.0`, `duration_s?`, `max_beats=8`, `include_syllables=False` | **한글 자모→입모양 비짐 `hangul-viseme-prompt/1`**(순수 표준 라이브러리, 0원) — 한글 음절을 (초성·중성·종성)으로 분해하고 훈민정음 오음(순음 `ㅁㅂㅃㅍ`→`LIPS_CLOSED`, 치음→`NARROW_SLIT`, 설음→`SLIGHT_OPEN_TONGUE`, 아음→`OPEN_BACK`, 후음→`NEUTRAL_PASS`)·모음 개구도/원순도(ㅏㅑㅘ `WIDE_OPEN`, ㅓㅕㅝ `MID_OPEN`, ㅗㅛ `ROUND_SMALL`, ㅜㅠ `ROUND_PUCKER`, ㅡ `FLAT_WIDE`, ㅣ `SMILE_SLIT`, 이중모음은 주 형상+짧은 전이)를 물리적 입모양 태그로 매핑. `visemes`(연속 동일 병합), `bilabial_anchors`(모든 `ㅁ/ㅂ/ㅃ/ㅍ` 폐쇄 강조), `beats`, `prompt_hint`(Veo/Flow/Kling용 간결한 영어 긍정문, 기본 8비트 이내) |
 | `post_gen_check` | `frames?`(경로/목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?`, `video?`, `black_luma=16`, `black_ratio=0.98`, `min_duration_s?`, `max_duration_s?`, `require_audio=False`, `silence_db=-50`, `run_framecheck=True`, `full=False` | ② 생성 후 코드 게이트 `gate/1`(0원) — 파일 존재·디코드·해상도·블랙프레임(루마 히스토그램) + ffprobe 길이/비디오·오디오 스트림 + ffmpeg volumedetect 무음 + Framecheck 측정 프록시. `verdict` `pass|human_review|fail`, 남은 것은 `human_review.items`(눈/VLM) |
 | `review_output` | `frames`(경로 또는 경로 목록), `spec?`(= `review_spec`), `trace_id?`, `extra_checks?` | `review-output/1` — `checks`, `passed`, `verdict`, `failed_checks`, `skipped`, `human_review`, `suggestions` |
 | `post_edit_concat` | `clips`(`[{input, start_s, end_s, speed?, audio?}]` — `start_s`/`end_s` 대신 `beat_window` 또는 `clip_start_s`/`clip_end_s`), `output`, `speed?`, `execute=False`, `overwrite=False`, `crf=18`, `preset`, `fps?`, `include_audio=True` | `post-edit/1` — 클립별 트림·배속 후 길이, `total_duration_s`, `ffmpeg_command`/`ffmpeg_command_str`, 실행 결과(`returncode`, `output_duration_s`, `duration_matches_expected`), `warnings`, `errors` |
@@ -444,6 +452,29 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - 출력 스키마·키·수치는 기존과 동일하다(실영상 3편 전수 비교 일치). 결합 패스가 실패하면(필터 누락 등) 각 측정이 기존 개별 패스로 폴백해 **같은 `skipped[]` 사유**를 보고한다.
 - 실측(`alley-zombie-8arts-blade-v2-15s.mp4`, 15 s 1280×720 24 fps): `video_audit` 6.55→3.32 s(ffmpeg 7→2), `motion_qa` 7.43→3.90 s(ffmpeg 5→1), 결합 13.61→6.33 s(ffmpeg 12→2, 비디오 풀디코드 12→1), 전 체크 off 6.41→0.04 s(ffmpeg 7→0).
 
+## 핸들 겹침 프레임 매칭 (`match_overlap_frame_check` · `extract_overlap_seed_check`, 2026-12-25)
+
+연속 I2V 체인에서 `C(n)`을 `C(n-1)` 마지막 프레임으로 시작해 앞 `2.5s`를 블라인드 컷하면 `C(n-1) 끝` vs `C(n) +2.5s`의 2.5초 시공간 점프가 생긴다. 대신 **핸들 겹침(handle-overlap)** 으로 물리 오차 범위 안의 착지 프레임을 찾는다 (0원, `overlap_match.py`, 표준 라이브러리 + `ffmpeg`/`ffprobe` CLI, NumPy는 선택 빠른 경로).
+
+1. **시드**: `extract_overlap_seed_check(clip, cut_out_s, overlap_s=2.5)` → `C(n-1)`의 `cut_out_s - overlap_s` 프레임(`2.0–3.0s` 핸들)을 PNG로 추출 → `C(n)` I2V 시작 프레임으로 사용(`extract_overlap_seed()` 동일).
+2. **후보 스캔**: `match_overlap_frame_check(prev_clip, next_clip, prev_cut_out_s)` → `next_clip` raw `[search_start_s=1.8, search_end_s=3.5]s` 프레임을 1프레임(또는 `step_frames`) 간격으로 채점.
+   - `visual_diff`: 320폭 회색 프레임 정규화 MAE(0..1)
+   - `edge_diff`: 상대 엣지 구조차 `mean|Δedge| / max(mean edge, 1)` (0..1, 실루엣·포지션 정렬)
+   - `bg_shift_px`: 외곽 4패치 블록 매칭 배경 이동(소스 해상도 px, `bg_shift_scale_px`=폭 3%에서 penalty 1)
+   - `motion_dir_delta_deg` / `motion_cosine`: 직전 프레임→컷 벡터 vs 후보 `k→k+1` 벡터(블록 Lucas-Kanade, 역방향 = penalty 1)
+   - `composite_error = 0.40·visual + 0.25·edge + 0.15·bg + 0.20·motion`(모션 불가 시 나머지로 재정규화)
+3. **판정**: `composite_error ≤ tolerance_epsilon`(기본 `0.18`) → `within_tolerance: true`, `recommended_action: "hard_cut_at_match"`; 초과 → `"angle_cut_or_whip_fallback"`(30° 앵글 컷·4–6프레임 휩 블러). `top_candidates` 상위 5개로 사람이 확인.
+4. **실측 기준선(2026-12-25, 구 파일럿)**: `c01_raw.mp4` f160(`prev_cut_out_s=6.6667`) ↔ `c02_raw.mp4` — 구 C02는 C01 마지막 프레임 시드(≠ `-2.5s`)이므로 `best_frame_idx 44 (1.833s)`, `composite_error 0.4315`, `visual_diff 0.1168`, `edge_diff 0.8402`, `bg_shift_px 34.93`, `motion_dir_delta_deg 51.9°` → `within_tolerance false` / `angle_cut_or_whip_fallback`. 새 `-2.5s` 시드 체인의 기준선은 이 값보다 크게 낮아야 한다.
+
+## 한글 자모 → 입모양 비짐 (`hangul_viseme_prompt_check`, 2026-12-25)
+
+`hangul_visemes.py`(순수 표준 라이브러리)가 한글 음절(`U+AC00..U+D7A3`)을 `(초성, 중성, 종성)`으로 분해하고 훈민정음 오음·개구도/원순도를 물리적 입모양 태그로 매핑한다.
+
+- **자음(초성·종성)**: 순음 `ㅁ ㅂ ㅃ ㅍ` → `LIPS_CLOSED`(입술 완전 폐쇄·개방 — 모든 발생을 `bilabial_anchors`에 강조), 치음 `ㅅ ㅆ ㅈ ㅉ ㅊ` → `NARROW_SLIT`, 설음 `ㄴ ㄷ ㄸ ㅌ ㄹ` → `SLIGHT_OPEN_TONGUE`, 아음 `ㄱ ㄲ ㅋ` → `OPEN_BACK`, 후음 `ㅇ ㅎ` → `NEUTRAL_PASS`(모음 형상 따름). 종성 겹받침(`ㄳ ㄵ ㄶ ㄺ ㄻ ㄼ ㄽ ㄾ ㄿ ㅀ ㅄ`)은 대표음으로 단순화(`ㄻ→ㅁ`, `ㄿ→ㅂ`, `ㅄ→ㅂ`).
+- **모음**: `ㅏ ㅑ ㅘ` → `WIDE_OPEN`, `ㅓ ㅕ ㅝ` → `MID_OPEN`, `ㅗ ㅛ` → `ROUND_SMALL`, `ㅜ ㅠ` → `ROUND_PUCKER`, `ㅡ` → `FLAT_WIDE`, `ㅣ` → `SMILE_SLIT`. 이중모음 `ㅐ ㅒ ㅔ ㅖ ㅚ ㅟ ㅙ ㅞ ㅢ`는 주 형상 + 짧은 전이 태그(`brief: true`).
+- **API**: `decompose_hangul(text)`, `syllables_to_visemes(text)`(연속 동일 비짐 병합 + `bilabial_anchors`), `build_viseme_prompt_hint(text, start_s=0.0, duration_s=None, max_beats=8)`(간결한 영어 긍정문 프롬프트 한 줄), `viseme_prompt_report(...)`(`hangul-viseme-prompt/1` 구조 JSON). CLI: `python3 hangul_visemes.py "멍든 모서리로 웃어 보네" --duration 3.81 --prompt-only`.
+- 프롬프트 예(실측 Chorus 1): `Lip-sync mouth shapes — 0.00–1.15s: lips press closed (ㅁ) then mid-open then lips ajar then lips press closed (ㅁ); … Close the lips fully on every ㅁ/ㅂ and release into the vowel. Keep the lips moving on every syllable from the first frame.`
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -502,12 +533,14 @@ E2E 확인: `stillgen_compile` → `canvaslint_text` → `canvaslint_lint`가 **
 ```sh
 cd work/film-pipeline-mcp
 python3 tests/test_pipeline.py     # ALL PASS (87 tests), mcp 미설치면 서버 스모크 skip
-python3 tests/test_clip_gate.py    # ALL PASS (88 tests)
+python3 tests/test_clip_gate.py    # ALL PASS (102 tests)
 python3 tests/test_video_audit.py  # ALL PASS (46 tests)
-python3 tests/test_motion_qa.py    # ALL PASS (44 tests)
-# mcp 설치 환경에서는 서버 도구 48개·리소스·outputSchema 스모크 포함
+python3 tests/test_motion_qa.py    # ALL PASS (56 tests)
+python3 tests/test_overlap_match.py  # ALL PASS (26 tests; 실파일럿 기준선은 파일 있을 때만)
+python3 tests/test_hangul_visemes.py # ALL PASS (24 tests; 순수 표준 라이브러리, python3 -S 동작)
+# mcp 설치 환경에서는 서버 도구 51개·리소스·outputSchema 스모크 포함
 # CI: .github/workflows/test.yml — Ubuntu + Python 3.11/3.12, ffmpeg 포함
-#     스킬 팩 12개 레포는 scripts/clone_repos.sh(vendor/)로 받은 뒤 4개 스위트 전체 실행
+#     스킬 팩 12개 레포는 scripts/clone_repos.sh(vendor/)로 받은 뒤 6개 스위트 전체 실행
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -548,13 +581,17 @@ work/film-pipeline-mcp/
 ├── clip_gate.py          # 생성 전 클립 카드 린트/게이트 (순수 표준 라이브러리, clip-gate/1)
 ├── video_audit.py        # 생성 후 렌더 감사 (표준 라이브러리+ffmpeg/ffprobe CLI, video-audit/1)
 ├── motion_qa.py          # 모션 QA — h3-combat-impact(MIT) 이식: 24fps 모션 곡선·정체/개장/저활동/피크·발 미끄러짐 휴리스틱·선예도·접합 dead seam (motion-qa/1, motion-qa-seam/1)
+├── overlap_match.py      # 핸들 겹침 물리 매칭 — 시드 추출(-overlap_s)·착지 프레임 탐색(visual/edge/bg_shift/LK 모션) (overlap-match/1, overlap-seed/1)
+├── hangul_visemes.py     # 한글 자모→물리 입모양 비짐: 오음·개구도/원순도 매핑·이중모음 전이·ㅁ/ㅂ/ㅃ/ㅍ 폐쇄 앵커·영어 프롬프트 힌트 (hangul-visemes/1, hangul-viseme-prompt/1)
 ├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 48개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 51개 + skill:// 리소스
 ├── scripts/
 │   └── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 └── tests/
     ├── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
     ├── test_clip_gate.py # clip_gate 단위 테스트 (표준 라이브러리만, python3 -S 동작)
     ├── test_video_audit.py # video_audit 단위·합성 클립·실영상 기준선 테스트
-    └── test_motion_qa.py # motion_qa 단위·합성 클립·실영상 1.0×/2.0× 벤치마크·MCP 스모크 테스트
+    ├── test_motion_qa.py # motion_qa 단위·합성 클립·실영상 1.0×/2.0× 벤치마크·MCP 스모크 테스트
+    ├── test_overlap_match.py # overlap_match 점수 함수·합성 겹침/반전/불일치 클립·실파일럿 기준선·MCP 스모크
+    └── test_hangul_visemes.py # hangul_visemes 분해·오음/모음 매핑·앵커·프롬프트 힌트·CLI·MCP 스모크
 ```

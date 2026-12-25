@@ -62,6 +62,16 @@ INSTRUCTIONS = (
     "(end_stall, opening_weak, low_motion_span_s, peak_count), the "
     "footplant/ground-slide heuristic, sharpness (Laplacian variance) and, "
     "with clip_b, a seam dead-spot check. "
+    "Handle-overlap I2V matching: extract_overlap_seed_check(clip, cut_out_s, "
+    "overlap_s=2.5) writes the C(n-1) frame at cut_out - overlap_s as the "
+    "next shot seed; match_overlap_frame_check(prev_clip, next_clip, "
+    "prev_cut_out_s) scans next_clip [1.8, 3.5] s for the physical landing "
+    "frame (visual MAE + relative edge diff + background shift + motion "
+    "direction continuity) and returns hard_cut_at_match or "
+    "angle_cut_or_whip_fallback. hangul_viseme_prompt_check(text, start_s, "
+    "duration_s, max_beats) maps Korean lyric syllables to lip/jaw viseme "
+    "beats (bilabial ㅁ/ㅂ/ㅃ/ㅍ = LIPS_CLOSED anchors) and a compact "
+    "English prompt hint. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -332,6 +342,78 @@ def motion_qa_check(video: str,
     """
     return P.motion_qa_check(video=video, clip_b=clip_b, options=options,
                              ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+@mcp.tool()
+def match_overlap_frame_check(prev_clip: str | None = None,
+                              next_clip: str | None = None,
+                              prev_cut_out_s: float | None = None,
+                              prev_frame: str | None = None,
+                              prev_motion_vec: list | None = None,
+                              options: dict | None = None,
+                              ffmpeg: str = "ffmpeg",
+                              ffprobe: str = "ffprobe") -> dict[str, object]:
+    """Physical handle-overlap landing-frame matcher on chained I2V shots.
+
+    Reference = prev_clip at prev_cut_out_s (or prev_frame + optional
+    prev_motion_vec [dx,dy] source px/frame). Scans next_clip raw frames in
+    [search_start_s, search_end_s] (default 1.8-3.5 s) and scores visual MAE
+    (visual_diff), relative edge-structure diff (edge_diff), coarse outer-
+    patch background shift (bg_shift_px) and Lucas-Kanade direction
+    continuity (motion_dir_delta_deg / motion_cosine). Returns
+    overlap-match/1 (0 paid): best_frame_idx, best_time_s, composite_error,
+    tolerance_epsilon, within_tolerance, recommended_action
+    (hard_cut_at_match | angle_cut_or_whip_fallback) and top_candidates.
+    options: search_start_s, search_end_s, step_frames, top_n,
+    tolerance_epsilon (0.18), work_width (320), overlap_s (2.5), weights,
+    use_numpy, bg_shift_scale_px, include_all_scores.
+    """
+    return P.match_overlap_frame_check(
+        prev_clip=prev_clip, next_clip=next_clip,
+        prev_cut_out_s=prev_cut_out_s, prev_frame=prev_frame,
+        prev_motion_vec=prev_motion_vec, options=options,
+        ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+@mcp.tool()
+def extract_overlap_seed_check(clip: str | None = None,
+                               cut_out_s: float | None = None,
+                               overlap_s: float = 2.5,
+                               out_path: str | None = None,
+                               ffmpeg: str = "ffmpeg",
+                               ffprobe: str = "ffprobe") -> dict[str, object]:
+    """Extract C(n-1) at cut_out_s - overlap_s as the C(n) I2V seed PNG.
+
+    overlap_s default 2.5 s inside the 2.0-3.0 s preroll handle. Writes the
+    frame to out_path (default: <clip stem>_overlap_seed_<t>s.png next to the
+    clip) and returns overlap-seed/1: seed_time_s, seed_frame_index,
+    overlap_within_rule, out_path, written, out_bytes.
+    """
+    return P.extract_overlap_seed_check(
+        clip=clip, cut_out_s=cut_out_s, overlap_s=overlap_s,
+        out_path=out_path, ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+@mcp.tool()
+def hangul_viseme_prompt_check(text: str | None = None,
+                               start_s: float = 0.0,
+                               duration_s: float | None = None,
+                               max_beats: int = 8,
+                               include_syllables: bool = False) -> dict[str, object]:
+    """Korean lyric -> physical lip/jaw viseme beats + English prompt hint.
+
+    Pure stdlib (0 paid calls). Decomposes Hangul syllables into
+    choseong/jungseong/jongseong and maps Hunminjeongeum articulatory
+    categories to visemes: 순음 ㅁ/ㅂ/ㅃ/ㅍ -> LIPS_CLOSED (every occurrence
+    listed in bilabial_anchors), 치음 -> NARROW_SLIT, 설음 ->
+    SLIGHT_OPEN_TONGUE, 아음 -> OPEN_BACK, 후음 -> NEUTRAL_PASS; vowels ->
+    WIDE_OPEN / MID_OPEN / ROUND_SMALL / ROUND_PUCKER / FLAT_WIDE /
+    SMILE_SLIT plus brief diphthong transitions. Returns
+    hangul-viseme-prompt/1: beats, visemes, bilabial_anchors, prompt_hint.
+    """
+    return P.hangul_viseme_prompt_check(
+        text=text, start_s=start_s, duration_s=duration_s,
+        max_beats=max_beats, include_syllables=include_syllables)
 
 
 @mcp.tool()

@@ -53,8 +53,10 @@ import threading
 from pathlib import Path
 
 import clip_gate
+import hangul_visemes
 import loader
 import motion_qa
+import overlap_match
 import skills_index as _skills
 import verify
 import video_audit
@@ -63,6 +65,8 @@ __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
     "pre_gen_check", "post_gen_check", "clip_gate_check",
     "clip_gate_check_cards", "video_audit_check", "motion_qa_check",
+    "match_overlap_frame_check", "extract_overlap_seed_check",
+    "hangul_viseme_prompt_check",
     "compact_verdict", "packs_hash",
     "normalize_beat_window",
     "skills_index", "skill_get",
@@ -2244,6 +2248,88 @@ def motion_qa_check(video: str | None = None, clip_b: str | None = None,
                                     ffmpeg=ffmpeg, ffprobe=ffprobe)
     return motion_qa.motion_qa(str(video), options=options, ffmpeg=ffmpeg,
                                ffprobe=ffprobe)
+
+
+def match_overlap_frame_check(prev_clip: str | None = None,
+                              next_clip: str | None = None,
+                              prev_cut_out_s: float | None = None,
+                              prev_frame: str | None = None,
+                              prev_motion_vec: list | None = None,
+                              options: dict | None = None,
+                              ffmpeg: str = "ffmpeg",
+                              ffprobe: str = "ffprobe") -> dict:
+    """Physical handle-overlap frame matcher on a chained I2V shot (0 paid).
+
+    Reference = ``prev_clip`` at ``prev_cut_out_s`` (incoming motion vector
+    from the previous frame) or ``prev_frame`` + optional ``prev_motion_vec``
+    ``[dx, dy]`` source px/frame.  Scans ``next_clip`` raw frames inside
+    ``options['search_start_s'..'search_end_s']`` (default 1.8-3.5 s) and
+    scores visual MAE, relative edge-structure diff, background alignment
+    shift and Lucas-Kanade motion direction continuity.  Returns
+    ``overlap-match/1``: best_frame_idx / best_time_s, composite_error,
+    visual_diff, edge_diff, motion_dir_delta_deg, bg_shift_px,
+    tolerance_epsilon, within_tolerance, recommended_action
+    (hard_cut_at_match | angle_cut_or_whip_fallback) and top_candidates.
+    """
+    if next_clip is None or not str(next_clip).strip():
+        raise ValueError("match_overlap_frame_check needs next_clip")
+    has_prev_clip = bool(prev_clip and str(prev_clip).strip())
+    has_prev_frame = bool(prev_frame and str(prev_frame).strip())
+    if not has_prev_clip and not has_prev_frame:
+        raise ValueError("match_overlap_frame_check needs prev_clip "
+                         "(+ prev_cut_out_s) or prev_frame")
+    if has_prev_clip and prev_cut_out_s is None:
+        raise ValueError("match_overlap_frame_check needs prev_cut_out_s "
+                         "with prev_clip")
+    return overlap_match.match_overlap_frame(
+        prev_clip=prev_clip, next_clip=next_clip,
+        prev_cut_out_s=prev_cut_out_s, options=options,
+        prev_frame=prev_frame, prev_motion_vec=prev_motion_vec,
+        ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+def extract_overlap_seed_check(clip: str | None = None,
+                               cut_out_s: float | None = None,
+                               overlap_s: float = 2.5,
+                               out_path: str | None = None,
+                               ffmpeg: str = "ffmpeg",
+                               ffprobe: str = "ffprobe") -> dict:
+    """Extract ``C(n-1)`` at ``cut_out_s - overlap_s`` as the next I2V seed.
+
+    Default overlap_s = 2.5 s inside the 2.0-3.0 s preroll handle.  Writes
+    the frame PNG to out_path (default next to the clip) and returns
+    ``overlap-seed/1``: seed_time_s, seed_frame_index, overlap_within_rule,
+    out_path, written.
+    """
+    if clip is None or not str(clip).strip():
+        raise ValueError("extract_overlap_seed_check needs clip")
+    if cut_out_s is None:
+        raise ValueError("extract_overlap_seed_check needs cut_out_s")
+    return overlap_match.extract_overlap_seed(
+        clip, cut_out_s, overlap_s=overlap_s, out_path=out_path,
+        ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+def hangul_viseme_prompt_check(text: str | None = None,
+                               start_s: float = 0.0,
+                               duration_s: float | None = None,
+                               max_beats: int = 8,
+                               include_syllables: bool = False) -> dict:
+    """Hangul lyric -> physical lip/jaw viseme beats + prompt hint (0 paid).
+
+    Pure stdlib.  Decomposes Hangul syllables (choseong/jungseong/jongseong)
+    and maps Hunminjeongeum articulatory categories to visceral mouth states
+    (순음 ㅁ/ㅂ/ㅃ/ㅍ = LIPS_CLOSED anchors, 치음 = NARROW_SLIT, 설음 =
+    SLIGHT_OPEN_TONGUE, 아음 = OPEN_BACK, 후음 = NEUTRAL_PASS; vowels ->
+    WIDE_OPEN / MID_OPEN / ROUND_SMALL / ROUND_PUCKER / FLAT_WIDE /
+    SMILE_SLIT + brief diphthong transitions).  Returns
+    ``hangul-viseme-prompt/1``: beats, bilabial_anchors, visemes, prompt_hint.
+    """
+    if text is None:
+        raise ValueError("hangul_viseme_prompt_check needs text")
+    return hangul_visemes.viseme_prompt_report(
+        str(text), start_s=start_s, duration_s=duration_s,
+        max_beats=max_beats, include_syllables=include_syllables)
 
 
 def post_gen_check(frames=None, spec: dict | None = None,
