@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Literal
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -96,6 +97,20 @@ INSTRUCTIONS = (
     "out-of-contract values are fail-closed errors with the field and a "
     "concrete fix. templates/reset_5shot_sequence.json is the PASS-verified "
     "5-shot starter plan for the Flow credit reset. "
+    "Model capability profiles: model_fit_check(cuts?, model='generic') "
+    "checks a cut plan against model_profiles.json (max_duration_s, "
+    "max_resolution, max_independent_subjects, fast_action_risk, "
+    "prop_count_conservation, cross_clip_identity, prompt density) with "
+    "actionable fix + recommended_model per issue. Supported models: "
+    "veo-3.1-lite (measured/reviewed — 720p, 8s, 2 subjects, high fast-action "
+    "risk, weak prop count, no cross-clip identity), veo-3.1-fast (reviewed, "
+    "not lab-measured — 4K ceiling, better motion, prop-count/end-frame "
+    "caveats), veo-3.1-full (reviewed, not lab-measured — complex "
+    "multi-element/physics allowed, still <=8s), muse-video (conservative "
+    "baseline / unverified — underlying model undisclosed, observed 10s clip, "
+    "specs unverified), generic (conservative baseline safe default when the "
+    "model is unspecified). cuts=None lists the profiles with evidence "
+    "status; an unknown model fails closed with supported_models. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -346,6 +361,52 @@ def pregen_declaration_check(cuts: list | dict | str | None = None,
     and metrics; passed = errors == 0.
     """
     return P.pregen_declaration_check(cuts=cuts, options=options)
+
+
+_MODEL_CHOICES = ("veo-3.1-lite", "veo-3.1-fast", "veo-3.1-full",
+                  "muse-video", "generic")
+
+
+@mcp.tool()
+def model_fit_check(
+    cuts: list | dict | str | None = None,
+    model: Literal["veo-3.1-lite", "veo-3.1-fast", "veo-3.1-full",
+                   "muse-video", "generic"] = "generic",
+    options: dict | None = None,
+) -> dict[str, object]:
+    """Model capability profile fit check (0 paid calls) — model-fit/1.
+
+    Does this cut plan fit the selected video model? Checks every cut against
+    model_profiles.json: max_duration_s (model_duration_exceeded), resolution
+    ceiling (model_resolution_exceeded), independent subjects
+    (model_subject_count_exceeded — error on veo-3.1-lite, warning on fast),
+    fast action / combat / rapid-hand cues (model_fast_action_risk — error on
+    lite, warning on fast/muse), strict prop count without an I2V/anchor seed
+    (model_prop_conservation_risk), prompt word cap
+    (model_prompt_overloaded) and cross-clip identity without an anchor
+    (model_cross_clip_identity_risk). Every issue carries an actionable fix +
+    recommended_model; the result always returns top-level fix +
+    recommended_model.
+
+    Supported models (evidence status):
+      - veo-3.1-lite — measured/reviewed (2026 reviews + BiBi 12/23 lab test):
+        720p, 8s, 2 subjects, high fast-action risk, weak prop count, no
+        cross-clip identity
+      - veo-3.1-fast — reviewed, not lab-measured: 4K ceiling, better motion,
+        still prop-count / end-frame caveats
+      - veo-3.1-full — reviewed, not lab-measured: complex multi-element /
+        physics allowed, still <=8s per clip
+      - muse-video — conservative baseline / unverified (underlying model
+        undisclosed; unverified_vendor_cap): only a 10s clip was observed
+        directly; standing model_profile_unverified warning on every check
+      - generic — conservative baseline safe default when model is unspecified
+
+    cuts: cut list, {'cuts': [...]} plan dict, or cut-plan JSON path. cuts=None
+    (or model='list') returns the supported_models catalogue with evidence
+    status; an unknown model is a fail-closed model_profile_unknown error
+    that returns supported_models.
+    """
+    return P.model_fit_check(cuts=cuts, model=model, options=options)
 
 
 @mcp.tool()

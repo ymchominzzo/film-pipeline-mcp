@@ -45,6 +45,23 @@ https://github.com/ymchominzzo/film-pipeline-mcp
 > - **누락** → `clip_pregen_declaration_missing`, **모호·자리표시자**(`tbd`/`n/a`/`none`/`any`/`없음`/`미정`/맨 boolean…) → `clip_pregen_declaration_vague`, **형식·범위 위반**(속도 1.35× 초과, `overlap_s` 2.0–3.0s 밖, `k≠1.000`, 모르는 모드, 시드와 `handle_overlap` 모순) → `clip_pregen_declaration_invalid`. 각 오류는 `field`와 필드별 전체 `fix`를 싣는다.
 > - **리셋용 5컷 스타터**: `templates/reset_5shot_sequence.json` + `templates/reset_5shot_cast_manifest.json` — Flow 리셋(**2027-01-21 23:22 KST**) 직후 바로 쓸 5컷(50cr) PASS 검증본. `tests/test_reset_5shot_template.py`가 `clip_gate_check`(directing+pregen)·`identity_gate`·`check_pregen_declaration`로 다시 검증하고, 컷 하나를 망가뜨린 변이 4종이 차단되는지도 확인한다.
 > - **CI**: 3스텝(checkout → Python setup → `sh scripts/run_tests.sh` 전체 스위트 자동 발견·실행) 워크플로를 `ci/test.yml`에 준비했다. Pickle GitHub App에 `workflows` 권한이 없어 `.github/workflows/test.yml` 반영은 대기 중 (`ci/README.md` 적용 방법 — GitHub 웹에서 붙여넣기 또는 권한 부여).
+>
+> ## #0.3 MODEL_PROFILES (모델별 능력 프로파일 — 2026-12-27)
+>
+> - **한 모델 기준을 전 모델에 들이대지 않는다** — `model_profiles.json`이 단일 소스이며, 모델별 한계를 선언한다. 새 모델(Sora/Runway/Kling/Flow v4…)은 JSON 엔트리 하나 추가로 끝(파이썬 수정 0).
+> - **`model_fit_check(cuts, model="generic")`** (0원, 순수 표준 라이브러리, MCP 도구 54번째 · CLI `python3 model_profiles.py <plan.json> --model <name>` / `python3 clip_gate.py model-fit <plan.json> --model <name>`): `model_duration_exceeded`(error) · `model_resolution_exceeded` · `model_subject_count_exceeded`(lite **error**, fast·full·muse·generic warning) · `model_fast_action_risk`(lite **error** — 분할·감속 또는 `veo-3.1-fast`/`veo-3.1-full` 업그레이드 제안) · `model_prop_conservation_risk`(`strict_prop_count` 무앵커) · `model_prompt_overloaded` · `model_cross_clip_identity_risk` · `model_profile_unverified`(미검증 프로파일 상시 경고). 모든 이슈와 최상위에 **`fix` + `recommended_model`**. `cuts=None`/`model="list"`이면 `supported_models`(증거 상태 포함), 모르는 모델은 fail-closed `model_profile_unknown` + `supported_models`.
+> - **지원 모델 5종과 증거 상태** (MCP `inputSchema`의 `model.enum`·도구 설명·`supported_models`에 동일하게 명시):
+>
+> | 모델 | 표시 | 증거 상태 | 핵심 한계 |
+> |---|---|---|---|
+> | `veo-3.1-lite` | Veo 3.1 Lite (Google Flow) | **measured/reviewed** — 2026 리뷰 + BiBi 12/23 랩 테스트 | 720p · 8s · 독립 피사체 2 · 빠른 동작 위험 high · 소품 수 보존 weak(I2V 앵커 필수) · 컷 간 동일인물 none · 프롬프트 cap 60단어 |
+> | `veo-3.1-fast` | Veo 3.1 Fast (Google Flow) | **reviewed, not lab-measured** — 벤더 주장 + 리뷰 | 4K 상한 · 8s · 피사체 3 · 빠른 동작 moderate · 소품 수 보존 moderate(소품 수·끝 프레임 주의) · cap 100단어 |
+> | `veo-3.1-full` | Veo 3.1 (Full / Quality) | **reviewed, not lab-measured** — 벤더 주장 + 리뷰 | 4K 상한 · 8s · 피사체 4 · 복합 요소·물리 허용(빠른 동작 경고 off) · 컷 간 앵커 리셋 권장 · cap 120단어 |
+> | `muse-video` | **Muse 영상 생성 도구 (underlying model undisclosed; conservative baseline / unverified)** | **conservative baseline / unverified** (`unverified_vendor_cap`) — 밝혀진 것: 관찰된 10s 클립 1건(`slK3QsqbZG6q`)·실패모드 3종 | 720p(보수적) · **10s(관찰)** · 피사체 2(보수적) · 빠른 동작 moderate_to_high · 소품 수 보존 unknown · 컷 간 고정 unknown · cap 60단어 |
+> | `generic` | Generic conservative baseline (model unspecified — safe default) | **conservative baseline** — 측정 모델 아님 | 720p · 8s · 피사체 2 · 빠른 동작 moderate · 소품 수 보존 unknown · 컷 간 고정 unknown · cap 60단어 |
+>
+> - **`muse-video` 정직성**: 툴 표시명은 `Muse 영상 생성 도구`뿐(underlying model 미공개 — 2026-12-27 Muse 답변). `max_duration_s=10`만 pre-update Muse Video 1.0 공유 클립 `https://muse.ai/share/m/slK3QsqbZG6q`에서 직접 관찰했고, 나머지 수치는 전부 보수적 기본값이다. 같은 클립에서 사용자 관찰 실패모드 3종을 `known_failure_modes`로 기록: `subject_disappearance`(사람이 사라짐) · `friendly_fire_target_confusion`(아군사격) · `static_root_weightless_strike`(위치전환·체중싣기 없이 제자리 타격 — 마네킹 같음), `observed_on: "Muse Video 1.0 pre-update (slK3QsqbZG6q)"`. `muse-video` 검사에는 매번 `model_profile_unverified` 경고가 붙어 검증된 pass로 오인되지 않는다.
+> - **리셋 템플릿 검증**: `templates/reset_5shot_sequence.json`은 `model_fit_check(model="veo-3.1-lite")`에서 **error 0**(passed=true) — 경고 1은 r03의 162단어 프롬프트(비짐 힌트 포함 > cap 60)뿐. `tests/test_model_profiles.py`(36 tests)가 5개 프로파일·모든 위반 트리거·미지 모델 fail-closed·CLI·MCP `inputSchema` enum을 검증한다.
 
 영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
 Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
@@ -72,7 +89,7 @@ Flow 자체는 MCP 밖에 남는다 — 이 서버는 생성기를 호출하지 
 | 엔진 | `stillgen` (`stillgen`) | 명세 → 생성 요청 컴파일, canvaslint 선언 export, framecheck spec export |
 | 엔진 | `canvaslint` (`Canvaslint`) | 선언 lint, `trace/1` 검증, `content_hash`, `skill_packs` |
 | 엔진 | `framecheck` (`Framecheck`) | 생성 후 픽셀 검수(팔레트·치수·마스크 프록시·video_time) |
-| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(14) · `worldskill`(4) · `danceskill`(10) · `swordskill`(32) | `SKILL.md` **72개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
+| 스킬 팩 | `affectskill`(4) · `characterskill`(4) · `scenarioskill`(4) · `directingskill`(14) · `worldskill`(4) · `danceskill`(16) · `swordskill`(32) | `SKILL.md` **78개** 인덱스·조회 (`skills_index` / `skill_get` / `skill://`) |
 
 `swordskill`은 2026-12-22 `32f45ee`에서 무기·맨몸 11종(일반격투 `unarmed`·검방술 `sword-shield`·창술 `polearm`·총검술 `bayonet`·사격술 `firearms`·복싱 `boxing`·태권도 `taekwondo`·우슈 `wushu`·주짓수 `bjj`·영춘권 `wing-chun`·절권도 `jeet-kune-do`)이 추가되어 21→32개로 늘었다.
 
@@ -194,11 +211,11 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (53개)
+## 도구 목록 (54개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (14)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (15)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
@@ -206,6 +223,7 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
 | `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) ⑧ **#0 WORLD_LOCK**(2026-12-24): `entity_lock_missing`(다중 컷 카드 — `seq_index > 0` 또는 `multi_shot: true` — 에 `entity_lock`/`anchor_frame`/`prev_end_frame` 누락, 또는 액션 컷에 단독 `t2v` 모드 → 앵커 프레임 + I2V 체이닝 요구. `appearance_prop_flow` 선택 필드로 `cumulative_damage`/`intentional_transform` 선언) ⑨ **#0.5 ACTION_SPEED_NATURAL**(2026-12-25 개정): `action_speed_too_slow`(선언한 `playback_speed_x`가 `< 1.0` → 자연 배속 **1.0–1.35×**, 기본 **1.25–1.30×**; 미선언은 자연 1.0×로 통과, `intentional_slowmo: true`면 예외), `global_fast_forward_excessive`(`> 1.35×` 전역 빨리감기 경고 — `intentional_fast_forward`/`speed_ramp_effect` 면제), `speed_jump_cliff`(인접 컷 배속 차이 `> 0.25×` — `prev_playback_speed_x` 또는 `check_clip_cards` 이전 카드에서 연결, `speed_ramp_effect`/`intentional_speed_contrast` 면제) ⑩ **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING**(2026-12-25): `vfx_unbound_surface`(잔류 표면 VFX — `blood`/`bloody`/`gore`/`blood-soaked`/`splatter`/`피`/`혈흔`/`피투성이`/`그을음`/`soot`/`scorch`/`얼룩`/`stain` — 에 3D 표면 결속이 없을 때 경고: `vfx_surface_binding`/`surface_anchor` 필드도 없고 호스트(skin·blade·shutter·floor·ground·sleeve) + 전파 단서(drip/seep/spread/arc/from impact/따라 번/흐르/묻어)도 없으면 **No Wallpaper(3D 표면 부착) · No Stamp(접촉점→궤적→번짐)** 위반) ⑪ **강체 인과**(2026-12-25): `prop_deform_without_contact`(프롬프트가 금속 셔터·콘크리트 벽·유리·문 같은 강체 소품을 출렁/찌그러/휘게 하면서 물리 접촉어(hit/slam/strike/impact/collide·충돌/격돌/부딪/타격/맞아)가 없을 때 경고 — 접촉 전 리플·판 전체 휘어짐 금지) ⑫ **긍정 전용 재질 제약**(2026-12-25): `negative_vfx_trigger`(`no burst`/`no shockwave`/`no energy`/`no splash`/`no anime`/`no vfx`/`no magic`·버스트 없/충격파 없/효과 없/이펙트 없 같은 부정 효과 문구 → 오히려 AI 버스트 VFX를 유발; 구조화 `rewrite_hint`로 2차 생성용 긍정문 재작성안 제시: `bare practical camera footage; faint dust, rain spray, and localized metallic dent only`) ⑬ **#0.1 CHARACTER_ID_LOCK · 지시 하드 게이트**(2026-12-25, `options={"directing_gates": true}` 또는 `check_sequence_directing_gates(cuts)`): `missing_shot_purpose`(`shot_purpose`/`camera_intent`), `repeated_front_bust_angle`(정면 bust·MCU·CU 2연속 또는 동일 (angle,framing) 3연속), `static_talking_head_loop`, `vfx_purpose_gate`(`vfx_purpose`+`vfx_source`+`vfx_target` 3필드 계약 — `unmotivated_vfx_blocked` / `vfx_token_contradicts_no_vfx`), `hangul_in_visual_prompt`(`raw_hangul_in_visual_prompt` — 시각 프롬프트 내 날 한글 금지), `character_name_label_risk`, `uniform_viseme_timing`(`syllable_timings` 필수) — 전부 **하드 error**. `card`에 `{"cuts": [...]}` 플랜 dict·JSON 경로도 받고, `options={"pregen_declaration": true}`면 Gate 5(아래 행)도 함께 돈다 |
 | `pregen_declaration_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로), `options?`(`overrides`/`waivers`, `checks`/`severity`) | **Gate 5 생성 전 선언 계약 `clip-gate/1`**(0원, `mode: pregen_declaration`) — 컷마다 `shot_purpose`·`entity_lock`·`appearance_prop_flow`·`playback_speed_x`·`handle_overlap` 5필드를 명시 선언. 누락 `clip_pregen_declaration_missing` · 모호/자리표시자(tbd·n/a·none·any·없음·미정·맨 boolean) `clip_pregen_declaration_vague` · 형식/범위 위반(속도 1.0–1.35× 밖, overlap_s 2.0–3.0s 밖, k≠1.000, 시드↔handle_overlap 모순) `clip_pregen_declaration_invalid` — 전부 **하드 error**, 각 오류에 `field`와 필드별 `fix`. `field_checks`·`metrics.per_field`로 컷별 상태 보고 |
+| `model_fit_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로·`None`=프로파일 목록), `model="generic"`(`veo-3.1-lite`/`veo-3.1-fast`/`veo-3.1-full`/`muse-video`/`generic` — MCP `inputSchema` `enum`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`) | **모델 능력 프로파일 적합성 `model-fit/1`**(0원, 순수 표준 라이브러리, 단일 소스 `model_profiles.json`) — 컷마다 `max_duration_s` 초과 `model_duration_exceeded`(error) · 해상도 상한 `model_resolution_exceeded` · 독립 피사체 `model_subject_count_exceeded`(lite **error**, fast·full·muse·generic warning) · 빠른 동작/전투/rapid-hands 큐 `model_fast_action_risk`(lite **error**, fast·muse warning, full off — 분할·감속·`veo-3.1-fast`/`veo-3.1-full` 업그레이드 제안) · `strict_prop_count` 무앵커 `model_prop_conservation_risk` · 프롬프트 단어 cap 초과 `model_prompt_overloaded` · 멀티컷 무앵커 `model_cross_clip_identity_risk` · 미검증 프로파일 상시 경고 `model_profile_unverified`(muse-video, `known_failure_modes` 3종 상세 반영) · 모르는 모델은 fail-closed `model_profile_unknown` + `supported_models`. 모든 이슈와 최상위에 `fix`·`recommended_model`. `cuts=None`(또는 `model="list"`)이면 5개 모델 `supported_models`(증거 상태 `evidence_status`·`provenance` 포함) 반환. MCP 도구 설명·`model.enum`·`supported_models`에 5개 모델과 증거 상태 명시 |
 | `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트). `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 `motion-qa/1`(아래 모션 QA 절)도 비차단 진단으로 싣는다(기본 꺼짐 — 같은 단일 디코드에 가지로 합류, 15초 720p 기준 +~3초) |
 | `motion_qa_check` | `video`(완성 mp4), `clip_b?`(주면 접합 검사), `options?`(`include_curve`, `footplant`, `sharpness`, `use_numpy`, `sharpness_fps`, 임계값 override …), `ffmpeg`, `ffprobe` | **모션 QA — `h3-combat-impact`(MIT) 이식** (0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe`). `clip_b` 없으면 `motion-qa/1`: 24fps 환산 모션 곡선(`motion_curve_24fps`), `end_stall`(마지막 2 s/중단 < 0.60), `opening_weak`(오프닝 0.8 s < 0.50×중단), `opening_stall`/`opening_stall_frames`/`recommended_head_trim_s`(앞 저모션 워밍업 → 머리 하드컷 초), `low_motion_span_s`(전체의 35% 아래 지속 > 0.8 s), `peak_count`(1.8× 초과 피크 수·24fps 환산, < 4는 액션 클립 권고), `overall_too_static`(24fps 환산 < 14; **연속/저컷 I2V 체인 예외** — 컷 점프 0(`cut_spike_count`/`scene_cut_count`) & `end_stall` false & `low_motion_span_s` 0 & `peak_count` ≥ 2면 `overall_too_static_suppressed` + `overall_static_note: continuous_shot_no_cut_jumps`, `overall_too_static_raw`에 원값 보존), 실제 fps·2:3 pulldown, `footplant_slide`(경계 ≥ 18.5 & 경계/중앙 ≥ 1.35·1 s 버킷 — 휴리스틱), `sharpness`(회색 Laplacian 분산 median/p10). `clip_b`를 주면 `motion-qa-seam/1`: 경계 프레임 차분 < ±8 이웃 중위수의 0.50× = dead seam, < 0.70× weak. `duplicate_head_frame`(B 첫 프레임이 A 마지막 프레임을 반복 — 경계 차분이 weak 미만이면서 B 자체 첫 전환들보다 0.85× 아래) + `recommended_drop_frames`(0 또는 1). `attribution`(MIT, Copyright (c) 2026 ayase0307) 포함 |
 | `match_overlap_frame_check` | `prev_clip?` + `prev_cut_out_s?` (또는 `prev_frame?` + `prev_motion_vec?`), `next_clip`, `options?`(`search_start_s=1.8`, `search_end_s=3.5`, `tolerance_epsilon=0.18`, `step_frames`, `top_n`, `work_width=320`, `overlap_s=2.5`, `weights`, `use_numpy`, `bg_shift_scale_px` …), `ffmpeg`, `ffprobe` | **핸들 겹침 물리 프레임 매칭 `overlap-match/1`**(0원, 표준 라이브러리+`ffmpeg`/`ffprobe`, NumPy 선택) — `prev_clip`의 `prev_cut_out_s` 프레임(직전 프레임→컷 벡터 포함)을 기준으로 `next_clip` raw `[1.8, 3.5]s` 후보 프레임을 스캔해 `visual_diff`(MAE)·`edge_diff`(상대 엣지 구조차)·`bg_shift_px`(외곽 4패치 블록 매칭, 소스 px)·`motion_dir_delta_deg`/`motion_cosine`(Lucas-Kanade 블록 광류 방향 연속성) 가중 합 `composite_error` 산출 → `best_frame_idx`, `best_time_s`, `tolerance_epsilon`, `within_tolerance`, `recommended_action`(`hard_cut_at_match` / `angle_cut_or_whip_fallback`), `top_candidates`(상위 5). `composite_error ≤ ε`면 하드 컷, 초과면 30° 앵글 컷·휩 폴백 |
@@ -581,10 +599,11 @@ python3 tests/test_hangul_visemes.py # ALL PASS (37 tests; 순수 표준 라이�
 python3 tests/test_identity_gate.py # ALL PASS (32 tests; 합성 PNG/MP4 + full_v5 실기준선은 파일 있을 때만)
 python3 tests/test_pregen_declaration.py   # ALL PASS (27 tests; Gate 5 누락·모호·범위 위반·시퀀스 연결·CLI)
 python3 tests/test_reset_5shot_template.py # ALL PASS (15 tests; templates/reset_5shot_sequence.json PASS 검증 + 변이 차단)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 9 files · 455 tests
-# mcp 설치 환경에서는 서버 도구 53개·리소스·outputSchema 스모크 포함
+python3 tests/test_model_profiles.py     # ALL PASS (36 tests; 5개 프로파일·위반 트리거·미지 모델·reset 템플릿 lite PASS·CLI·MCP enum)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 10 files · 491 tests
+# mcp 설치 환경에서는 서버 도구 54개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 9개·455 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 10개·491 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -610,6 +629,7 @@ MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 - OCR은 외부 `tesseract`가 있어야 동작한다(없으면 `available:false`, 텍스트를 지어내지 않음). `video_extract`는 ffmpeg 대신 PPM/PGM 입력을 받는다.
 - 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 해당 라이선스를 바꾸지 않는 얇은 접착이며, 이 저장소 자체에는 별도 라이선스 파일을 두지 않았다(공개 소스이지만 상류 라이선스는 그대로).
 - `motion_qa.py`의 모션 QA 지표는 MIT 라이선스인 `ayase0307/h3-combat-impact`(Copyright (c) 2026 ayase0307)에서 이식했다 — 모듈 헤더·`ATTRIBUTION`·README·도구 설명에 저작권 표기를 유지한다. 모션 곡선은 **화면 변화** 프록시(피사체 운동 아님)이고 `footplant_slide`는 휴리스틱이다.
+- **`model_profiles.json` 수치는 증거 상태와 함께 읽어라** — `veo-3.1-lite`만 measured/reviewed(2026 리뷰 + BiBi 12/23 랩 테스트), `veo-3.1-fast`/`veo-3.1-full`은 리뷰·벤더 주장 기반(reviewed, not lab-measured), `muse-video`는 underlying model 미공개·대부분 미검증(conservative baseline, `unverified_vendor_cap` — 10s 클립 1건만 관찰, 실패모드 3종 관찰), `generic`은 측정 모델이 아닌 보수적 기본값. `model_fit_check`의 pass는 **그 프로파일 한도 안에 들어온다는 선언 검사**일 뿐 모델 준수·화질 판정이 아니다.
 
 ## 파일 구조
 
@@ -628,8 +648,10 @@ work/film-pipeline-mcp/
 ├── overlap_match.py      # 핸들 겹침 물리 매칭 — 시드 추출(-overlap_s)·착지 프레임 탐색(visual/edge/bg_shift/LK 모션) (overlap-match/1, overlap-seed/1)
 ├── hangul_visemes.py     # 한글 자모→물리 입모양 비짐: 오음·개구도/원순도 매핑·이중모음 전이·ㅁ/ㅂ/ㅃ/ㅍ 폐쇄 앵커·옛한글(ㅸㆄㅱㅿㆆㆍㆎ)·비정박 syllable_timings+속도 태그·영어 전용 프롬프트 힌트 (hangul-visemes/1, hangul-viseme-prompt/1)
 ├── identity_gate.py      # #0.1 CHARACTER_ID_LOCK 하드 게이트 — 오버랩 체인 깊이(max_chain=2)·cast-manifest/1 등록·앵커 대조(palette/hue/style/skin-tone/skin-coverage + 컷 내부 드리프트) (identity-gate/1, identity-signature/1)
+├── model_profiles.py     # 모델별 능력 프로파일 적합성 검사 model_fit_check (순수 표준 라이브러리, model-fit/1) + CLI
+├── model_profiles.json   # 모델 프로파일 단일 소스 — veo-3.1-lite / veo-3.1-fast / veo-3.1-full / muse-video / generic (증거 상태·observed·known_failure_modes 포함)
 ├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 53개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 54개 + skill:// 리소스
 ├── scripts/
 │   ├── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 │   └── run_tests.sh      # tests/test_*.py 자동 발견·전체 스위트 실행 (CI 3번째 스텝)
@@ -645,5 +667,6 @@ work/film-pipeline-mcp/
     ├── test_hangul_visemes.py # hangul_visemes 분해·오음/모음 매핑·앵커·옛한글·비정박 타이밍·영어 전용 힌트·CLI·MCP 스모크
     ├── test_identity_gate.py # identity_gate 오버랩 체인·cast 등록·시그니처 비교(합성 PNG/MP4)·full_v5 실기준선·CLI·MCP 스모크
     ├── test_pregen_declaration.py # Gate 5 누락/모호/범위 위반·handle_overlap↔시드 모순·check_clip_cards 중복 방지·CLI (27 tests)
-    └── test_reset_5shot_template.py # reset_5shot_sequence.json PASS 검증 + 변이 차단 + 비짐 힌트 (15 tests)
+    ├── test_reset_5shot_template.py # reset_5shot_sequence.json PASS 검증 + 변이 차단 + 비짐 힌트 (15 tests)
+    └── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
 ```

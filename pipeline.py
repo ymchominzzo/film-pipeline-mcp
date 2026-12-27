@@ -56,6 +56,7 @@ import clip_gate
 import hangul_visemes
 import identity_gate
 import loader
+import model_profiles
 import motion_qa
 import overlap_match
 import skills_index as _skills
@@ -65,6 +66,7 @@ import video_audit
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
     "pre_gen_check", "post_gen_check", "clip_gate_check",
+    "pregen_declaration_check", "model_fit_check",
     "clip_gate_check_cards", "video_audit_check", "motion_qa_check",
     "match_overlap_frame_check", "extract_overlap_seed_check",
     "hangul_viseme_prompt_check", "identity_gate_check",
@@ -2259,6 +2261,23 @@ def pregen_declaration_check(cuts: list | dict | str | None = None,
         raise ValueError("pregen_declaration_check needs a cut list, plan "
                          "dict or cut-plan JSON path")
     return clip_gate.check_pregen_declaration(cuts, options=options)
+
+
+def model_fit_check(cuts: list | dict | str | None = None,
+                    model: str = "generic",
+                    options: dict | None = None) -> dict:
+    """Model capability profile fit check (0 paid calls), stdlib only.
+
+    Checks every cut against the profile for ``model`` in model_profiles.json
+    (max_duration_s, max_resolution, max_independent_subjects,
+    fast_action_risk, prop_count_conservation, crossing clip identity,
+    prompt density) and returns ``model-fit/1`` with actionable ``fix`` +
+    ``recommended_model`` per issue and at the top level.  ``cuts=None`` (or
+    ``model="list"``) lists the supported models with their evidence status;
+    an unknown model is a fail-closed ``model_profile_unknown`` error that
+    carries ``supported_models``.
+    """
+    return model_profiles.check_model_fit(cuts, model=model, options=options)
 
 
 def clip_gate_check_cards(cards: list,

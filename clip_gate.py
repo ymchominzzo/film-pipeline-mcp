@@ -3820,7 +3820,22 @@ def main(argv: list[str] | None = None) -> int:
     p_pre = sub.add_parser("pregen", help="strict pre-generation declaration contract (Gate 5)")
     p_pre.add_argument("path")
 
+    p_mf = sub.add_parser("model-fit", help="model capability profile fit check (model_profiles.json)")
+    p_mf.add_argument("path", nargs="?", help="cut-plan JSON path (omit with --list)")
+    p_mf.add_argument("--model", default="generic",
+                      help="profile name (veo-3.1-lite|veo-3.1-fast|veo-3.1-full|muse-video|generic)")
+    p_mf.add_argument("--list", action="store_true", dest="list_models",
+                      help="list the supported models with evidence status")
+
     args = parser.parse_args(argv)
+    if args.cmd == "model-fit":
+        import model_profiles as MP
+        if getattr(args, "list_models", False) or not args.path:
+            res = MP.check_model_fit(None)
+        else:
+            res = MP.check_model_fit(args.path, model=args.model)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("passed") else 1
     data = json.loads(Path(args.path).read_text(encoding="utf-8"))
     options = {} if getattr(args, "directing", False) or getattr(args, "pregen", False) else None
     if getattr(args, "directing", False):

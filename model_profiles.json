@@ -1,0 +1,200 @@
+{
+  "schema": "model-profiles/1",
+  "title": "film-pipeline-mcp — model capability profiles (single source of truth)",
+  "updated": "2026-12-27",
+  "default_model": "generic",
+  "how_to_add_a_model": "Add an entry under 'profiles' with the same fields (label, max_resolution, max_resolution_rank, max_duration_s, max_independent_subjects, fast_action_risk, prop_count_conservation, cross_clip_identity, prompt_density_limit, prompt_word_cap, severity, upgrade_path, evidence_status, provenance, evidence_note, notes). No Python edit is needed — model_fit_check reads this file at call time.",
+  "field_semantics": {
+    "max_resolution": "practical output ceiling for portrait delivery; asking higher softens detail",
+    "max_resolution_rank": "numeric order of max_resolution (720 / 1080 / 2160) used to compare a cut's declared resolution",
+    "max_duration_s": "longest single clip in seconds a cut may request",
+    "max_independent_subjects": "independent subjects/characters one clip can keep distinct",
+    "fast_action_risk": "high | moderate_to_high | moderate | low — morphing risk on rapid combat / hands / feet / occlusion",
+    "prop_count_conservation": "weak | unknown | moderate | strong — whether extra props stay constant across tracking cuts",
+    "cross_clip_identity": "none | unknown | anchor_only | strong — whether a character is held across clips without an anchor reset / I2V",
+    "prompt_density_limit": "focused | standard | relaxed — overloaded prompts get averaged by the generator",
+    "prompt_word_cap": "soft cap on prompt words before model_prompt_overloaded",
+    "severity": "per-profile rule severity override (error | warning | off); omitted rules use the module default",
+    "upgrade_path": "models to recommend when a cut exceeds this profile's capability (edit-only fixes keep the current model)",
+    "evidence_status": "measured_reviewed | reviewed_unmeasured | conservative_baseline",
+    "provenance": "where the numbers come from (lab test + reviews / vendor + reviews / unverified_vendor_cap)"
+  },
+  "profiles": {
+    "veo-3.1-lite": {
+      "label": "Veo 3.1 Lite (Google Flow) — measured/reviewed",
+      "model_family": "veo-3.1",
+      "tier": "cheap fast tier — 10cr per 8s clip on Flow",
+      "max_resolution": "720p",
+      "max_resolution_rank": 720,
+      "max_duration_s": 8,
+      "max_independent_subjects": 2,
+      "fast_action_risk": "high",
+      "prop_count_conservation": "weak",
+      "cross_clip_identity": "none",
+      "prompt_density_limit": "focused",
+      "prompt_word_cap": 60,
+      "severity": {
+        "model_duration_exceeded": "error",
+        "model_resolution_exceeded": "warning",
+        "model_subject_count_exceeded": "error",
+        "model_fast_action_risk": "error",
+        "model_prop_conservation_risk": "warning",
+        "model_prompt_overloaded": "warning",
+        "model_cross_clip_identity_risk": "warning"
+      },
+      "upgrade_path": ["veo-3.1-fast", "veo-3.1-full"],
+      "evidence_status": "measured_reviewed",
+      "provenance": "2026 reviews + BiBi 2026-12-23 lab test",
+      "evidence_note": "Verified practical limits: 720p practical cap (1080p soft detail), 8s per clip, 2 independent subjects reliable (3+ drops sharply), fast action (rapid combat/hands/feet/occlusion) causes morphing, prop count weakly conserved (extra cups/props spawn on tracking cuts -> I2V anchor), no cross-clip identity (no seed character -> anchor reset or I2V), overloaded prompts get averaged.",
+      "notes": "The strict budget profile: split fast action, keep <=2 subjects, anchor props with I2V, keep prompts focused."
+    },
+    "veo-3.1-fast": {
+      "label": "Veo 3.1 Fast (Google Flow) — reviewed, not lab-measured",
+      "model_family": "veo-3.1",
+      "tier": "faster motion, higher output ceiling",
+      "max_resolution": "4k",
+      "max_resolution_rank": 2160,
+      "max_duration_s": 8,
+      "max_independent_subjects": 3,
+      "fast_action_risk": "moderate",
+      "prop_count_conservation": "moderate",
+      "cross_clip_identity": "anchor_only",
+      "prompt_density_limit": "standard",
+      "prompt_word_cap": 100,
+      "severity": {
+        "model_duration_exceeded": "error",
+        "model_resolution_exceeded": "warning",
+        "model_subject_count_exceeded": "warning",
+        "model_fast_action_risk": "warning",
+        "model_prop_conservation_risk": "warning",
+        "model_prompt_overloaded": "warning",
+        "model_cross_clip_identity_risk": "warning"
+      },
+      "upgrade_path": ["veo-3.1-full"],
+      "evidence_status": "reviewed_unmeasured",
+      "provenance": "vendor claims + 2026 reviews — not lab-tested in this repo",
+      "evidence_note": "Better motion handling and a 4K output ceiling shared with veo-3.1-full. Still note the caveats: prop count can drift on tracking cuts and end frames hold/afterimage -> still end mid-motion and anchor props with I2V. Numbers here are not measured by our own lab test.",
+      "notes": "Middle tier: single-clip limits stay at 8s; fast action and 3 subjects are allowed with warnings; prop-count and end-frame caveats remain."
+    },
+    "veo-3.1-full": {
+      "label": "Veo 3.1 (Full / Quality, Google Flow) — reviewed, not lab-measured",
+      "model_family": "veo-3.1",
+      "tier": "top tier — complex multi-element and physics allowed",
+      "max_resolution": "4k",
+      "max_resolution_rank": 2160,
+      "max_duration_s": 8,
+      "max_independent_subjects": 4,
+      "fast_action_risk": "low",
+      "prop_count_conservation": "moderate",
+      "cross_clip_identity": "anchor_only",
+      "prompt_density_limit": "standard",
+      "prompt_word_cap": 120,
+      "severity": {
+        "model_duration_exceeded": "error",
+        "model_resolution_exceeded": "warning",
+        "model_subject_count_exceeded": "warning",
+        "model_fast_action_risk": "off",
+        "model_prop_conservation_risk": "warning",
+        "model_prompt_overloaded": "warning",
+        "model_cross_clip_identity_risk": "warning"
+      },
+      "upgrade_path": [],
+      "evidence_status": "reviewed_unmeasured",
+      "provenance": "vendor claims + 2026 reviews — not lab-tested in this repo",
+      "evidence_note": "Complex multi-element scenes and physics are allowed on this tier. The single-clip ceiling is still 8s and cross-clip anchor best practice still applies (anchor reset / I2V chain) — the model has no seed character of its own.",
+      "notes": "Top tier: fast action is not flagged (complex physics allowed); <=8s per clip and anchored props/cross-clip identity still apply."
+    },
+    "muse-video": {
+      "label": "Muse 영상 생성 도구 (underlying model undisclosed; conservative baseline / unverified)",
+      "model_family": "muse",
+      "tier": "Muse video generation tool — underlying model undisclosed",
+      "max_resolution": "720p",
+      "max_resolution_rank": 720,
+      "max_duration_s": 10,
+      "max_duration_note": "observed 10s clip on pre-update Muse Video 1.0 share slK3QsqbZG6q; other specs unverified",
+      "max_independent_subjects": 2,
+      "fast_action_risk": "moderate_to_high",
+      "prop_count_conservation": "unknown",
+      "cross_clip_identity": "unknown",
+      "prompt_density_limit": "focused",
+      "prompt_word_cap": 60,
+      "severity": {
+        "model_duration_exceeded": "error",
+        "model_resolution_exceeded": "warning",
+        "model_subject_count_exceeded": "warning",
+        "model_fast_action_risk": "warning",
+        "model_prop_conservation_risk": "warning",
+        "model_prompt_overloaded": "warning",
+        "model_cross_clip_identity_risk": "warning"
+      },
+      "upgrade_path": ["veo-3.1-fast", "veo-3.1-full"],
+      "evidence_status": "conservative_baseline",
+      "provenance": "unverified_vendor_cap",
+      "observed": {
+        "share": "https://muse.ai/share/m/slK3QsqbZG6q",
+        "clip_duration_s": 10,
+        "clip": "pre-update Muse Video 1.0 — 16:9, foreground single protagonist with rifle + background zombie crowd, atmospheric sunset ruins",
+        "measured_directly": ["max_duration_s"],
+        "still_unverified": ["max_resolution", "max_independent_subjects", "fast_action_risk", "prop_count_conservation", "cross_clip_identity", "prompt_density_limit", "prompt_word_cap"]
+      },
+      "evidence_note": "Muse reply 2026-12-27: 모델명은 공개되지 않아 모릅니다. Muse 영상 생성 도구로만 표시됩니다. — underlying model undisclosed; no vendor spec published. Only clip duration (10s) was measured directly (observed 10s clip on pre-update Muse Video 1.0 share slK3QsqbZG6q, 16:9, single protagonist with rifle + background zombie crowd). Motion / prop conservation / cross-clip identity remain unverified — every other limit is a conservative default. Three failure modes were observed on that clip: subject_disappearance (일단 사람이 사라졌어), friendly_fire_target_confusion (그리고 아군사격함), static_root_weightless_strike (위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음).",
+      "known_failure_modes": [
+        {
+          "id": "subject_disappearance",
+          "observed_on": "Muse Video 1.0 pre-update (slK3QsqbZG6q)",
+          "evidence": "user observation 2026-12-27: '일단 사람이 사라졌어' — a character disappeared mid-clip",
+          "related_rules": ["model_subject_count_exceeded", "model_cross_clip_identity_risk"],
+          "mitigation": "keep <=2 independent subjects, anchor every cut with I2V (mode i2v + anchor/overlap seed) and re-check subject presence in the generated clip"
+        },
+        {
+          "id": "friendly_fire_target_confusion",
+          "observed_on": "Muse Video 1.0 pre-update (slK3QsqbZG6q)",
+          "evidence": "user observation 2026-12-27: '그리고 아군사격함' — the protagonist fired at an ally in a protagonist + background crowd scene",
+          "related_rules": ["model_subject_count_exceeded", "model_fast_action_risk"],
+          "mitigation": "one clip, one clear target: avoid ally/enemy crowds in the same generation or split the shot; re-check who is hit after generation"
+        },
+        {
+          "id": "static_root_weightless_strike",
+          "observed_on": "Muse Video 1.0 pre-update (slK3QsqbZG6q)",
+          "evidence": "user observation 2026-12-27: '위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음' — when enemies close in, the character strikes with the back of a blade with zero footwork/position shift and zero weight transfer",
+          "related_rules": ["model_fast_action_risk"],
+          "mitigation": "break combat into one step-shift + weight-transfer beat per clip (root motion: step in, plant, strike, follow through) and verify footwork / weight shift in the generated clip"
+        }
+      ],
+      "notes": "Conservative baseline — Muse Video specs unverified; only duration 10s observed directly (pre-update Muse Video 1.0 share slK3QsqbZG6q); adjust other fields after real clip measurement. Observed failure modes: subject_disappearance, friendly_fire_target_confusion, static_root_weightless_strike (Muse Video 1.0 pre-update, slK3QsqbZG6q).",
+      "unverified_fields": [
+        "max_resolution", "max_independent_subjects",
+        "fast_action_risk", "prop_count_conservation",
+        "cross_clip_identity", "prompt_density_limit", "prompt_word_cap"
+      ]
+    },
+    "generic": {
+      "label": "Generic conservative baseline (model unspecified — safe default)",
+      "model_family": "generic",
+      "tier": "safe default when the model is not named",
+      "max_resolution": "720p",
+      "max_resolution_rank": 720,
+      "max_duration_s": 8,
+      "max_independent_subjects": 2,
+      "fast_action_risk": "moderate",
+      "prop_count_conservation": "unknown",
+      "cross_clip_identity": "unknown",
+      "prompt_density_limit": "focused",
+      "prompt_word_cap": 60,
+      "severity": {
+        "model_duration_exceeded": "error",
+        "model_resolution_exceeded": "warning",
+        "model_subject_count_exceeded": "warning",
+        "model_fast_action_risk": "warning",
+        "model_prop_conservation_risk": "warning",
+        "model_prompt_overloaded": "warning",
+        "model_cross_clip_identity_risk": "warning"
+      },
+      "upgrade_path": ["veo-3.1-fast", "veo-3.1-full"],
+      "evidence_status": "conservative_baseline",
+      "provenance": "conservative_baseline — not a measured model",
+      "evidence_note": "Model unspecified — conservative baseline (same envelope as the weakest verified profile: 720p, 8s, 2 subjects, focused prompt). Pick a named profile when the model is known.",
+      "notes": "Safe default when model unspecified — deliberately conservative; warnings signal where a named model would give a firmer answer."
+    }
+  }
+}
