@@ -726,6 +726,7 @@ work/film-pipeline-mcp/
 │   ├── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 │   └── run_tests.sh      # tests/test_*.py 자동 발견·전체 스위트 실행 (CI 3번째 스텝)
 ├── templates/
+│   ├── anime_action_skeleton.md         # 참고용 액션 프롬프트 뼈대 — Style→image_N 잠금→CAMERA LAW→SPEED RAMP→[0–Xs] 샷리스트→마무리 규칙 + 수율 경고(25× 버림, #0.5와 짝)
 │   ├── reset_5shot_sequence.json        # 2027-01-21 23:22 Flow 리셋용 5컷 스타터 (Gate 2~5 PASS)
 │   └── reset_5shot_cast_manifest.json   # 그 템플릿의 cast-manifest/1 (cast_1·cast_4)
 └── tests/
