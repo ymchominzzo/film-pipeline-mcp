@@ -2107,6 +2107,8 @@ class TestMcpServer(unittest.TestCase):
                 "framecheck_vector_layers", "framecheck_entity_time",
                 "post_edit_concat", "trim_beat_clips",
                 "pre_gen_check", "post_gen_check",
+                "clip_gate_check", "pregen_declaration_check",
+                "identity_gate_check",
                 "repo_status",
             }
             self.assertTrue(required <= names, required - names)

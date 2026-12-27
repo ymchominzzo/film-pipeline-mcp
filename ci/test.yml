@@ -1,0 +1,33 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tests:
+    name: full test suite (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # Full test suite = every tests/test_*.py (auto-discovered by the
+      # runner, so new gates/tests are covered without editing this file).
+      - name: Run full test suite
+        run: |
+          # ffmpeg/ffprobe: synthetic clips + real measurements (preinstalled on ubuntu-latest).
+          command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          # The 12 public sibling repos (5 engines + 7 skill packs) -> vendor/ (loader.py search path).
+          sh scripts/clone_repos.sh
+          python3 -m pip install -r requirements.txt numpy
+          sh scripts/run_tests.sh

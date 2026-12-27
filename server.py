@@ -88,6 +88,14 @@ INSTRUCTIONS = (
     "syllable_timings (post-cut (syllable, start_s, end_s)) for non-even "
     "singing windows + pace tags, and maps archaic Hunminjeongeum "
     "phonemes (ㅸ ㆄ ㅱ ㅿ ㆆ ㆍ ㆎ) to English mouth-shape visemes. "
+    "Gate 5 STRICT pre-generation declaration contract: "
+    "pregen_declaration_check(cuts, options?) (or clip_gate_check with "
+    "options={'pregen_declaration': true}) makes every cut declare "
+    "shot_purpose, entity_lock, appearance_prop_flow, playback_speed_x and "
+    "handle_overlap before any paid call — missing / vague placeholder / "
+    "out-of-contract values are fail-closed errors with the field and a "
+    "concrete fix. templates/reset_5shot_sequence.json is the PASS-verified "
+    "5-shot starter plan for the Flow credit reset. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
     "no automatic regeneration loop."
@@ -290,11 +298,12 @@ def trim_beat_clips(clips: list,
 
 
 @mcp.tool()
-def clip_gate_check(card: dict | list | None = None,
+def clip_gate_check(card: dict | list | str | None = None,
                     options: dict | None = None) -> dict[str, object]:
     """Pre-generation clip-card lint/gate (0 paid calls, pure stdlib).
 
-    card: one clip-card dict or an ordered list of clip cards. Rules:
+    card: one clip-card dict, an ordered list of clip cards, a {'cuts': [...]}
+    plan dict or a cut-plan JSON path. Rules:
     freeze-end phrasing (뻗은 채 / holding the pose -> end mid-motion),
     single-rule overflow (>2 rules on one 3 s clip), missing victim reaction
     on contact/hit events, start_frame_anchors_checked (sash/belt/garment
@@ -306,8 +315,37 @@ def clip_gate_check(card: dict | list | None = None,
     missing_reaction_anchor (face/eye CU on a phase/escalation transition).
     Every rule is overridable via overrides/checks/severity/strict.
     Returns clip-gate/1: passed, counts, errors/warnings/overrides, checks.
+    options={'directing_gates': true} adds the fail-closed directing hard
+    gates (Gates 2/3/4); options={'pregen_declaration': true} adds Gate 5,
+    the strict pre-generation declaration contract (shot_purpose,
+    entity_lock, appearance_prop_flow, playback_speed_x, handle_overlap).
+    A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)
+
+
+@mcp.tool()
+def pregen_declaration_check(cuts: list | dict | str | None = None,
+                             options: dict | None = None) -> dict[str, object]:
+    """Gate 5 strict pre-generation declaration contract (0 paid calls).
+
+    cuts: ordered cut list, {'cuts': [...]} plan dict, or cut-plan JSON path.
+    Every cut must declare all five fields before any paid Flow call:
+    shot_purpose (one concrete sentence: why this cut exists), entity_lock
+    (the locked world anchor), appearance_prop_flow (cumulative_damage /
+    intentional_transform + changes, or unchanged), playback_speed_x
+    (1.0–1.35×; below 1.0 needs intentional_slowmo, above 1.35 needs
+    intentional_fast_forward / speed_ramp_effect), handle_overlap (false for
+    an anchor cut, or {enabled: true, overlap_s: 2.0–3.0, in_s, k: 1.000,
+    match_mode, seed_from} agreeing with seed_source overlap:<prev>@f<n>).
+    Missing -> clip_pregen_declaration_missing, placeholder/vague (tbd /
+    n/a / none / any / 없음 / 미정 / bare boolean) ->
+    clip_pregen_declaration_vague, wrong type / out-of-contract ->
+    clip_pregen_declaration_invalid.  Returns clip-gate/1
+    (mode pregen_declaration) with per-field errors, fix hints, field_checks
+    and metrics; passed = errors == 0.
+    """
+    return P.pregen_declaration_check(cuts=cuts, options=options)
 
 
 @mcp.tool()

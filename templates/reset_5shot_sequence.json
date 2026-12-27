@@ -1,0 +1,290 @@
+{
+  "schema": "reset-5shot-sequence/1",
+  "title": "Flow 리셋(2027-01-21 23:22 KST) 직후 바로 쏘는 5컷 스타터 시퀀스 — Gate 2~5 PASS 검증본",
+  "flow_reset_local": "2027-01-21T23:22:00+09:00",
+  "budget": {
+    "clips": 5,
+    "flow_clip_s": 8,
+    "credits_per_clip": 10,
+    "credits_total": 50,
+    "note": "8초 Veo 3.1 Lite 클립 = 10cr 기준. 실제 effective beat는 duration_s(3.0s)로 트림한다."
+  },
+  "cast_manifest": "templates/reset_5shot_cast_manifest.json",
+  "how_to_use": [
+    "1) 리셋(2027-01-21 23:22 KST) 전에 이 파일을 복사해 cut_plan.json 으로 쓰고 각 컷의 prompt/cast_id/앵커 경로를 새 곡에 맞춘다.",
+    "2) 생성 전 0cr 게이트 3종을 반드시 통과시킨다 (verify_commands).",
+    "3) 앵커 컷(r01, r04)은 anchor/still 시드로 리셋하고, 오버랩은 최대 2연속(r02→r03, r05)만. 3연속부터 identity_gate 가 하드 차단한다.",
+    "4) 핸들 겹침은 seed_source 'overlap:<prev>@f<n>' + handle_overlap.enabled true 로 선언하고, 생성 후 overlap_match.match_overlap_frame 으로 착지 프레임을 잡는다(2.5s·k=1.000 고정).",
+    "5) 노래 컷(r03)은 lyric 에 한글 가사를 두고 시각 프롬프트에는 hangul_visemes.build_viseme_prompt_hint 의 ASCII 입모양 묘사만 넣는다(syllable_timings 필수).",
+    "6) cast_manifest 의 anchor_path 는 템플릿용 상대경로다 — 실제 앵커 파일(work/gyeonggye_mv/anchors_v5/lead_v5.png, seoyeon_v5.png)을 templates/anchors/ 에 복사하거나 경로를 바꿔라."
+  ],
+  "verify_commands": [
+    "python3 clip_gate.py sequence templates/reset_5shot_sequence.json --pregen",
+    "python3 identity_gate.py manifest --manifest templates/reset_5shot_cast_manifest.json --cuts templates/reset_5shot_sequence.json",
+    "python3 tests/test_reset_5shot_template.py"
+  ],
+  "expected": {
+    "clip_gate": "passed=true, errors=0 (directing_gates + pregen_declaration)",
+    "identity_gate": "passed=true, errors=0 (overlap chain max depth 2, all cast_id registered)"
+  },
+  "cuts": [
+    {
+      "id": "r01",
+      "clip_id": "r01",
+      "seq_index": 0,
+      "title": "도입 — 비 오는 모퉁이, cast_1이 카페 문을 향해 걷는다",
+      "duration_s": 3.0,
+      "flow_clip_s": 8,
+      "est_credits": 10,
+      "cast_id": "cast_1",
+      "mode": "i2v",
+      "angle": "high_angle",
+      "framing": "wide",
+      "camera": "slow push-in",
+      "motion_intent": "push-in + walking stride",
+      "shot_purpose": "establish the rain-soaked street corner and cast_1 as the lead before he reaches the cafe door",
+      "camera_intent": "slow high-angle push-in that keeps cast_1 small in the wet street and ends as his hand reaches the door",
+      "prompt": "Use the uploaded anchor as the exact first frame. cast_1 walks toward the corner cafe through falling rain, coat hem swinging mid-stride; the camera pushes in slowly from a high angle and the shot ends mid-motion as his hand reaches the door.",
+      "seed_source": "anchor:anchors/lead_v5.png",
+      "entity_lock": {
+        "anchor": "anchor:anchors/lead_v5.png",
+        "entities": [
+          "cast_1"
+        ],
+        "world_anchor": "rainy_street_corner_v5"
+      },
+      "appearance_prop_flow": {
+        "mode": "cumulative_damage",
+        "changes": [
+          "rain sheen on hair strands and blazer shoulders"
+        ]
+      },
+      "playback_speed_x": 1.25,
+      "handle_overlap": false,
+      "start_frame_ref": "anchors/lead_v5.png"
+    },
+    {
+      "id": "r02",
+      "clip_id": "r02",
+      "seq_index": 1,
+      "title": "오버랩 1 — 문 여는 동작을 이어받아 안으로",
+      "duration_s": 3.0,
+      "flow_clip_s": 8,
+      "est_credits": 10,
+      "cast_id": "cast_1",
+      "mode": "i2v",
+      "angle": "three_quarter_left",
+      "framing": "medium",
+      "camera": "slow pan left",
+      "motion_intent": "pan left + step through the doorway",
+      "shot_purpose": "carry cast_1 across the cafe threshold on the same motion so the interior opens without a dead beat",
+      "camera_intent": "slow pan left that follows cast_1 through the doorway and lands on his shoulder settling mid-turn",
+      "prompt": "Frame 0 continues cast_1 stepping through the cafe door as it swings open; his shoulders settle mid-turn inside the warm interior, coat hem trailing, and the camera pans left slowly to hold him at three-quarter angle.",
+      "prev_clip_id": "r01",
+      "start_frame_ref": "overlap:r01@f75",
+      "override_reason": "handle_overlap seed from r01 at cut_out - 2.500s (not the previous end frame)",
+      "seed_source": "overlap:r01@f75",
+      "entity_lock": {
+        "anchor": "prev_end_frame:r01",
+        "entities": [
+          "cast_1"
+        ],
+        "world_anchor": "rainy_street_corner_v5"
+      },
+      "appearance_prop_flow": {
+        "mode": "cumulative_damage",
+        "changes": [
+          "wet hair strands and darker rain patches on the blazer shoulders"
+        ]
+      },
+      "playback_speed_x": 1.25,
+      "handle_overlap": {
+        "enabled": true,
+        "overlap_s": 2.5,
+        "in_s": 2.5,
+        "k": 1.0,
+        "match_mode": "hard_cut_at_match",
+        "seed_from": "r01"
+      }
+    },
+    {
+      "id": "r03",
+      "clip_id": "r03",
+      "seq_index": 2,
+      "title": "오버랩 2 — 창가에서 부르는 한 소절 (비짐·syllable_timings)",
+      "duration_s": 3.0,
+      "flow_clip_s": 8,
+      "est_credits": 10,
+      "cast_id": "cast_1",
+      "mode": "i2v",
+      "angle": "profile",
+      "framing": "closeup",
+      "camera": "slow push-in",
+      "motion_intent": "push-in + chin lift toward the rain-streaked window",
+      "lip": "ON",
+      "lyric": "유리 너머가 궁금해서",
+      "syllable_timings": [
+        [
+          "유",
+          0.0,
+          0.22
+        ],
+        [
+          "리",
+          0.22,
+          0.42
+        ],
+        [
+          "너",
+          0.62,
+          0.84
+        ],
+        [
+          "머",
+          0.84,
+          1.02
+        ],
+        [
+          "가",
+          1.02,
+          1.38
+        ],
+        [
+          "궁",
+          1.62,
+          1.86
+        ],
+        [
+          "금",
+          1.86,
+          2.05
+        ],
+        [
+          "해",
+          2.05,
+          2.45
+        ],
+        [
+          "서",
+          2.45,
+          2.92
+        ]
+      ],
+      "shot_purpose": "let cast_1's sung line land while he watches the rain-streaked window, turning the walk into the song's first beat",
+      "camera_intent": "slow push-in to a profile close-up that finishes on the last held syllable",
+      "prompt": "Frame 0 continues cast_1 stepping inside; he lifts his chin toward the rain-streaked window and sings softly toward the glass, lips shaping each syllable, warm window light across his cheek; the camera pushes in slowly to a profile close-up. Lip-sync mouth shapes — 0.00–0.22s: puckered O — steady (220ms); 0.22–0.42s: lips ajar then narrow smile — steady (200ms); 0.42–0.62s: brief rest (200ms, lips softly closed); 0.62–0.84s: lips ajar then mid-open — steady (220ms); 0.84–1.02s: lips press closed (m) then mid-open — steady (180ms); 1.02–1.38s: jaw opens then wide open — steady (360ms); 1.38–1.62s: brief rest (240ms, lips softly closed); 1.62–1.86s: jaw opens then puckered O — steady (240ms); 1.86–2.05s: jaw opens then flat lips then lips press closed (m) — steady (190ms); 2.05–2.45s: wide open then narrow smile — steady (400ms); 2.45–2.92s: teeth slit then mid-open — long (470ms). Close the lips fully on every bilabial m and release into the vowel. Follow these exact syllable windows; rest gaps stay softly closed.",
+      "prev_clip_id": "r02",
+      "start_frame_ref": "overlap:r02@f75",
+      "override_reason": "handle_overlap seed from r02 at cut_out - 2.500s (not the previous end frame)",
+      "seed_source": "overlap:r02@f75",
+      "entity_lock": {
+        "anchor": "prev_end_frame:r02",
+        "entities": [
+          "cast_1"
+        ],
+        "world_anchor": "rainy_street_corner_v5"
+      },
+      "appearance_prop_flow": {
+        "mode": "cumulative_damage",
+        "changes": [
+          "rain droplets drying on the blazer shoulder",
+          "wet hair strands kept from r02"
+        ]
+      },
+      "playback_speed_x": 1.25,
+      "handle_overlap": {
+        "enabled": true,
+        "overlap_s": 2.5,
+        "in_s": 2.5,
+        "k": 1.0,
+        "match_mode": "hard_cut_at_match",
+        "seed_from": "r02"
+      }
+    },
+    {
+      "id": "r04",
+      "clip_id": "r04",
+      "seq_index": 3,
+      "title": "앵커 리셋 — cast_4, 문간에서 나와 고개를 든다",
+      "duration_s": 3.0,
+      "flow_clip_s": 8,
+      "est_credits": 10,
+      "cast_id": "cast_4",
+      "mode": "i2v",
+      "angle": "low_angle",
+      "framing": "medium",
+      "camera": "slow tilt up",
+      "motion_intent": "tilt up + step out from the doorway",
+      "shot_purpose": "introduce cast_4 at the doorway so the cut answers who cast_1 is waiting for",
+      "camera_intent": "gentle low-angle tilt up that reveals cast_4's ribbon tie and face as she steps out under the awning",
+      "prompt": "Use the uploaded cast anchor as the exact first frame. cast_4 steps out from the cafe doorway under the awning, ribbon tie swinging as she turns her head toward the street; the camera tilts up gently from a low angle and she starts walking mid-frame.",
+      "prev_clip_id": "r03",
+      "start_frame_ref": "anchors/seoyeon_v5.png",
+      "override_reason": "anchor reset after a 2-cut overlap chain — canonical cast_4 anchor, not the previous end frame",
+      "seed_source": "anchor:anchors/seoyeon_v5.png",
+      "entity_lock": {
+        "anchor": "anchor:anchors/seoyeon_v5.png",
+        "entities": [
+          "cast_4"
+        ],
+        "world_anchor": "cafe_doorway_v5"
+      },
+      "appearance_prop_flow": {
+        "mode": "cumulative_damage",
+        "changes": [
+          "fine rain beads on the black tailored jacket shoulders"
+        ]
+      },
+      "playback_speed_x": 1.25,
+      "handle_overlap": false
+    },
+    {
+      "id": "r05",
+      "clip_id": "r05",
+      "seq_index": 4,
+      "title": "오버랩 1(리셋 후) — cast_4 어깨 너머로 cast_1을 마주본다",
+      "duration_s": 3.0,
+      "flow_clip_s": 8,
+      "est_credits": 10,
+      "cast_id": [
+        "cast_4",
+        "cast_1"
+      ],
+      "mode": "i2v",
+      "angle": "over_shoulder",
+      "framing": "closeup",
+      "camera": "slow push-in",
+      "motion_intent": "push-in past the shoulder + both faces turning mid-motion",
+      "shot_purpose": "reverse the eyeline onto cast_1 inside and close the 5-shot starter on the face-to-face beat",
+      "camera_intent": "slow push-in past cast_4's shoulder that frames cast_1's reaction inside the cafe",
+      "prompt": "Frame 0 continues cast_4 stepping from the doorway; the camera glides into an over-the-shoulder close-up past her ribbon bow toward cast_1 inside, rain sliding off the awning edge while both faces turn mid-motion.",
+      "prev_clip_id": "r04",
+      "start_frame_ref": "overlap:r04@f75",
+      "override_reason": "handle_overlap seed from r04 at cut_out - 2.500s (not the previous end frame)",
+      "seed_source": "overlap:r04@f75",
+      "entity_lock": {
+        "anchor": "prev_end_frame:r04",
+        "entities": [
+          "cast_4",
+          "cast_1"
+        ],
+        "world_anchor": "cafe_doorway_v5"
+      },
+      "appearance_prop_flow": {
+        "mode": "cumulative_damage",
+        "changes": [
+          "wet ribbon bow tips and rain beads carried from r04"
+        ]
+      },
+      "playback_speed_x": 1.25,
+      "handle_overlap": {
+        "enabled": true,
+        "overlap_s": 2.5,
+        "in_s": 2.5,
+        "k": 1.0,
+        "match_mode": "hard_cut_at_match",
+        "seed_from": "r04"
+      }
+    }
+  ]
+}

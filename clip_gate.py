@@ -103,6 +103,21 @@ and returns a structured ``clip-gate/1`` verdict:
    Carries a structured ``rewrite_hint`` proposing a positive-only
    second-pass prompt phrasing (describe only the grounded physical
    aftermath) so callers can rewrite before a 2nd generation.
+20. ``pregen_declaration_missing`` / ``pregen_declaration_vague`` /
+   ``pregen_declaration_invalid`` — **Gate 5 STRICT PRE-GENERATION
+   DECLARATION CONTRACT** (opt-in: options ``pregen_declaration: true``, or
+   ``check_pregen_declaration(cuts)``).  Before a single paid Flow call every
+   cut must explicitly declare all five fields — ``shot_purpose``,
+   ``entity_lock``, ``appearance_prop_flow``, ``playback_speed_x``,
+   ``handle_overlap``.  Missing/empty -> missing; placeholder or meaningless
+   text (``tbd`` / ``n/a`` / ``none`` / ``any`` / ``없음`` / ``미정`` / a bare
+   boolean where an anchor is required ...) -> vague; wrong type or
+   out-of-contract value (speed outside 1.0–1.35×, overlap_s outside the
+   2.0–3.0 s handle, k != 1.000, unknown appearance mode, handle_overlap
+   contradicting the cut's seed) -> invalid.  Every error carries the field
+   and a concrete per-field ``fix`` so the plan is fixed in [레포 계산] and
+   re-checked (0 paid calls) instead of discovering the defect after a
+   credit was spent.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -140,7 +155,9 @@ Input card keys (aliases accepted where noted)::
     playback_speed_x (speed_multiplier), intentional_slowmo,
     intentional_fast_forward (speed_ramp_effect), prev_playback_speed_x,
     intentional_speed_contrast, vfx_surface_binding (surface_anchor |
-    surface_binding), overrides (waivers), checks
+    surface_binding), handle_overlap (bool | "overlap" | "anchor" |
+    {enabled, overlap_s, in_s, k, match_mode, seed_from}), overrides
+    (waivers), checks
 
 Result (``clip-gate/1``)::
 
@@ -160,7 +177,8 @@ from pathlib import Path
 
 __all__ = [
     "check_clip_card", "check_clip_cards", "lint_clip_card",
-    "check_sequence_directing_gates",
+    "check_sequence_directing_gates", "check_pregen_declaration",
+    "PREGEN_DECLARATION_FIELDS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -201,7 +219,9 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 # --- directing hard gates (opt-in per card / sequence gate) ---
                 "missing_shot_purpose", "static_talking_head_loop",
                 "vfx_purpose_gate", "hangul_in_visual_prompt",
-                "character_name_label_risk", "uniform_viseme_timing")
+                "character_name_label_risk", "uniform_viseme_timing",
+                # --- Gate 5 strict pre-generation declaration contract ---
+                "pregen_declaration")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -406,6 +426,28 @@ RULES: dict[str, tuple[str, str, str]] = {
         "vowels keep their long span, fast pickups their short span and rest "
         "gaps say 'lips softly closed/resting'; or set "
         "allow_uniform_viseme: true for a deliberate even delivery",
+    ),
+    # ------------------------------------------------------------------
+    # GATE 5 — STRICT PRE-GENERATION DECLARATION CONTRACT (fail-closed)
+    # ------------------------------------------------------------------
+    "clip_pregen_declaration_missing": (
+        "pregen_declaration", "error",
+        "declare every required pre-generation field before any paid call: "
+        "shot_purpose, entity_lock, appearance_prop_flow, playback_speed_x, "
+        "handle_overlap (each error names the field and its concrete fix)",
+    ),
+    "clip_pregen_declaration_vague": (
+        "pregen_declaration", "error",
+        "replace the placeholder/vague value with a concrete declaration — "
+        "tbd / n/a / none / any / 없음 / 미정 / a bare boolean are rejected; "
+        "each error names the field and shows an accepted example",
+    ),
+    "clip_pregen_declaration_invalid": (
+        "pregen_declaration", "error",
+        "write the field in its contract shape: entity_lock names a real "
+        "anchor ref, appearance_prop_flow is cumulative_damage / "
+        "intentional_transform / unchanged (+ what changes), playback_speed_x "
+        "is a number in 1.0–1.35×, handle_overlap agrees with the cut's seed",
     ),
 }
 
@@ -2633,6 +2675,628 @@ def _check_uniform_viseme_timing(card: dict, text_keys, opts: dict):
     }]
 
 
+# ---- GATE 5: strict pre-generation declaration contract -------------
+# full_v5 evidence (2026-12-26): the 42-cut plan declared none of
+# shot_purpose / entity_lock / appearance_prop_flow / playback_speed_x /
+# handle_overlap — 5 required fields x 42 cuts with nothing declared, so
+# the paid generator silently used its own defaults.  Before any Flow credit
+# is spent every cut must explicitly declare all five; missing, vague or
+# out-of-contract values are hard errors with a concrete per-field fix.
+
+PREGEN_DECLARATION_FIELDS = (
+    "shot_purpose", "entity_lock", "appearance_prop_flow",
+    "playback_speed_x", "handle_overlap",
+)
+
+_PRE_DECL_VAGUE = frozenset((
+    "", "-", "--", "---", "?", "??", "???", "...", "…", ".", "/",
+    "n/a", "na", "n.a.", "n.a", "tbd", "tba", "todo", "fixme",
+    "pending", "none", "null", "nil", "nan", "any", "anything",
+    "whatever", "unknown", "unset", "unspecified", "default", "auto",
+    "automatic", "same", "same as above", "as above", "see above",
+    "see above.", "ditto", "x", "xx", "xxx", "yes", "no", "true",
+    "false", "ok", "okay", "test", "sample", "example", "misc",
+    "etc", "etc.", "later", "soon", "기타", "미정", "추후",
+    "추후결정", "추후 결정", "아무거나", "대충", "위와같음", "위와 같음",
+    "동일", "상동", "같음", "자동", "기본값", "확인필요", "확인 필요",
+    "나중에", "없음", "미상", "불명", "그냥",
+))
+
+_SHOT_PURPOSE_FIX = (
+    "write one concrete sentence saying WHY this cut exists in the story — "
+    "e.g. shot_purpose: 'establish the rainy street and the hero's "
+    "hesitation before he pushes the cafe door'"
+)
+_ENTITY_LOCK_FIX = (
+    "name the locked world anchor for this cut — e.g. entity_lock: "
+    "'prev_end_frame:r01' (previous cut's end frame), 'anchor:lead_v5.png' "
+    "(canonical cast anchor) or a non-empty object like {\"anchor\": "
+    "\"prev_end_frame:r01\", \"entities\": [\"cast_1\"], \"world_anchor\": "
+    "\"street_crossing_v5\"}"
+)
+_APPEARANCE_FLOW_FIX = (
+    "declare the planned appearance/prop flow — appearance_prop_flow: "
+    "{'mode': 'cumulative_damage', 'changes': ['rain sheen on blazer "
+    "shoulders and hair']} or {'mode': 'intentional_transform', 'changes': "
+    "[...]} or {'mode': 'unchanged'}; never leave it empty or a placeholder"
+)
+_SPEED_FIX = (
+    "set playback_speed_x to a number in 1.0–1.35× (default 1.25–1.30×), "
+    "e.g. playback_speed_x: 1.25 — below 1.0× needs intentional_slowmo: "
+    "true, above 1.35× needs intentional_fast_forward: true or "
+    "speed_ramp_effect: true"
+)
+_HANDLE_OVERLAP_FIX = (
+    "declare handle_overlap for this cut — false (anchor/still cut, no "
+    "handle) or {'enabled': true, 'overlap_s': 2.5, 'in_s': 2.5, 'k': 1.0, "
+    "'match_mode': 'hard_cut_at_match', 'seed_from': '<prev_cut_id>'} with "
+    "overlap_s in 2.0–3.0s, k 1.000, and seed_source 'overlap:<prev>@f<n>'"
+)
+
+_APPEARANCE_MODE_ALIASES = {
+    "cumulative_damage": "cumulative_damage", "cumulative": "cumulative_damage",
+    "damage": "cumulative_damage", "누적_손상": "cumulative_damage",
+    "누적손상": "cumulative_damage", "누적_변화": "cumulative_damage",
+    "누적변화": "cumulative_damage",
+    "intentional_transform": "intentional_transform",
+    "transform": "intentional_transform",
+    "transformation": "intentional_transform",
+    "의도된_변형": "intentional_transform",
+    "의도적_변형": "intentional_transform",
+    "의도한_변형": "intentional_transform",
+    "unchanged": "unchanged", "no_change": "unchanged",
+    "nochange": "unchanged", "none": "unchanged", "locked": "unchanged",
+    "keep": "unchanged", "변화_없음": "unchanged", "변화없음": "unchanged",
+}
+_APPEARANCE_DETAIL_KEYS = ("changes", "change", "items", "detail", "details",
+                           "note", "description", "delta", "summary")
+_APPEARANCE_MODES = ("cumulative_damage", "intentional_transform",
+                     "unchanged")
+
+_HANDLE_OVERLAP_ENABLED_WORDS = frozenset((
+    "overlap", "handle_overlap", "enabled", "on", "true", "yes",
+))
+_HANDLE_OVERLAP_DISABLED_WORDS = frozenset((
+    "none", "off", "disabled", "false", "no", "anchor", "anchor_reset",
+    "hard_cut", "no_overlap", "reset",
+))
+_HANDLE_OVERLAP_MATCH_MODES = ("hard_cut_at_match",
+                               "angle_cut_or_whip_fallback")
+_HANDLE_OVERLAP_MIN_S = 2.0
+_HANDLE_OVERLAP_MAX_S = 3.0
+_HANDLE_OVERLAP_FIXED_K = 1.0
+
+_SEED_SOURCE_KEYS = ("seed_source", "seed_type", "seed_kind", "seed_from",
+                     "seed_anchor", "seed")
+_SEED_OVERLAP_KEYS = ("seed_overlap", "overlap_seed", "is_overlap_seed",
+                      "overlap_from")
+_SEED_ANCHOR_KEYS = ("cast_seed", "seed_cast_id")
+_OVERLAP_SEED_HEADS = ("overlap", "overlap_seed", "overlap-frame",
+                       "overlap_frame", "prev_end", "prev_end_frame", "prev")
+_ANCHOR_SEED_HEADS = ("still", "anchor", "cast", "cast_id", "cast-anchor",
+                      "cast_anchor", "anchor_cast")
+
+
+def _is_vague_text(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip().lower()
+    return s in _PRE_DECL_VAGUE or len(s) < 2
+
+
+def _meaningful_text(value, min_len: int = 2) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if len(s) < min_len:
+        return False
+    return s.lower() not in _PRE_DECL_VAGUE
+
+
+def _decl_cand(rule: str, field: str, detail: str, fix: str, **extra) -> dict:
+    cand = {"rule": rule, "field": field, "detail": detail, "fix": fix}
+    cand.update(extra)
+    return cand
+
+
+def _decl_shot_purpose(card: dict) -> list:
+    val = card.get("shot_purpose")
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "shot_purpose",
+            "pre-generation declaration missing 'shot_purpose' — the plan "
+            "must say why this cut exists before any paid call",
+            _SHOT_PURPOSE_FIX)]
+    if not isinstance(val, str):
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "shot_purpose",
+            f"shot_purpose must be a sentence string, got {type(val).__name__}",
+            _SHOT_PURPOSE_FIX)]
+    s = val.strip()
+    words = [w for w in re.split(r"\s+", s) if w]
+    if _is_vague_text(s) or len(s.replace(" ", "")) < 6 or len(words) < 3:
+        return [_decl_cand(
+            "clip_pregen_declaration_vague", "shot_purpose",
+            f"shot_purpose '{s}' is vague/too short — it must say why this "
+            "cut exists (at least a 3-word concrete phrase)",
+            _SHOT_PURPOSE_FIX)]
+    return []
+
+
+def _decl_entity_lock(card: dict) -> list:
+    key, val = _present_value(card, _ENTITY_LOCK_KEYS)
+    if key is None:
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "entity_lock",
+            "pre-generation declaration missing 'entity_lock' — the locked "
+            "world anchor (space/time/position/appearance flow) must be "
+            "named before generation",
+            _ENTITY_LOCK_FIX)]
+    extra = {} if key == "entity_lock" else {"matched_key": key}
+    if isinstance(val, bool):
+        return [_decl_cand(
+            "clip_pregen_declaration_vague", "entity_lock",
+            f"entity_lock ({key}) is a bare boolean — true names no anchor",
+            _ENTITY_LOCK_FIX, **extra)]
+    if isinstance(val, str):
+        s = val.strip()
+        if _is_vague_text(s) or len(s) < 3 or re.fullmatch(r"[\d\W_]+", s):
+            return [_decl_cand(
+                "clip_pregen_declaration_vague", "entity_lock",
+                f"entity_lock ({key}) value '{s}' names no anchor reference",
+                _ENTITY_LOCK_FIX, **extra)]
+        return []
+    if isinstance(val, (list, tuple)):
+        if not any(_meaningful_text(x, 3) for x in val):
+            return [_decl_cand(
+                "clip_pregen_declaration_vague", "entity_lock",
+                "entity_lock list has no meaningful anchor reference",
+                _ENTITY_LOCK_FIX, **extra)]
+        return []
+    if isinstance(val, dict):
+        for v in val.values():
+            if isinstance(v, str) and _meaningful_text(v, 2):
+                return []
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return []
+            if isinstance(v, (list, tuple)) and any(
+                    _meaningful_text(x, 2) for x in v):
+                return []
+        return [_decl_cand(
+            "clip_pregen_declaration_vague", "entity_lock",
+            f"entity_lock object ({key}) has no concrete anchor value — "
+            "empty or placeholder values only",
+            _ENTITY_LOCK_FIX, **extra)]
+    return [_decl_cand(
+        "clip_pregen_declaration_invalid", "entity_lock",
+        f"entity_lock must be a string, list or object, got "
+        f"{type(val).__name__}", _ENTITY_LOCK_FIX, **extra)]
+
+
+def _normalize_flow_mode(value):
+    if not isinstance(value, str):
+        return None
+    key = re.sub(r"[\s\-]+", "_", value.strip().lower())
+    return _APPEARANCE_MODE_ALIASES.get(key)
+
+
+def _flow_detail_ok(value) -> bool:
+    if isinstance(value, str):
+        return _meaningful_text(value, 2) and len(value.strip()) >= 3
+    if isinstance(value, (list, tuple)):
+        return any(_meaningful_text(x, 2) for x in value)
+    if isinstance(value, dict):
+        return any(_flow_detail_ok(v) for v in value.values())
+    return False
+
+
+def _decl_appearance_prop_flow(card: dict) -> list:
+    key, val = _present_value(card, _APPEARANCE_PROP_FLOW_KEYS)
+    if key is None:
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "appearance_prop_flow",
+            "pre-generation declaration missing 'appearance_prop_flow' — "
+            "planned appearance/prop change must be declared upfront "
+            "(cumulative_damage | intentional_transform | unchanged)",
+            _APPEARANCE_FLOW_FIX)]
+    extra = {} if key == "appearance_prop_flow" else {"matched_key": key}
+    if isinstance(val, str):
+        mode = _normalize_flow_mode(val)
+        if mode is None:
+            rule = ("clip_pregen_declaration_vague" if _is_vague_text(val)
+                    else "clip_pregen_declaration_invalid")
+            return [_decl_cand(
+                rule, "appearance_prop_flow",
+                f"appearance_prop_flow '{val}' is not a declared mode — use "
+                "cumulative_damage, intentional_transform or unchanged",
+                _APPEARANCE_FLOW_FIX, **extra)]
+        if mode != "unchanged":
+            return [_decl_cand(
+                "clip_pregen_declaration_invalid", "appearance_prop_flow",
+                f"appearance_prop_flow mode '{mode}' must say what changes — "
+                "use {'mode': '%s', 'changes': [...]}" % mode,
+                _APPEARANCE_FLOW_FIX, **extra)]
+        return []
+    if isinstance(val, dict):
+        mode_raw = None
+        for mk in ("mode", "type", "kind"):
+            if val.get(mk) not in (None, ""):
+                mode_raw = val.get(mk)
+                break
+        if mode_raw is None:
+            return [_decl_cand(
+                "clip_pregen_declaration_vague", "appearance_prop_flow",
+                "appearance_prop_flow object does not name a mode — add "
+                "mode: cumulative_damage | intentional_transform | unchanged",
+                _APPEARANCE_FLOW_FIX, **extra)]
+        mode = _normalize_flow_mode(mode_raw if isinstance(mode_raw, str)
+                                    else None)
+        if mode is None:
+            rule = ("clip_pregen_declaration_vague"
+                    if _is_vague_text(str(mode_raw))
+                    else "clip_pregen_declaration_invalid")
+            return [_decl_cand(
+                rule, "appearance_prop_flow",
+                f"appearance_prop_flow.mode '{mode_raw}' is not a declared "
+                "mode — use cumulative_damage, intentional_transform or "
+                "unchanged", _APPEARANCE_FLOW_FIX, **extra)]
+        if mode != "unchanged":
+            detail = None
+            for dk in _APPEARANCE_DETAIL_KEYS:
+                if val.get(dk) not in (None, "", [], {}):
+                    detail = val.get(dk)
+                    break
+            if not _flow_detail_ok(detail):
+                return [_decl_cand(
+                    "clip_pregen_declaration_invalid", "appearance_prop_flow",
+                    f"appearance_prop_flow mode '{mode}' needs a non-empty "
+                    "'changes' — name what accumulates/changes (e.g. "
+                    "changes: ['rain sheen on blazer shoulders and hair'])",
+                    _APPEARANCE_FLOW_FIX, **extra)]
+        return []
+    return [_decl_cand(
+        "clip_pregen_declaration_invalid", "appearance_prop_flow",
+        f"appearance_prop_flow must be a mode string or object, got "
+        f"{type(val).__name__}", _APPEARANCE_FLOW_FIX, **extra)]
+
+
+def _decl_playback_speed(card: dict) -> list:
+    key, val = _present_value(card, _SPEED_KEYS)
+    if key is None:
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "playback_speed_x",
+            "pre-generation declaration missing 'playback_speed_x' — the "
+            "playback speed must be declared explicitly (1.0–1.35×, "
+            "default 1.25–1.30×)", _SPEED_FIX)]
+    extra = {} if key == "playback_speed_x" else {"matched_key": key}
+    if isinstance(val, bool):
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "playback_speed_x",
+            "playback_speed_x must be a number (1.0–1.35×), got boolean",
+            _SPEED_FIX, **extra)]
+    if isinstance(val, str) and _is_vague_text(val):
+        return [_decl_cand(
+            "clip_pregen_declaration_vague", "playback_speed_x",
+            f"playback_speed_x '{val}' is a placeholder — write the number",
+            _SPEED_FIX, **extra)]
+    speed = _as_number(val)
+    if speed is None:
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "playback_speed_x",
+            f"playback_speed_x '{val}' is not a number (use 1.25 etc.)",
+            _SPEED_FIX, **extra)]
+    if speed <= 0:
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "playback_speed_x",
+            f"playback_speed_x={speed:g}× is not a positive playback speed",
+            _SPEED_FIX, **extra)]
+    if speed < _ACTION_SPEED_MIN and not any(
+            _truthy(card.get(k)) for k in _INTENTIONAL_SLOWMO_KEYS):
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "playback_speed_x",
+            f"playback_speed_x={speed:g}× is below 1.0× without "
+            "intentional_slowmo: true — natural playback is 1.0–1.35×",
+            _SPEED_FIX, **extra)]
+    if speed > _ACTION_SPEED_NATURAL_MAX and not any(
+            _truthy(card.get(k)) for k in
+            _INTENTIONAL_FAST_FORWARD_KEYS + _SPEED_RAMP_KEYS):
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "playback_speed_x",
+            f"playback_speed_x={speed:g}× exceeds 1.35× (global fast-forward) "
+            "without intentional_fast_forward / speed_ramp_effect",
+            _SPEED_FIX, **extra)]
+    return []
+
+
+def _seed_kind_of_value(value):
+    if isinstance(value, (list, tuple)) and value:
+        return _seed_kind_of_value(value[0])
+    if isinstance(value, dict):
+        for k in ("kind", "type", "seed_kind", "seed_type", "source"):
+            if value.get(k):
+                return _seed_kind_of_value(value[k])
+        return None
+    if not isinstance(value, str):
+        return None
+    s = value.strip().lower()
+    if not s:
+        return None
+    head = s.split(":", 1)[0].split("/", 1)[0].strip()
+    if head in _OVERLAP_SEED_HEADS or "overlap" in head:
+        return "overlap"
+    if head in _ANCHOR_SEED_HEADS:
+        return "anchor"
+    if head in ("reused", "reuse", "pilot", "external"):
+        return "reused"
+    return "other"
+
+
+def _cut_seed_kind(card: dict):
+    """Provenance of one cut's seed (overlap | anchor | reused | other)."""
+    for key in _SEED_SOURCE_KEYS:
+        val = card.get(key)
+        if val in (None, "", []):
+            continue
+        kind = _seed_kind_of_value(val)
+        if kind:
+            return kind
+    for key in _SEED_OVERLAP_KEYS:
+        if _truthy(card.get(key)):
+            return "overlap"
+    for key in _SEED_ANCHOR_KEYS:
+        if card.get(key):
+            return "anchor"
+    return None
+
+
+def _decl_handle_overlap(card: dict) -> list:
+    if "handle_overlap" not in card:
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "handle_overlap",
+            "pre-generation declaration missing 'handle_overlap' — say "
+            "whether this cut chains from the previous cut's handle frame "
+            "(cut_out - 2.5s) or resets to a cast anchor",
+            _HANDLE_OVERLAP_FIX)]
+    val = card.get("handle_overlap")
+    if val is None or (isinstance(val, str) and not val.strip()) or (
+            isinstance(val, (dict, list, tuple)) and not val):
+        return [_decl_cand(
+            "clip_pregen_declaration_missing", "handle_overlap",
+            "handle_overlap is empty — declare false (anchor cut) or "
+            "'overlap' / {'enabled': true, 'overlap_s': 2.5, 'k': 1.0}",
+            _HANDLE_OVERLAP_FIX)]
+    enabled = None
+    out: list = []
+    if isinstance(val, bool):
+        enabled = val
+    elif isinstance(val, str):
+        norm = re.sub(r"[\s\-]+", "_", val.strip().lower())
+        if norm in _HANDLE_OVERLAP_ENABLED_WORDS:
+            enabled = True
+        elif norm in _HANDLE_OVERLAP_DISABLED_WORDS:
+            enabled = False
+        elif norm in _HANDLE_OVERLAP_MATCH_MODES:
+            enabled = True
+        else:
+            rule = ("clip_pregen_declaration_vague" if _is_vague_text(val)
+                    else "clip_pregen_declaration_invalid")
+            return [_decl_cand(
+                rule, "handle_overlap",
+                f"handle_overlap '{val}' is not a declaration — use false / "
+                "'overlap' / {'enabled': true, 'overlap_s': 2.5, 'k': 1.0, "
+                "'match_mode': 'hard_cut_at_match'}", _HANDLE_OVERLAP_FIX)]
+    elif isinstance(val, dict):
+        mode_tok = val.get("mode") or val.get("type") or val.get("kind")
+        if "enabled" in val:
+            ev = val.get("enabled")
+            if isinstance(ev, bool):
+                enabled = ev
+            elif isinstance(ev, str) and ev.strip().lower() in (
+                    "true", "yes", "on", "enabled"):
+                enabled = True
+            elif isinstance(ev, str) and ev.strip().lower() in (
+                    "false", "no", "off", "disabled"):
+                enabled = False
+            else:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_vague", "handle_overlap",
+                    f"handle_overlap.enabled '{ev}' is not a boolean",
+                    _HANDLE_OVERLAP_FIX))
+        elif mode_tok is not None:
+            nt = re.sub(r"[\s\-]+", "_", str(mode_tok).strip().lower())
+            if nt in _HANDLE_OVERLAP_ENABLED_WORDS:
+                enabled = True
+            elif nt in _HANDLE_OVERLAP_DISABLED_WORDS:
+                enabled = False
+            elif nt in _HANDLE_OVERLAP_MATCH_MODES:
+                enabled = True
+            else:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.mode '{mode_tok}' is unknown — use "
+                    "enabled/disabled or hard_cut_at_match / "
+                    "angle_cut_or_whip_fallback", _HANDLE_OVERLAP_FIX))
+        elif any(k in val for k in ("overlap_s", "handle_s", "in_s")):
+            enabled = True
+        else:
+            out.append(_decl_cand(
+                "clip_pregen_declaration_vague", "handle_overlap",
+                "handle_overlap object does not say enabled or mode — add "
+                "enabled: true|false", _HANDLE_OVERLAP_FIX))
+        for okey in ("overlap_s", "handle_s", "in_s"):
+            if okey not in val or val[okey] is None:
+                continue
+            ov = val[okey]
+            if isinstance(ov, str) and _is_vague_text(ov):
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_vague", "handle_overlap",
+                    f"handle_overlap.{okey} '{ov}' is a placeholder — write "
+                    "the seconds (2.0–3.0)", _HANDLE_OVERLAP_FIX))
+                continue
+            num = None if isinstance(ov, bool) else _as_number(ov)
+            if num is None:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.{okey} '{ov}' is not a number of seconds",
+                    _HANDLE_OVERLAP_FIX))
+            elif num < _HANDLE_OVERLAP_MIN_S - 1e-9 or \
+                    num > _HANDLE_OVERLAP_MAX_S + 1e-9:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.{okey}={num:g}s is outside the "
+                    "2.0–3.0s handle window (default 2.5s)",
+                    _HANDLE_OVERLAP_FIX))
+        for kkey in ("k", "speed_k", "playback_k", "rate"):
+            if kkey not in val or val[kkey] is None:
+                continue
+            kv = val[kkey]
+            num = None if isinstance(kv, bool) else _as_number(kv)
+            if num is None:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.{kkey} '{kv}' is not a number",
+                    _HANDLE_OVERLAP_FIX))
+            elif abs(num - _HANDLE_OVERLAP_FIXED_K) > 1e-6:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.{kkey}={num:g} — k must stay 1.000 "
+                    "(speed warp is rejected for handle overlap)",
+                    _HANDLE_OVERLAP_FIX))
+            break
+        for mkey in ("match_mode", "landing", "fallback"):
+            if mkey not in val or val[mkey] is None:
+                continue
+            mv = re.sub(r"[\s\-]+", "_", str(val[mkey]).strip().lower())
+            if mv not in _HANDLE_OVERLAP_MATCH_MODES:
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_invalid", "handle_overlap",
+                    f"handle_overlap.{mkey} '{val[mkey]}' is not a match "
+                    "mode — use hard_cut_at_match or "
+                    "angle_cut_or_whip_fallback", _HANDLE_OVERLAP_FIX))
+            break
+        for skey in ("seed_from", "from"):
+            if skey not in val or val[skey] is None:
+                continue
+            if not _meaningful_text(val[skey], 2):
+                out.append(_decl_cand(
+                    "clip_pregen_declaration_vague", "handle_overlap",
+                    f"handle_overlap.{skey} '{val[skey]}' does not name the "
+                    "previous cut", _HANDLE_OVERLAP_FIX))
+            break
+    else:
+        return [_decl_cand(
+            "clip_pregen_declaration_invalid", "handle_overlap",
+            f"handle_overlap must be a boolean, string or object, got "
+            f"{type(val).__name__}", _HANDLE_OVERLAP_FIX)]
+
+    if enabled is not None:
+        seed_kind = _cut_seed_kind(card)
+        if enabled and seed_kind != "overlap":
+            out.append(_decl_cand(
+                "clip_pregen_declaration_invalid", "handle_overlap",
+                "handle_overlap is enabled but this cut's seed is "
+                f"{seed_kind or 'not declared'} — an overlap chain needs "
+                "seed_source 'overlap:<prev_cut_id>@f<frame>'; for an "
+                "anchor/still cut set handle_overlap: false",
+                _HANDLE_OVERLAP_FIX, seed_kind=seed_kind))
+        elif (not enabled) and seed_kind == "overlap":
+            out.append(_decl_cand(
+                "clip_pregen_declaration_invalid", "handle_overlap",
+                "handle_overlap is disabled but this cut uses an overlap seed "
+                "(seed_source overlap:...) — enable handle_overlap (overlap_s "
+                "2.5, k 1.0) or reset the seed to a cast anchor",
+                _HANDLE_OVERLAP_FIX, seed_kind=seed_kind))
+    return out
+
+
+def _check_pregen_declaration(card: dict, opts: dict):
+    """Gate 5 — all five strict pre-generation declaration fields."""
+    candidates: list = []
+    candidates.extend(_decl_shot_purpose(card))
+    candidates.extend(_decl_entity_lock(card))
+    candidates.extend(_decl_appearance_prop_flow(card))
+    candidates.extend(_decl_playback_speed(card))
+    candidates.extend(_decl_handle_overlap(card))
+    return candidates
+
+
+def check_pregen_declaration(cuts, options: dict | None = None) -> dict:
+    """Strict pre-generation declaration contract over a cut list (0 paid).
+
+    Fail-closed Gate 5: every cut must declare shot_purpose, entity_lock,
+    appearance_prop_flow, playback_speed_x and handle_overlap.  Missing,
+    vague/placeholder or out-of-contract values are hard errors carrying the
+    field and a concrete ``fix`` so the plan is corrected in [레포 계산]
+    before a single Flow credit is spent.
+
+    Returns ``clip-gate/1`` (``mode: \"pregen_declaration\"``, ``passed``,
+    ``verdict``, ``counts``, ``checks``, ``field_checks``, ``metrics``).
+    """
+    options = _opts_dict(options)
+    cut_list = _as_cut_list_local(cuts)
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    overrides: list[dict] = []
+    states: dict[str, str] = {}
+    labels: list[str] = []
+    per_field: dict[str, dict[str, int]] = {
+        f: {"missing": 0, "vague": 0, "invalid": 0}
+        for f in PREGEN_DECLARATION_FIELDS}
+
+    for idx, card in enumerate(cut_list):
+        if not isinstance(card, dict):
+            raise TypeError(f"cuts[{idx}] must be a dict")
+        label = _clip_label(card) or f"index_{idx}"
+        labels.append(label)
+        for cand in _check_pregen_declaration(card, options):
+            _emit_into(cand, card, options, label, idx, errors, warnings,
+                       overrides, states)
+
+    for bucket in (errors, warnings):
+        for item in bucket:
+            field = item.get("field")
+            if field not in per_field:
+                continue
+            rule = item.get("rule", "")
+            for tag in ("missing", "vague", "invalid"):
+                if rule.endswith("_" + tag):
+                    per_field[field][tag] += 1
+    field_checks = {}
+    for f in PREGEN_DECLARATION_FIELDS:
+        bad_error = any(e.get("field") == f for e in errors)
+        bad_warn = any(w.get("field") == f for w in warnings)
+        field_checks[f] = ("error" if bad_error else
+                           "warning" if bad_warn else "pass")
+    passed = not errors
+    out = {
+        "schema": SCHEMA,
+        "tool": TOOL,
+        "mode": "pregen_declaration",
+        "passed": passed,
+        "verdict": "pass" if passed else "fail",
+        "counts": {"cuts": len(cut_list), "errors": len(errors),
+                   "warnings": len(warnings), "overrides": len(overrides)},
+        "checks": {"pregen_declaration": states.get("pregen_declaration",
+                                                    "pass")},
+        "field_checks": field_checks,
+        "metrics": {
+            "required_fields": list(PREGEN_DECLARATION_FIELDS),
+            "cuts": labels,
+            "per_field": per_field,
+        },
+    }
+    if errors:
+        out["errors"] = errors
+    if warnings:
+        out["warnings"] = warnings
+    if overrides:
+        out["overrides"] = overrides
+    out["limit"] = ("strict pre-generation declaration contract (0 paid "
+                    "calls) — field presence/shape only; whether the "
+                    "generator obeys the declared shot is human review")
+    return out
+
+
 # ---- sequence gate ---------------------------------------------------
 
 def _emit_into(cand: dict, card: dict, options: dict, label, idx,
@@ -2690,6 +3354,11 @@ def check_sequence_directing_gates(cuts, options: dict | None = None) -> dict:
     * **uniform_viseme_timing** — singing cut >= 4 syllables with no
       ``syllable_timings`` unless ``allow_uniform_viseme: true``
 
+    With ``options['pregen_declaration']`` truthy the Gate 5 strict
+    pre-generation declaration contract (``_check_pregen_declaration``) is
+    merged into the same verdict and ``checks['pregen_declaration']`` is
+    reported.
+
     Returns ``clip-gate/1`` (``mode: "sequence_directing"``, ``passed``,
     ``verdict``, ``errors``, ``checks``, ``metrics``).
     """
@@ -2729,6 +3398,13 @@ def check_sequence_directing_gates(cuts, options: dict | None = None) -> dict:
         for cand in _check_uniform_viseme_timing(card, text_keys, options):
             _emit_into(cand, card, options, label, idx, errors, warnings,
                        overrides, states)
+
+    pregen = _truthy(options.get("pregen_declaration", False))
+    if pregen:
+        for idx, card in enumerate(cut_list):
+            for cand in _check_pregen_declaration(card, options):
+                _emit_into(cand, card, options, labels[idx], idx, errors,
+                           warnings, overrides, states)
 
     # ---- static talking-head runs (2+ consecutive) --------------------
     run_start = None
@@ -2811,8 +3487,12 @@ def check_sequence_directing_gates(cuts, options: dict | None = None) -> dict:
 
     for name in DIRECTING_GATE_CHECKS:
         states.setdefault(name, "pass")
+    check_names = list(DIRECTING_GATE_CHECKS)
+    if pregen:
+        states.setdefault("pregen_declaration", "pass")
+        check_names.append("pregen_declaration")
     passed = not errors
-    checks = {name: states.get(name, "pass") for name in DIRECTING_GATE_CHECKS}
+    checks = {name: states.get(name, "pass") for name in check_names}
     undeclared = [labels[k] for k in range(n)
                   if not af[k]["angle"] or not af[k]["framing"]]
     metrics = {
@@ -2944,6 +3624,12 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
                       "character_name_label_risk", "uniform_viseme_timing"):
             _add_state(states, _name, "skipped")
 
+    # --- Gate 5 strict pre-generation declaration contract — opt-in ---
+    if _truthy(opts.get("pregen_declaration", False)):
+        emit(_check_pregen_declaration(card, opts), "pregen_declaration")
+    else:
+        _add_state(states, "pregen_declaration", "skipped")
+
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
                        or card.get("prev_clip_end_frame_ref")
@@ -3007,6 +3693,8 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
     if seq_directing:
         per_card_options = dict(options)
         per_card_options.pop("directing_gates", None)
+        # the sequence gate already merges Gate 5 at sequence level
+        per_card_options.pop("pregen_declaration", None)
     results: list[dict] = []
     end_by_id: dict[str, object] = {}
     prev_id = None
@@ -3116,23 +3804,37 @@ def main(argv: list[str] | None = None) -> int:
     p_card.add_argument("path")
     p_card.add_argument("--directing", action="store_true",
                         help="enable the directing hard gates (Gates 2/3/4)")
+    p_card.add_argument("--pregen", action="store_true",
+                        help="enable the strict pre-generation declaration contract")
 
     p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
     p_cards.add_argument("path")
     p_cards.add_argument("--directing", action="store_true")
+    p_cards.add_argument("--pregen", action="store_true")
 
     p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
     p_seq.add_argument("path")
+    p_seq.add_argument("--pregen", action="store_true",
+                       help="also run the strict pre-generation declaration contract")
+
+    p_pre = sub.add_parser("pregen", help="strict pre-generation declaration contract (Gate 5)")
+    p_pre.add_argument("path")
 
     args = parser.parse_args(argv)
     data = json.loads(Path(args.path).read_text(encoding="utf-8"))
-    options = {"directing_gates": True} if getattr(args, "directing", False) else None
+    options = {} if getattr(args, "directing", False) or getattr(args, "pregen", False) else None
+    if getattr(args, "directing", False):
+        options["directing_gates"] = True
+    if getattr(args, "pregen", False):
+        options["pregen_declaration"] = True
     if args.cmd == "card":
         res = check_clip_card(data, options=options)
     elif args.cmd == "cards":
         res = check_clip_cards(_as_cut_list_local(data), options=options)
+    elif args.cmd == "pregen":
+        res = check_pregen_declaration(data, options=None)
     else:
-        res = check_sequence_directing_gates(data, options=None)
+        res = check_sequence_directing_gates(data, options=options)
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res.get("passed") else 1
 

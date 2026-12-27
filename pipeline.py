@@ -2170,11 +2170,12 @@ def pre_gen_check(declaration: dict | None = None,
     return out
 
 
-def clip_gate_check(card: dict | list | None = None,
+def clip_gate_check(card: dict | list | str | None = None,
                     options: dict | None = None) -> dict:
     """Pre-generation clip-card lint/gate (0 paid calls, pure stdlib).
 
-    ``card`` is one clip-card dict or an ordered list of clip cards.  Runs
+    ``card`` is one clip-card dict, an ordered list of clip cards, a cut-plan
+    dict (``{"cuts": [...]}``) or a cut-plan JSON path.  Runs
     clip_gate.check_clip_card / check_clip_cards: freeze-end phrasing,
     single-rule overflow (>2 skill rules on one 3 s clip), missing victim
     reaction on contact/hit events, start-frame anchors (sash/belt/garment
@@ -2191,15 +2192,73 @@ def clip_gate_check(card: dict | list | None = None,
     vfx_target contract), raw Hangul in the visual prompt, character-name
     labels and uniform (even) viseme timing.  For a cut list the same gates
     run via ``clip_gate.check_sequence_directing_gates(cuts)``.
+
+    Add ``options={'pregen_declaration': True}`` (with or without
+    ``directing_gates``) for the Gate 5 strict pre-generation declaration
+    contract: every cut must declare shot_purpose, entity_lock,
+    appearance_prop_flow, playback_speed_x and handle_overlap — missing,
+    vague/placeholder or out-of-contract values are hard errors (fail-closed,
+    each with the field + concrete fix) so no Flow credit is spent on an
+    undeclared shot.
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "
                          "of clip cards")
+    if isinstance(card, str):
+        card = _load_cut_plan(card)
     if isinstance(card, (list, tuple)):
         return clip_gate.check_clip_cards(list(card), options=options)
-    if not isinstance(card, dict):
-        raise TypeError("card must be a clip-card dict or a list of clip cards")
-    return clip_gate.check_clip_card(card, options=options)
+    if isinstance(card, dict):
+        for key in ("cuts", "cards", "cut_plan", "clips", "shots"):
+            if isinstance(card.get(key), list):
+                return clip_gate.check_clip_cards(list(card[key]),
+                                                 options=options)
+        return clip_gate.check_clip_card(card, options=options)
+    raise TypeError("card must be a clip-card dict or a list of clip cards")
+
+
+def _load_cut_plan(path: str):
+    """Cut-plan JSON path -> list of cut dicts (accepts a plan dict too)."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        for key in ("cuts", "cards", "cut_plan", "clips", "shots"):
+            if isinstance(data.get(key), list):
+                return list(data[key])
+        return data
+    return data
+
+
+def pregen_declaration_check(cuts: list | dict | str | None = None,
+                             options: dict | None = None) -> dict:
+    """Gate 5 STRICT pre-generation declaration contract (0 paid calls).
+
+    Every cut in ``cuts`` (list, ``{"cuts": [...]}`` plan dict or JSON path)
+    must explicitly declare all five fields before generation:
+
+    * ``shot_purpose`` — one concrete sentence: why this cut exists
+    * ``entity_lock`` — the locked world anchor (anchor ref / prev_end_frame /
+      non-empty object naming anchor + entities)
+    * ``appearance_prop_flow`` — ``cumulative_damage`` / ``intentional_transform``
+      (with ``changes`` describing what accumulates/changes) or ``unchanged``
+    * ``playback_speed_x`` — numeric 1.0–1.35× (default 1.25–1.30×); below 1.0
+      needs intentional_slowmo, above 1.35 needs intentional_fast_forward /
+      speed_ramp_effect
+    * ``handle_overlap`` — false (anchor/still cut) or an overlap declaration
+      ``{enabled: true, overlap_s: 2.0–3.0, in_s, k: 1.000, match_mode:
+      hard_cut_at_match | angle_cut_or_whip_fallback, seed_from}`` that agrees
+      with the cut's seed (``seed_source: overlap:<prev>@f<n>``)
+
+    Missing / empty -> ``clip_pregen_declaration_missing``; placeholder or
+    meaningless text (tbd / n/a / none / any / 없음 / 미정 / bare boolean) ->
+    ``clip_pregen_declaration_vague``; wrong type or out-of-contract value ->
+    ``clip_pregen_declaration_invalid``.  All are fail-closed errors with the
+    ``field`` and a concrete per-field ``fix``.  Overridable like every other
+    clip_gate rule via overrides / checks / severity.
+    """
+    if cuts is None:
+        raise ValueError("pregen_declaration_check needs a cut list, plan "
+                         "dict or cut-plan JSON path")
+    return clip_gate.check_pregen_declaration(cuts, options=options)
 
 
 def clip_gate_check_cards(cards: list,

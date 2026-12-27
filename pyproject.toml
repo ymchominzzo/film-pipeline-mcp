@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "film-pipeline-mcp"
 version = "0.1.0"
-description = "Unified local MCP stdio hub over 12 video-skill repos (78 SKILL.md) and 52 tools: pre_gen_check / post_gen_check 2-stage 0-credit gates, prepare_shot / review_output, compact defaults (full=True opt-in), trace/1 packs_hash, fix / did_you_mean hints, #0.1 CHARACTER_ID_LOCK identity_gate_check (cast-manifest/1, overlap chain max 2, anchor compare) + directing hard gates (shot_purpose, angle variety, 3-field VFX purpose contract, raw-Hangul / name-label block, non-even viseme timing)"
+description = "Unified local MCP stdio hub over 12 video-skill repos (78 SKILL.md) and 53 tools: pre_gen_check / post_gen_check 2-stage 0-credit gates, prepare_shot / review_output, compact defaults (full=True opt-in), trace/1 packs_hash, fix / did_you_mean hints, #0.1 CHARACTER_ID_LOCK identity_gate_check (cast-manifest/1, overlap chain max 2, anchor compare) + directing hard gates (shot_purpose, angle variety, 3-field VFX purpose contract, raw-Hangul / name-label block, non-even viseme timing) + Gate 5 pregen_declaration_check (strict pre-generation declaration: shot_purpose, entity_lock, appearance_prop_flow, playback_speed_x, handle_overlap; templates/reset_5shot_sequence.json PASS-verified 5-shot starter)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

@@ -1,0 +1,26 @@
+{
+  "schema": "cast-manifest/1",
+  "note": "reset_5shot_sequence.json 전용 최소 캐스트 매니페스트. anchor_path는 이 파일 기준 상대경로다 — 실제 v5 앵커(work/gyeonggye_mv/anchors_v5/lead_v5.png·seoyeon_v5.png)를 templates/anchors/ 아래에 복사하거나 경로를 바꿔 쓴다. cast_id 등록·오버랩 체인 게이트는 파일 존재 없이도 통과한다.",
+  "cast": [
+    {
+      "cast_id": "cast_1",
+      "role": "lead young man (서준)",
+      "anchor_path": "anchors/lead_v5.png",
+      "anchor_kind": "character_anchor",
+      "hair_color_hint": "short tousled chestnut-brown hair",
+      "eye_color_hint": "luminous emerald green eyes",
+      "outfit_lock": "crisp white collared shirt, slim crimson necktie, plain matte black wool blazer with notch lapels, matching black trousers",
+      "style_ref": "Sculpted 3D Colored Depth Lines (v5 STYLE_LOCK)"
+    },
+    {
+      "cast_id": "cast_4",
+      "role": "supporting female (서연)",
+      "anchor_path": "anchors/seoyeon_v5.png",
+      "anchor_kind": "character_anchor",
+      "hair_color_hint": "chin-length chestnut-brown bob with wispy bangs, large black satin ribbon bow",
+      "eye_color_hint": "luminous emerald green eyes",
+      "outfit_lock": "crisp white collared shirt, slim bright crimson ribbon tie, plain matte black tailored jacket",
+      "style_ref": "Sculpted 3D Colored Depth Lines (v5 STYLE_LOCK)"
+    }
+  ]
+}
