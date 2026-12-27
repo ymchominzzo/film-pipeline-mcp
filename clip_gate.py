@@ -3827,7 +3827,17 @@ def main(argv: list[str] | None = None) -> int:
     p_mf.add_argument("--list", action="store_true", dest="list_models",
                       help="list the supported models with evidence status")
 
+    p_ap = sub.add_parser("action-physics", help="#0.4 ACTION_PHYSICS combat/action choreography physics gate (action_physics.py)")
+    p_ap.add_argument("path", help="cut-plan JSON path")
+    p_ap.add_argument("--strict", action="store_true",
+                      help="fail-closed: undeclared combat/action cuts are errors and are read from prompt cues")
+
     args = parser.parse_args(argv)
+    if args.cmd == "action-physics":
+        import action_physics as AP
+        res = AP.action_physics_check(args.path, strict=args.strict)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("passed") else 1
     if args.cmd == "model-fit":
         import model_profiles as MP
         if getattr(args, "list_models", False) or not args.path:

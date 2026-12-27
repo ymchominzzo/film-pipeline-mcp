@@ -52,6 +52,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+import action_physics
 import clip_gate
 import hangul_visemes
 import identity_gate
@@ -66,7 +67,7 @@ import video_audit
 __all__ = [
     "prepare_shot", "review_output", "post_edit_concat", "trim_beat_clips",
     "pre_gen_check", "post_gen_check", "clip_gate_check",
-    "pregen_declaration_check", "model_fit_check",
+    "pregen_declaration_check", "model_fit_check", "action_physics_check",
     "clip_gate_check_cards", "video_audit_check", "motion_qa_check",
     "match_overlap_frame_check", "extract_overlap_seed_check",
     "hangul_viseme_prompt_check", "identity_gate_check",
@@ -2278,6 +2279,30 @@ def model_fit_check(cuts: list | dict | str | None = None,
     carries ``supported_models``.
     """
     return model_profiles.check_model_fit(cuts, model=model, options=options)
+
+
+def action_physics_check(cuts: list | dict | str | None = None,
+                         strict: bool = False,
+                         options: dict | None = None) -> dict:
+    """#0.4 ACTION_PHYSICS — combat/action choreography physics gate (0 paid).
+
+    Evaluates five physical choreography dimensions per combat/action cut and
+    returns ``action-physics/1``: ``weight_transfer`` (center-of-gravity /
+    stance shift), ``recoil_reaction`` (follow-through / impact recoil),
+    ``transition_gap`` (anticipation + recovery/reset gap >= 0.2 s between
+    consecutive actions), ``weapon_space_fit`` (``weapon_reach`` unarmed /
+    short / long x ``available_space`` open / tight / confined) and
+    ``footwork_pivot`` (step change / footwork / pivot).
+
+    Opt-in: cuts without an ``action_physics`` block are skipped (combat cues
+    only warn ``action_physics_undeclared``); ``strict=True`` is fail-closed
+    and reads undeclared combat cuts from their prompt cues.  A declared
+    ``action_physics`` block opts in and missing dimensions are errors.
+    ``options`` accepts ``overrides`` / ``waivers``, ``severity`` / ``checks``,
+    ``disabled`` and ``min_gap_s``.
+    """
+    return action_physics.action_physics_check(cuts, strict=strict,
+                                               options=options)
 
 
 def clip_gate_check_cards(cards: list,

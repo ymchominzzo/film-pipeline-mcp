@@ -173,13 +173,23 @@ class TestModelProfilesFile(unittest.TestCase):
     def test_muse_video_known_failure_modes(self):
         muse = self.profiles["muse-video"]
         modes = {m["id"]: m for m in muse["known_failure_modes"]}
-        self.assertEqual(list(modes), [
-            "subject_disappearance", "friendly_fire_target_confusion",
-            "static_root_weightless_strike"])
-        for mode in modes.values():
+        old_ids = ["subject_disappearance", "friendly_fire_target_confusion",
+                   "static_root_weightless_strike"]
+        new_ids = ["handedness_flip_within_shot",
+                   "hand_interlock_chirality_swap", "eye_color_drift",
+                   "lip_sync_prompt_only_miss",
+                   "prop_state_reversal_within_shot"]
+        self.assertEqual(list(modes), old_ids + new_ids)
+        for mode_id in old_ids:
             self.assertEqual(
-                mode["observed_on"],
+                modes[mode_id]["observed_on"],
                 "Muse Video 1.0 pre-update (slK3QsqbZG6q)")
+        for mode_id in new_ids:
+            # the generator of the 60s MV cut is unconfirmed — tagged honestly
+            self.assertEqual(
+                modes[mode_id]["observed_on"],
+                "경계 60s MV cut (2026-12-27; generator unverified)")
+        for mode in modes.values():
             self.assertTrue(mode["evidence"])
             self.assertTrue(mode["mitigation"])
             self.assertTrue(mode["related_rules"])
@@ -188,8 +198,16 @@ class TestModelProfilesFile(unittest.TestCase):
                       modes["friendly_fire_target_confusion"]["evidence"])
         self.assertIn("마네킹같음",
                       modes["static_root_weightless_strike"]["evidence"])
+        self.assertIn("문손접이", modes["handedness_flip_within_shot"]["evidence"])
+        self.assertIn("46s", modes["hand_interlock_chirality_swap"]["evidence"])
+        self.assertIn("green -> brown", modes["eye_color_drift"]["evidence"])
+        self.assertIn("입모양", modes["lip_sync_prompt_only_miss"]["evidence"])
+        self.assertIn("다시닫힘",
+                      modes["prop_state_reversal_within_shot"]["evidence"])
         self.assertIn("subject_disappearance", muse["notes"])
         self.assertIn("static_root_weightless_strike", muse["evidence_note"])
+        self.assertIn("prop_state_reversal_within_shot", muse["notes"])
+        self.assertIn("generator unverified", muse["evidence_note"])
 
 
 class TestListingAndUnknownModel(unittest.TestCase):
@@ -613,7 +631,7 @@ class TestCliAndMcp(unittest.TestCase):
             tools = await mcp_server.mcp.list_tools()
             names = {t.name for t in tools}
             self.assertIn("model_fit_check", names)
-            self.assertEqual(len(tools), 54)
+            self.assertEqual(len(tools), 55)
             tool = next(t for t in tools if t.name == "model_fit_check")
             self.assertIsNotNone(tool.output_schema)
             model_schema = tool.input_schema["properties"]["model"]

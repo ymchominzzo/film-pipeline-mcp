@@ -137,7 +137,7 @@
         "measured_directly": ["max_duration_s"],
         "still_unverified": ["max_resolution", "max_independent_subjects", "fast_action_risk", "prop_count_conservation", "cross_clip_identity", "prompt_density_limit", "prompt_word_cap"]
       },
-      "evidence_note": "Muse reply 2026-12-27: 모델명은 공개되지 않아 모릅니다. Muse 영상 생성 도구로만 표시됩니다. — underlying model undisclosed; no vendor spec published. Only clip duration (10s) was measured directly (observed 10s clip on pre-update Muse Video 1.0 share slK3QsqbZG6q, 16:9, single protagonist with rifle + background zombie crowd). Motion / prop conservation / cross-clip identity remain unverified — every other limit is a conservative default. Three failure modes were observed on that clip: subject_disappearance (일단 사람이 사라졌어), friendly_fire_target_confusion (그리고 아군사격함), static_root_weightless_strike (위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음).",
+      "evidence_note": "Muse reply 2026-12-27: 모델명은 공개되지 않아 모릅니다. Muse 영상 생성 도구로만 표시됩니다. — underlying model undisclosed; no vendor spec published. Only clip duration (10s) was measured directly (observed 10s clip on pre-update Muse Video 1.0 share slK3QsqbZG6q, 16:9, single protagonist with rifle + background zombie crowd). Motion / prop conservation / cross-clip identity remain unverified — every other limit is a conservative default. Three failure modes were observed on that clip: subject_disappearance (일단 사람이 사라졌어), friendly_fire_target_confusion (그리고 아군사격함), static_root_weightless_strike (위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음). Five more were observed on the user-attached 경계 60s MV cut (2026-12-27; generator unverified): handedness_flip_within_shot, hand_interlock_chirality_swap, eye_color_drift, lip_sync_prompt_only_miss, prop_state_reversal_within_shot.",
       "known_failure_modes": [
         {
           "id": "subject_disappearance",
@@ -159,9 +159,44 @@
           "evidence": "user observation 2026-12-27: '위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음' — when enemies close in, the character strikes with the back of a blade with zero footwork/position shift and zero weight transfer",
           "related_rules": ["model_fast_action_risk"],
           "mitigation": "break combat into one step-shift + weight-transfer beat per clip (root motion: step in, plant, strike, follow through) and verify footwork / weight shift in the generated clip"
+        },
+        {
+          "id": "handedness_flip_within_shot",
+          "observed_on": "경계 60s MV cut (2026-12-27; generator unverified)",
+          "evidence": "user observation 2026-12-27: '문손접이 잡을때 오른손 당길때왼손됨' / '오른손왼손이 바뀜 ㅋㅋ' — the door-handle grab switched right -> left hand mid-shot",
+          "related_rules": ["action_hand_contact_needs_end_frame"],
+          "mitigation": "declare hand_contact with BOTH start_frame + end_frame stills (or split_cut: true) and jump-cut across the wrist rotation; inspect full-res cropped hand frames, not thumbnails"
+        },
+        {
+          "id": "hand_interlock_chirality_swap",
+          "observed_on": "경계 60s MV cut (2026-12-27; generator unverified)",
+          "evidence": "user observation 2026-12-27: '오른손왼손이 바뀜 ㅋㅋ' — at 46s the interlocked-hands close-up mixed left/right hand anatomy (thumb direction, finger wrap) despite a text handedness lock",
+          "related_rules": ["action_hand_contact_needs_end_frame"],
+          "mitigation": "supply start_frame + end_frame stills for interlocked hands or split the cut so the hand close-up holds one still pose; verify with a full-res crop"
+        },
+        {
+          "id": "eye_color_drift",
+          "observed_on": "경계 60s MV cut (2026-12-27; generator unverified)",
+          "evidence": "frame inspection 2026-12-27 of the user-attached 60s MV cut: Seojun close-up around 40s shifted eye colour green -> brown",
+          "related_rules": ["model_cross_clip_identity_risk"],
+          "mitigation": "lock eye colour with an I2V anchor / cast anchor sheet (anchor_signature) and compare cut identity; reject and regenerate a close-up whose eye colour drifts"
+        },
+        {
+          "id": "lip_sync_prompt_only_miss",
+          "observed_on": "경계 60s MV cut (2026-12-27; generator unverified)",
+          "evidence": "user observation 2026-12-27: '입모양또 안맞네 ㅋㅋㅋ' — text-only viseme prompts (hangul_viseme_prompt_check) failed to align sung Korean syllables in the generated video (sample lyric timing + uniform estimate were also in play)",
+          "related_rules": ["uniform_viseme_timing", "hangul_viseme_prompt_check"],
+          "mitigation": "do not rely on text prompts for lip-sync — run audio-driven post-process lip-sync or cut fewer close-up singing shots"
+        },
+        {
+          "id": "prop_state_reversal_within_shot",
+          "observed_on": "경계 60s MV cut (2026-12-27; generator unverified)",
+          "evidence": "user observation 2026-12-27: '문도 열림이 다시닫힘으로바뀐다 겁나기괴' — the door changed from open back to closed mid-shot",
+          "related_rules": ["action_mechanism_state_unlocked", "action_hand_contact_needs_end_frame"],
+          "mitigation": "declare mechanism_state with mechanism_type + a single-direction (monotone) lock and start_frame + end_frame stills; split the cut instead of asking a 2D model to hold a mechanical state"
         }
       ],
-      "notes": "Conservative baseline — Muse Video specs unverified; only duration 10s observed directly (pre-update Muse Video 1.0 share slK3QsqbZG6q); adjust other fields after real clip measurement. Observed failure modes: subject_disappearance, friendly_fire_target_confusion, static_root_weightless_strike (Muse Video 1.0 pre-update, slK3QsqbZG6q).",
+      "notes": "Conservative baseline — Muse Video specs unverified; only duration 10s observed directly (pre-update Muse Video 1.0 share slK3QsqbZG6q); adjust other fields after real clip measurement. Observed failure modes: subject_disappearance, friendly_fire_target_confusion, static_root_weightless_strike (Muse Video 1.0 pre-update, slK3QsqbZG6q) + handedness_flip_within_shot, hand_interlock_chirality_swap, eye_color_drift, lip_sync_prompt_only_miss, prop_state_reversal_within_shot (경계 60s MV cut 2026-12-27; generator unverified).",
       "unverified_fields": [
         "max_resolution", "max_independent_subjects",
         "fast_action_risk", "prop_count_conservation",

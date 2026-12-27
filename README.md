@@ -57,11 +57,34 @@ https://github.com/ymchominzzo/film-pipeline-mcp
 > | `veo-3.1-lite` | Veo 3.1 Lite (Google Flow) | **measured/reviewed** — 2026 리뷰 + BiBi 12/23 랩 테스트 | 720p · 8s · 독립 피사체 2 · 빠른 동작 위험 high · 소품 수 보존 weak(I2V 앵커 필수) · 컷 간 동일인물 none · 프롬프트 cap 60단어 |
 > | `veo-3.1-fast` | Veo 3.1 Fast (Google Flow) | **reviewed, not lab-measured** — 벤더 주장 + 리뷰 | 4K 상한 · 8s · 피사체 3 · 빠른 동작 moderate · 소품 수 보존 moderate(소품 수·끝 프레임 주의) · cap 100단어 |
 > | `veo-3.1-full` | Veo 3.1 (Full / Quality) | **reviewed, not lab-measured** — 벤더 주장 + 리뷰 | 4K 상한 · 8s · 피사체 4 · 복합 요소·물리 허용(빠른 동작 경고 off) · 컷 간 앵커 리셋 권장 · cap 120단어 |
-> | `muse-video` | **Muse 영상 생성 도구 (underlying model undisclosed; conservative baseline / unverified)** | **conservative baseline / unverified** (`unverified_vendor_cap`) — 밝혀진 것: 관찰된 10s 클립 1건(`slK3QsqbZG6q`)·실패모드 3종 | 720p(보수적) · **10s(관찰)** · 피사체 2(보수적) · 빠른 동작 moderate_to_high · 소품 수 보존 unknown · 컷 간 고정 unknown · cap 60단어 |
+> | `muse-video` | **Muse 영상 생성 도구 (underlying model undisclosed; conservative baseline / unverified)** | **conservative baseline / unverified** (`unverified_vendor_cap`) — 밝혀진 것: 관찰된 10s 클립 1건(`slK3QsqbZG6q`)·실패모드 8종(3 + 경계 60s MV 5종·생성기 미확인) | 720p(보수적) · **10s(관찰)** · 피사체 2(보수적) · 빠른 동작 moderate_to_high · 소품 수 보존 unknown · 컷 간 고정 unknown · cap 60단어 |
 > | `generic` | Generic conservative baseline (model unspecified — safe default) | **conservative baseline** — 측정 모델 아님 | 720p · 8s · 피사체 2 · 빠른 동작 moderate · 소품 수 보존 unknown · 컷 간 고정 unknown · cap 60단어 |
 >
-> - **`muse-video` 정직성**: 툴 표시명은 `Muse 영상 생성 도구`뿐(underlying model 미공개 — 2026-12-27 Muse 답변). `max_duration_s=10`만 pre-update Muse Video 1.0 공유 클립 `https://muse.ai/share/m/slK3QsqbZG6q`에서 직접 관찰했고, 나머지 수치는 전부 보수적 기본값이다. 같은 클립에서 사용자 관찰 실패모드 3종을 `known_failure_modes`로 기록: `subject_disappearance`(사람이 사라짐) · `friendly_fire_target_confusion`(아군사격) · `static_root_weightless_strike`(위치전환·체중싣기 없이 제자리 타격 — 마네킹 같음), `observed_on: "Muse Video 1.0 pre-update (slK3QsqbZG6q)"`. `muse-video` 검사에는 매번 `model_profile_unverified` 경고가 붙어 검증된 pass로 오인되지 않는다.
+> - **`muse-video` 정직성**: 툴 표시명은 `Muse 영상 생성 도구`뿐(underlying model 미공개 — 2026-12-27 Muse 답변). `max_duration_s=10`만 pre-update Muse Video 1.0 공유 클립 `https://muse.ai/share/m/slK3QsqbZG6q`에서 직접 관찰했고, 나머지 수치는 전부 보수적 기본값이다. 같은 클립에서 사용자 관찰 실패모드 3종을 `known_failure_modes`로 기록: `subject_disappearance`(사람이 사라짐) · `friendly_fire_target_confusion`(아군사격) · `static_root_weightless_strike`(위치전환·체중싣기 없이 제자리 타격 — 마네킹 같음), `observed_on: "Muse Video 1.0 pre-update (slK3QsqbZG6q)"`. 사용자 첨부 **경계 60s MV 컷**(2026-12-27, **생성기 미확인**)에서 5종을 더 관찰해 같은 목록에 정직하게 태그했다(`observed_on: "경계 60s MV cut (2026-12-27; generator unverified)"`): `handedness_flip_within_shot`(문손잡이 오른손→왼손) · `hand_interlock_chirality_swap`(46s 맞잡은 손 좌우 구조 뒤집힘) · `eye_color_drift`(40s대 서준 눈 초록→갈색) · `lip_sync_prompt_only_miss`(텍스트 비짐 프롬프트로는 가창 한글 음절 안 맞음) · `prop_state_reversal_within_shot`(문 열림→닫힘 역전). `muse-video` 검사에는 매번 `model_profile_unverified` 경고가 붙어 검증된 pass로 오인되지 않는다.
 > - **리셋 템플릿 검증**: `templates/reset_5shot_sequence.json`은 `model_fit_check(model="veo-3.1-lite")`에서 **error 0**(passed=true) — 경고 1은 r03의 162단어 프롬프트(비짐 힌트 포함 > cap 60)뿐. `tests/test_model_profiles.py`(36 tests)가 5개 프로파일·모든 위반 트리거·미지 모델 fail-closed·CLI·MCP `inputSchema` enum을 검증한다.
+>
+> ## #0.4 ACTION_PHYSICS (전투·체술 물리 게이트 — 2026-12-27)
+>
+> - **왜**: pre-update `muse-video` 클립 `slK3QsqbZG6q` 사용자 관찰 — "위치전환없이 체중싣기없이 바로 제자리에서 딱 때림 완전 마네킹같음" · "체술 목적에 맞는 체중이동이 없고, 반작용이 약함" · "가까우면 무조건 꿀밤만때림"(연속 동작 사이 빈칸 없음) · "장무기면 거리를 벌리려할테고 공간이없으면 상체만틀던 … 눕히던 돌리던" · "스텝을바꾸거나".
+> - **`action_physics_check(cuts, strict=False, options?)`** (0원, 순수 표준 라이브러리, MCP 도구 55번째 · CLI `python3 action_physics.py <plan.json> [--strict]` / `python3 clip_gate.py action-physics <plan.json> [--strict]`): 컷이 `action_physics` 블록을 선언하면 옵트인 → 다섯 물리 차원을 검사(누락은 **error**). 블록이 없는 컷은 건너뛰고(기존 테스트 비파괴), 전투·격투 큐가 있는 컷에만 `action_physics_undeclared` 경고. `strict=True`는 fail-closed — 미선언 전투 컷도 프롬프트 큐로 판정해 error.
+>
+> | 차원 | 규칙 | 요구 |
+> |---|---|---|
+> | `weight_transfer` | `action_missing_weight_transfer` | 무게중심·스탠스 이동이 타격·이동 의도와 정렬(`weight_transfer` 또는 "shifts her weight / steps in / hips rotate"·"체중을 실어" 큐) |
+> | `recoil_reaction` | `action_missing_recoil_reaction` | 후유·임팩트 반동·반작용(`recoil_reaction` 또는 "recoils / follow-through / snaps back / 반동" 큐) |
+> | `transition_gap` | `action_missing_transition_gap` | 연속 동작 사이 예비 + 회복/리셋 간격(합계 기본 ≥ 0.2 s; `anticipation_s`+`recovery_s` 또는 텍스트). `if close -> swing` 즉시 반복 차단 |
+> | `weapon_space_fit` | `action_weapon_space_mismatch` | `weapon_reach`(`unarmed`/`short`/`long`) × `available_space`(`open`/`tight`/`confined`): **long+open**은 거리 회복(retreat/lateral/keep-distance), **long+tight·confined**는 상체 evade/twist/lean/pivot 또는 short-grip/butt-strike 적응 |
+> | `footwork_pivot` | `action_missing_footwork_pivot` | 스텝 전환·풋워크·피벗 선언(`footwork_pivot` 또는 step/pivot/스텝 큐) |
+>
+> - **부가 가드(경고)**: `action_hand_contact_needs_end_frame` — `hand_contact: true`(문손잡이·맞잡은 손) 컷에 `start_frame`+`end_frame` 둘 다 없고 `split_cut: true`도 아니면 경고("Text-only handedness lock fails when the wrist rotates…"). `action_mechanism_state_unlocked` — `mechanism_state`(hinge/slide/latch/sheath/pour/zip/button…)가 `mechanism_type` + `direction`/`monotone` 잠금 없이, 또는 반대 힘(`opposing_force`) 없는 역전(`state_sequence: open -> closed -> open`)이면 경고. 그래도 못 고치는 픽셀 문제는 아래 `#0.5 3D_VS_2D_SPLIT` · 정직한 한계.
+>
+> ## #0.5 3D_VS_2D_SPLIT (3D 구조 vs 2D 렌더러 원칙 — 2026-12-27)
+>
+> **뿌리 원인 하나**: 손 좌우 반전(`handedness_flip_within_shot`) · 문 열림→닫힘 역전(`prop_state_reversal_within_shot`) · 마네킹 타격(`static_root_weightless_strike`) · 사람이 사라짐(`subject_disappearance`)은 모두 **3D 강체·골격 물리를 2D 픽셀 확률로 근사**해서 생긴다. 프롬프트 문장을 아무리 잠가도 3D 상태를 강제하지 못한다.
+>
+> 1. **Tier 1 — 추가 툴링 0 (오늘 바로)**: 컷은 **1.0–2.5초**로 유지, 손·문·근접전은 **`start_frame` + `end_frame`** 스틸 2장으로 잠근다. 손목 회전·상태 전환은 2D 모델에 보간을 맡기지 말고 **점프 컷**(`split_cut`)으로 건너뛴다.
+> 2. **Tier 2 — 진짜 3D 앵커 (세팅 비용 큼)**: 문 힌지·근접전 궤적·카메라 무빙을 단순 회색 3D 프리비즈/마네킹(depth·pose 패스)으로 잡고 스타일만 V2V/ControlNet으로 입힌다. **정직하게: Veo·Muse는 아직 depth/pose 가이드를 네이티브로 받지 않는다.**
+> 3. **Tier 3 — 묻지 말 것(Do-not-ask)**: 문 열기 10초 연속 테이크 · 전신 근접전 · 노래 클로즈업 립싱크를 현행 2D 비디오 모델에 통째로 맡기지 않는다 — 몽타주 컷 또는 **오디오 구동 후처리 립싱크**로 해결한다.
 
 영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
 Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
@@ -211,11 +234,11 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 `scripts/clone_repos.sh`로 기본 위치(`vendor/`)에 받았다면 `env`는 필요 없고, `args` 경로만
 클론한 `server.py`의 절대 경로로 바꾸면 된다. `FILM_PIPELINE_REPOS_DIR`는 레포를 다른 디렉터리에 둘 때만 지정한다.
 
-## 도구 목록 (54개)
+## 도구 목록 (55개)
 
 모든 도구는 `-> dict[str, object]` 반환형 덕분에 MCP `outputSchema` + `structuredContent`(JSON 객체)로 노출된다.
 
-### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (15)
+### 오케스트레이션 — Flow 앞단·2단 게이트·뒷단·후편집 (16)
 
 | 도구 | 인자 | 반환 |
 |---|---|---|
@@ -223,7 +246,8 @@ claude mcp add film-pipeline -- python3 /workspace/work/film-pipeline-mcp/server
 | `pre_gen_check` | `prepare_shot`과 같은 입력 + `forbidden?`(금지어 목록) | ① 생성 전 코드 게이트 `gate/1`(0원, `paid_calls:0`) — `passed`·`stage_passed`·`errors`/`warnings`(`fix`/`did_you_mean`)·`counts`·trace. 통과 시 `prompt`·`negative`·`review_spec` 동봉, 실패 시 생성 호출 없이 `[레포 계산]`으로 되돌림 |
 | `clip_gate_check` | `card`(클립 카드 dict 또는 카드 목록), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, `max_rules_per_clip`, `required_anchors`, `freeze_phrases`, `contact_event_words` …) | 생성 전 클립 카드 린트 `clip-gate/1`(0원, 순수 표준 라이브러리) — ① 종료 정지 문구(`뻗은 채`·`holding the pose` → 동작 도중 종료 힌트) ② 3초 컷 규칙 2줄 초과(`clip_single_rule_overflow`) ③ 접촉/타격 이벤트 `victim_reaction` 누락 ④ `start_frame_anchors_checked`(띠·벨트·옷자락·무기 그립은 시작 이미지에서 잠금) ⑤ `prev_clip_id` 있으면 `start_frame_ref`가 이전 컷 실제 끝 프레임인지(의도 컷은 `override_reason`으로 override 기록) ⑥ `has_dialogue: true`면 립싱크 검수 체크리스트(`post_dialogue_mouth_closed`·`eyeline_matched`·`full_speed_cut_review`) 비차단 경고. `passed = errors == 0`, 모든 규칙 override/severity로 조정 가능 ⑦ 레퍼런스 정렬(2026-12-24): `excessive_vfx_in_midfight`(중반 격투에 마법·빔·글로우 VFX 남발 경고 — VFX는 상태 전환 비트에만), `missing_aftermath_or_payoff`(비-엔딩 고임팩트 비트 후유/반동/환경 결과물 누락 경고 — `ending_hook: true` 예외), `missing_reaction_anchor`(페이즈/에스컬레이션 전환에 얼굴·눈 클로즈업 앵커 없음 — 약한 안내) ⑧ **#0 WORLD_LOCK**(2026-12-24): `entity_lock_missing`(다중 컷 카드 — `seq_index > 0` 또는 `multi_shot: true` — 에 `entity_lock`/`anchor_frame`/`prev_end_frame` 누락, 또는 액션 컷에 단독 `t2v` 모드 → 앵커 프레임 + I2V 체이닝 요구. `appearance_prop_flow` 선택 필드로 `cumulative_damage`/`intentional_transform` 선언) ⑨ **#0.5 ACTION_SPEED_NATURAL**(2026-12-25 개정): `action_speed_too_slow`(선언한 `playback_speed_x`가 `< 1.0` → 자연 배속 **1.0–1.35×**, 기본 **1.25–1.30×**; 미선언은 자연 1.0×로 통과, `intentional_slowmo: true`면 예외), `global_fast_forward_excessive`(`> 1.35×` 전역 빨리감기 경고 — `intentional_fast_forward`/`speed_ramp_effect` 면제), `speed_jump_cliff`(인접 컷 배속 차이 `> 0.25×` — `prev_playback_speed_x` 또는 `check_clip_cards` 이전 카드에서 연결, `speed_ramp_effect`/`intentional_speed_contrast` 면제) ⑩ **#0 WORLD_LOCK · VFX_PHYSICAL_BINDING**(2026-12-25): `vfx_unbound_surface`(잔류 표면 VFX — `blood`/`bloody`/`gore`/`blood-soaked`/`splatter`/`피`/`혈흔`/`피투성이`/`그을음`/`soot`/`scorch`/`얼룩`/`stain` — 에 3D 표면 결속이 없을 때 경고: `vfx_surface_binding`/`surface_anchor` 필드도 없고 호스트(skin·blade·shutter·floor·ground·sleeve) + 전파 단서(drip/seep/spread/arc/from impact/따라 번/흐르/묻어)도 없으면 **No Wallpaper(3D 표면 부착) · No Stamp(접촉점→궤적→번짐)** 위반) ⑪ **강체 인과**(2026-12-25): `prop_deform_without_contact`(프롬프트가 금속 셔터·콘크리트 벽·유리·문 같은 강체 소품을 출렁/찌그러/휘게 하면서 물리 접촉어(hit/slam/strike/impact/collide·충돌/격돌/부딪/타격/맞아)가 없을 때 경고 — 접촉 전 리플·판 전체 휘어짐 금지) ⑫ **긍정 전용 재질 제약**(2026-12-25): `negative_vfx_trigger`(`no burst`/`no shockwave`/`no energy`/`no splash`/`no anime`/`no vfx`/`no magic`·버스트 없/충격파 없/효과 없/이펙트 없 같은 부정 효과 문구 → 오히려 AI 버스트 VFX를 유발; 구조화 `rewrite_hint`로 2차 생성용 긍정문 재작성안 제시: `bare practical camera footage; faint dust, rain spray, and localized metallic dent only`) ⑬ **#0.1 CHARACTER_ID_LOCK · 지시 하드 게이트**(2026-12-25, `options={"directing_gates": true}` 또는 `check_sequence_directing_gates(cuts)`): `missing_shot_purpose`(`shot_purpose`/`camera_intent`), `repeated_front_bust_angle`(정면 bust·MCU·CU 2연속 또는 동일 (angle,framing) 3연속), `static_talking_head_loop`, `vfx_purpose_gate`(`vfx_purpose`+`vfx_source`+`vfx_target` 3필드 계약 — `unmotivated_vfx_blocked` / `vfx_token_contradicts_no_vfx`), `hangul_in_visual_prompt`(`raw_hangul_in_visual_prompt` — 시각 프롬프트 내 날 한글 금지), `character_name_label_risk`, `uniform_viseme_timing`(`syllable_timings` 필수) — 전부 **하드 error**. `card`에 `{"cuts": [...]}` 플랜 dict·JSON 경로도 받고, `options={"pregen_declaration": true}`면 Gate 5(아래 행)도 함께 돈다 |
 | `pregen_declaration_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로), `options?`(`overrides`/`waivers`, `checks`/`severity`) | **Gate 5 생성 전 선언 계약 `clip-gate/1`**(0원, `mode: pregen_declaration`) — 컷마다 `shot_purpose`·`entity_lock`·`appearance_prop_flow`·`playback_speed_x`·`handle_overlap` 5필드를 명시 선언. 누락 `clip_pregen_declaration_missing` · 모호/자리표시자(tbd·n/a·none·any·없음·미정·맨 boolean) `clip_pregen_declaration_vague` · 형식/범위 위반(속도 1.0–1.35× 밖, overlap_s 2.0–3.0s 밖, k≠1.000, 시드↔handle_overlap 모순) `clip_pregen_declaration_invalid` — 전부 **하드 error**, 각 오류에 `field`와 필드별 `fix`. `field_checks`·`metrics.per_field`로 컷별 상태 보고 |
-| `model_fit_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로·`None`=프로파일 목록), `model="generic"`(`veo-3.1-lite`/`veo-3.1-fast`/`veo-3.1-full`/`muse-video`/`generic` — MCP `inputSchema` `enum`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`) | **모델 능력 프로파일 적합성 `model-fit/1`**(0원, 순수 표준 라이브러리, 단일 소스 `model_profiles.json`) — 컷마다 `max_duration_s` 초과 `model_duration_exceeded`(error) · 해상도 상한 `model_resolution_exceeded` · 독립 피사체 `model_subject_count_exceeded`(lite **error**, fast·full·muse·generic warning) · 빠른 동작/전투/rapid-hands 큐 `model_fast_action_risk`(lite **error**, fast·muse warning, full off — 분할·감속·`veo-3.1-fast`/`veo-3.1-full` 업그레이드 제안) · `strict_prop_count` 무앵커 `model_prop_conservation_risk` · 프롬프트 단어 cap 초과 `model_prompt_overloaded` · 멀티컷 무앵커 `model_cross_clip_identity_risk` · 미검증 프로파일 상시 경고 `model_profile_unverified`(muse-video, `known_failure_modes` 3종 상세 반영) · 모르는 모델은 fail-closed `model_profile_unknown` + `supported_models`. 모든 이슈와 최상위에 `fix`·`recommended_model`. `cuts=None`(또는 `model="list"`)이면 5개 모델 `supported_models`(증거 상태 `evidence_status`·`provenance` 포함) 반환. MCP 도구 설명·`model.enum`·`supported_models`에 5개 모델과 증거 상태 명시 |
+| `model_fit_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로·`None`=프로파일 목록), `model="generic"`(`veo-3.1-lite`/`veo-3.1-fast`/`veo-3.1-full`/`muse-video`/`generic` — MCP `inputSchema` `enum`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`) | **모델 능력 프로파일 적합성 `model-fit/1`**(0원, 순수 표준 라이브러리, 단일 소스 `model_profiles.json`) — 컷마다 `max_duration_s` 초과 `model_duration_exceeded`(error) · 해상도 상한 `model_resolution_exceeded` · 독립 피사체 `model_subject_count_exceeded`(lite **error**, fast·full·muse·generic warning) · 빠른 동작/전투/rapid-hands 큐 `model_fast_action_risk`(lite **error**, fast·muse warning, full off — 분할·감속·`veo-3.1-fast`/`veo-3.1-full` 업그레이드 제안) · `strict_prop_count` 무앵커 `model_prop_conservation_risk` · 프롬프트 단어 cap 초과 `model_prompt_overloaded` · 멀티컷 무앵커 `model_cross_clip_identity_risk` · 미검증 프로파일 상시 경고 `model_profile_unverified`(muse-video, `known_failure_modes` 8종 상세 반영) · 모르는 모델은 fail-closed `model_profile_unknown` + `supported_models`. 모든 이슈와 최상위에 `fix`·`recommended_model`. `cuts=None`(또는 `model="list"`)이면 5개 모델 `supported_models`(증거 상태 `evidence_status`·`provenance` 포함) 반환. MCP 도구 설명·`model.enum`·`supported_models`에 5개 모델과 증거 상태 명시 |
+| `action_physics_check` | `cuts`(컷 목록·`{"cuts": [...]}` 플랜 dict·cut-plan JSON 경로), `strict=False`, `options?`(`overrides`/`waivers`, `severity`/`checks`, `disabled`, `min_gap_s=0.2`) | **#0.4 ACTION_PHYSICS 전투·체술 물리 게이트 `action-physics/1`**(0원, 순수 표준 라이브러리) — `action_physics` 블록을 선언한 컷(옵트인)마다 ① `weight_transfer` → `action_missing_weight_transfer` ② `recoil_reaction` → `action_missing_recoil_reaction` ③ `transition_gap`(예비+회복 합계 ≥ 0.2 s) → `action_missing_transition_gap` ④ `weapon_reach`(`unarmed`/`short`/`long`) × `available_space`(`open`/`tight`/`confined`): long+open = 거리 회복(retreat/lateral/keep-distance), long+tight·confined = 상체 twist/lean/pivot 또는 short-grip/butt-strike → `action_weapon_space_mismatch` ⑤ `footwork_pivot` → `action_missing_footwork_pivot`. 프롬프트 큐(weight shifts·recoil·winds up/resets·steps back·twists·pivot·스텝)로도 충족. 부가 경고: `action_hand_contact_needs_end_frame`(`hand_contact` + `start_frame`+`end_frame` 2장 또는 `split_cut: true` 누락) · `action_mechanism_state_unlocked`(`mechanism_type`+`direction`/`monotone` 누락, 또는 `opposing_force` 없는 역전). 블록 없는 컷은 건너뜀(전투 큐만 `action_physics_undeclared` 경고), `strict=True`는 미선언 전투 컷도 error. 잘못된 enum은 `action_physics_invalid`. 반환: `passed`·`verdict`·`strict`·`errors`·`warnings`·`issues[]`(`cut_id`/`rule`/`severity`/`detail`/`fix`)·`counts`·`checks`·`metrics.per_cut`·`fix` |
 | `video_audit_check` | `video`(완성 mp4 경로), `platform="tiktok"`(`tiktok`/`reels`/`shorts`), `options?`(`overrides`/`waivers`, `checks`/`severity`, `strict`, 임계값: `max_frozen_share`, `max_longest_still_s`, `flash_cut_frames`, `fast_pace_cuts_per_s`, `loudness_target_lufs`, `loudness_tolerance_lu`, `true_peak_max_dbtp`, `require_vertical` …), `ffmpeg`, `ffprobe` | 생성 후 렌더 감사 `video-audit/1`(0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe` CLI) — ① `frozen_share`(160×90 회색, 상위 5% 픽셀 변화 < 0.6·비블랙 0.5 s↑, 기본 5%↑ 경고) ② `still_runs`(3 s 창 92%↑ 픽셀이 ±6 이내) ③ `black_cuts`(하드컷→블랙, 직전 luma>25) ④ `letterbox`(베이크된 상·하단 바) ⑤ `cut_rate`(플래시 컷 <9프레임, 패스트 페이스 >0.6 컷/초 · 정상 밴드 0.19–0.52) ⑥ `long_still`(>5.3 s) ⑦ `loudness`(`ebur128`: −14 LUFS ±1.5, 트루피크 ≤ −1 dBTP) ⑧ `delivery`(9:16·폭≥720·플랫폼 길이). 플랫폼 광고 세이프존 px 표(1080×1920: TikTok 240/660/120/120·레일 (900,840), Reels 269/672/65/65, Shorts 288/672/48/192)와 3사 공통 세이프 영역(`safe_area_px`) 포함. ffmpeg 필터·오디오 스트림이 없으면 `skipped[]`에 사유를 적고 건너뜀. `passed = errors == 0`, 경고 기본은 비차단이며 override/severity로 조정. 비차단 진단 `diagnostics`(판정 불변): `rhythm_grid_snap_ratio`(샷 길이 0.5 s 격자 ±0.08 s 비율), `silence_vacuum_pairs`(피크 전 0.4–1.3 s·후 0.25 s 음량 딥), `palette_flip_events`(B>R 교차·2–7프레임 무채색 임팩트 플래시), `peak_highfreq_note`(최대 음량 시각 + 영교차/고역 힌트). `options={'motion_qa': True}`면 `diagnostics.motion_qa`에 `motion-qa/1`(아래 모션 QA 절)도 비차단 진단으로 싣는다(기본 꺼짐 — 같은 단일 디코드에 가지로 합류, 15초 720p 기준 +~3초) |
 | `motion_qa_check` | `video`(완성 mp4), `clip_b?`(주면 접합 검사), `options?`(`include_curve`, `footplant`, `sharpness`, `use_numpy`, `sharpness_fps`, 임계값 override …), `ffmpeg`, `ffprobe` | **모션 QA — `h3-combat-impact`(MIT) 이식** (0원, 읽기 전용, 표준 라이브러리+`ffmpeg`/`ffprobe`). `clip_b` 없으면 `motion-qa/1`: 24fps 환산 모션 곡선(`motion_curve_24fps`), `end_stall`(마지막 2 s/중단 < 0.60), `opening_weak`(오프닝 0.8 s < 0.50×중단), `opening_stall`/`opening_stall_frames`/`recommended_head_trim_s`(앞 저모션 워밍업 → 머리 하드컷 초), `low_motion_span_s`(전체의 35% 아래 지속 > 0.8 s), `peak_count`(1.8× 초과 피크 수·24fps 환산, < 4는 액션 클립 권고), `overall_too_static`(24fps 환산 < 14; **연속/저컷 I2V 체인 예외** — 컷 점프 0(`cut_spike_count`/`scene_cut_count`) & `end_stall` false & `low_motion_span_s` 0 & `peak_count` ≥ 2면 `overall_too_static_suppressed` + `overall_static_note: continuous_shot_no_cut_jumps`, `overall_too_static_raw`에 원값 보존), 실제 fps·2:3 pulldown, `footplant_slide`(경계 ≥ 18.5 & 경계/중앙 ≥ 1.35·1 s 버킷 — 휴리스틱), `sharpness`(회색 Laplacian 분산 median/p10). `clip_b`를 주면 `motion-qa-seam/1`: 경계 프레임 차분 < ±8 이웃 중위수의 0.50× = dead seam, < 0.70× weak. `duplicate_head_frame`(B 첫 프레임이 A 마지막 프레임을 반복 — 경계 차분이 weak 미만이면서 B 자체 첫 전환들보다 0.85× 아래) + `recommended_drop_frames`(0 또는 1). `attribution`(MIT, Copyright (c) 2026 ayase0307) 포함 |
 | `match_overlap_frame_check` | `prev_clip?` + `prev_cut_out_s?` (또는 `prev_frame?` + `prev_motion_vec?`), `next_clip`, `options?`(`search_start_s=1.8`, `search_end_s=3.5`, `tolerance_epsilon=0.18`, `step_frames`, `top_n`, `work_width=320`, `overlap_s=2.5`, `weights`, `use_numpy`, `bg_shift_scale_px` …), `ffmpeg`, `ffprobe` | **핸들 겹침 물리 프레임 매칭 `overlap-match/1`**(0원, 표준 라이브러리+`ffmpeg`/`ffprobe`, NumPy 선택) — `prev_clip`의 `prev_cut_out_s` 프레임(직전 프레임→컷 벡터 포함)을 기준으로 `next_clip` raw `[1.8, 3.5]s` 후보 프레임을 스캔해 `visual_diff`(MAE)·`edge_diff`(상대 엣지 구조차)·`bg_shift_px`(외곽 4패치 블록 매칭, 소스 px)·`motion_dir_delta_deg`/`motion_cosine`(Lucas-Kanade 블록 광류 방향 연속성) 가중 합 `composite_error` 산출 → `best_frame_idx`, `best_time_s`, `tolerance_epsilon`, `within_tolerance`, `recommended_action`(`hard_cut_at_match` / `angle_cut_or_whip_fallback`), `top_candidates`(상위 5). `composite_error ≤ ε`면 하드 컷, 초과면 30° 앵글 컷·휩 폴백 |
@@ -533,6 +557,48 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
   ```
 - **실데이터 증거(2026-12-25, full_v5 읽기 전용)**: `work/gyeonggye_mv/hard_gate_proof_v5/HARD_GATE_PROOF_v5.md` — chain 10컷(c36–c42 9연속 포함), cast_id 42/42 누락, c24 모프 하드 차단, c35 팔레트 0.708 FAIL, c01/c04/c17/c34 PASS(실측 점수 표), VFX 31컷·한글 10컷·이름 라벨 18컷·shot_purpose 42컷.
 
+## #0.4 ACTION_PHYSICS — `action_physics_check` (2026-12-27)
+
+`action_physics.py`(순수 표준 라이브러리, 0원)가 전투·체술 컷의 다섯 물리 차원을 선언/프롬프트 큐로 검사한다.
+
+- **옵트인**: 컷에 `action_physics` 블록을 선언하면 검사 대상(error). 블록이 없으면 건너뛰고, 전투·격투 큐(주먹·발차기·strike·slash·격투…)가 있는 컷에만 `action_physics_undeclared` 경고. `strict=True`면 미선언 전투 컷도 프롬프트 큐로 판정해 fail-closed.
+- **차원별 규칙**: `action_missing_weight_transfer` · `action_missing_recoil_reaction` · `action_missing_transition_gap` · `action_weapon_space_mismatch` · `action_missing_footwork_pivot` — 위 #0.4 표 참고. 차원 판정의 텍스트 큐는 **그 컷의 프롬프트(+ `weapon_space_fit` 값)**만 읽는다(다른 차원 선언 문자열이 섞여 충족되지 않는다). 부정 문구(`without shifting weight`·`no recoil`·`제자리`·`없이`)는 큐로 세지 않는다.
+- **손 접촉 가드**: `action_hand_contact_needs_end_frame`(경고) — `hand_contact: true` 또는 "door handle / interlocked hands / 문손잡이 / 손을 맞잡" 큐가 있는데 `start_frame`+`end_frame` 둘 다 없고 `split_cut: true`도 없으면 경고. `fix`: "Text-only handedness lock fails when the wrist rotates. Either supply both start_frame + end_frame stills, or split into two cuts skipping the wrist-rotation frame."
+- **기계 상태 잠금**: `action_mechanism_state_unlocked`(경고) — `mechanism_state`가 `mechanism_type` + `direction`/`monotone`/`single_direction` 잠금 없이, 또는 `state_sequence`가 반대 힘(`opposing_force`/`force_event`) 없이 역전(`open -> closed -> open`)하면 경고. `fix`: "Declare mechanism_type + single-direction state transition (e.g. closed->open; no reverse without opposing force) and consider start_frame+end_frame stills."
+- **선언 예**:
+
+```json
+"action_physics": {
+  "weapon_reach": "long",
+  "available_space": "confined",
+  "weight_transfer": "hips drive forward, weight onto the front foot",
+  "recoil_reaction": "blade rebounds on impact, shoulders snap back",
+  "transition_gap": {"anticipation_s": 0.3, "recovery_s": 0.4},
+  "weapon_space_fit": {"pivot": true, "twist": true, "short_grip": true},
+  "footwork_pivot": "short shuffle step, rear-foot pivot",
+  "hand_contact": true,
+  "start_frame": "stills/c07_start.png",
+  "end_frame": "stills/c07_end.png",
+  "mechanism_state": {"mechanism_type": "hinge", "state_from": "closed",
+                      "state_to": "open", "direction": "opening", "monotone": true}
+}
+```
+
+- **반환 `action-physics/1`**: `passed`, `verdict`, `strict`, `errors`, `warnings`, `issues[]`(`cut_id`·`rule`·`severity`·`detail`·`fix`), `counts`(`cuts`·`action_cuts`·`evaluated`·`skipped`·`errors`·`warnings`·`overrides`), `checks`, `metrics`(컷별 `dimensions`·`missing_dimensions`·`weapon_reach`/`available_space`·`reach_source`/`space_source`), `fix`, `limit`.
+- **CLI**: `python3 action_physics.py plan.json [--strict] [--override RULE=REASON] [--severity RULE=warning]` / `python3 clip_gate.py action-physics plan.json [--strict]` (exit 0 pass / 1 fail).
+- **실전 전략**: 아래 `#0.5 3D_VS_2D_SPLIT`.
+- **테스트**: `tests/test_action_physics.py`(68 tests) — 마네킹 타격·반작용 누락·전이 빈칸(`close -> immediate strike`)·장무기×밀폐/개방·손 접촉 가드·기계 상태 잠금·옵트인 호환·CLI exit code·MCP 등록(도구 55개).
+
+## #0.5 3D_VS_2D_SPLIT — 3D 구조 vs 2D 렌더러 원칙 (2026-12-27)
+
+**뿌리 원인**: 손 좌우 반전·문 열림→닫힘 역전·마네킹 타격·사람이 사라짐은 모두 3D 강체·골격 물리를 2D 픽셀 확률로 근사하기 때문에 생긴다. 프롬프트 문장(텍스트 잠금)은 3D 상태를 강제하지 못하므로, 깃 게이트가 잡는 것은 **선언 누락·모순**까지다.
+
+| 티어 | 전략 | 비용·한계 |
+|---|---|---|
+| **Tier 1 — 추가 툴링 0 (오늘 바로)** | 컷 **1.0–2.5초** 유지 · 손·문·근접전은 **`start_frame` + `end_frame`** 스틸 2장으로 잠금 · 손목 회전·상태 전환은 **점프 컷**(`split_cut: true`)으로 건너뛰기 | 추가 도구 없음. 2D 모델에 3D 보간을 요구하지 않는다 |
+| **Tier 2 — 진짜 3D 앵커 (세팅 비용 큼)** | 문 힌지·근접전 궤적·카메라 무빙을 단순 **회색 3D 프리비즈/마네킹(depth·pose 패스)**으로 잡고 **V2V/ControlNet**으로 스타일만 입힘 | **정직하게: Veo·Muse는 아직 depth/pose 가이드를 네이티브로 받지 않는다** |
+| **Tier 3 — 묻지 말 것 (Do-not-ask)** | 문 열기 **10초 연속 테이크** · 전신 근접전 · 노래 **클로즈업 립싱크**를 현행 2D 비디오 모델에 통째로 맡기지 않기 | 몽타주 컷 또는 **오디오 구동 후처리 립싱크**로 해결 |
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -600,10 +666,11 @@ python3 tests/test_identity_gate.py # ALL PASS (32 tests; 합성 PNG/MP4 + full_
 python3 tests/test_pregen_declaration.py   # ALL PASS (27 tests; Gate 5 누락·모호·범위 위반·시퀀스 연결·CLI)
 python3 tests/test_reset_5shot_template.py # ALL PASS (15 tests; templates/reset_5shot_sequence.json PASS 검증 + 변이 차단)
 python3 tests/test_model_profiles.py     # ALL PASS (36 tests; 5개 프로파일·위반 트리거·미지 모델·reset 템플릿 lite PASS·CLI·MCP enum)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 10 files · 491 tests
-# mcp 설치 환경에서는 서버 도구 54개·리소스·outputSchema 스모크 포함
+python3 tests/test_action_physics.py    # ALL PASS (68 tests; 체중·반작용·전이 빈칸·무기×공간·스텝 + 손 접촉/기계 상태 가드·옵트인 호환·CLI·MCP)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 11 files · 559 tests
+# mcp 설치 환경에서는 서버 도구 55개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 10개·491 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 11개·559 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -629,7 +696,9 @@ MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 - OCR은 외부 `tesseract`가 있어야 동작한다(없으면 `available:false`, 텍스트를 지어내지 않음). `video_extract`는 ffmpeg 대신 PPM/PGM 입력을 받는다.
 - 상류 12개 레포는 PolyForm Noncommercial 1.0.0 라이선스다(상업 이용은 K-Prompt 구매 영수증 + 저작권자 서면 허가 전제). 이 통합 서버는 해당 라이선스를 바꾸지 않는 얇은 접착이며, 이 저장소 자체에는 별도 라이선스 파일을 두지 않았다(공개 소스이지만 상류 라이선스는 그대로).
 - `motion_qa.py`의 모션 QA 지표는 MIT 라이선스인 `ayase0307/h3-combat-impact`(Copyright (c) 2026 ayase0307)에서 이식했다 — 모듈 헤더·`ATTRIBUTION`·README·도구 설명에 저작권 표기를 유지한다. 모션 곡선은 **화면 변화** 프록시(피사체 운동 아님)이고 `footplant_slide`는 휴리스틱이다.
-- **`model_profiles.json` 수치는 증거 상태와 함께 읽어라** — `veo-3.1-lite`만 measured/reviewed(2026 리뷰 + BiBi 12/23 랩 테스트), `veo-3.1-fast`/`veo-3.1-full`은 리뷰·벤더 주장 기반(reviewed, not lab-measured), `muse-video`는 underlying model 미공개·대부분 미검증(conservative baseline, `unverified_vendor_cap` — 10s 클립 1건만 관찰, 실패모드 3종 관찰), `generic`은 측정 모델이 아닌 보수적 기본값. `model_fit_check`의 pass는 **그 프로파일 한도 안에 들어온다는 선언 검사**일 뿐 모델 준수·화질 판정이 아니다.
+- **`model_profiles.json` 수치는 증거 상태와 함께 읽어라** — `veo-3.1-lite`만 measured/reviewed(2026 리뷰 + BiBi 12/23 랩 테스트), `veo-3.1-fast`/`veo-3.1-full`은 리뷰·벤더 주장 기반(reviewed, not lab-measured), `muse-video`는 underlying model 미공개·대부분 미검증(conservative baseline, `unverified_vendor_cap` — 10s 클립 1건만 관찰, 실패모드 8종 관찰 — 5종은 생성기 미확인 경계 60s MV 컷), `generic`은 측정 모델이 아닌 보수적 기본값. `model_fit_check`의 pass는 **그 프로파일 한도 안에 들어온다는 선언 검사**일 뿐 모델 준수·화질 판정이 아니다.
+- **깃 게이트가 못 고치는 것 (2026-12-27, 경계 60s MV 컷 검수)** — 텍스트 프롬프트·`choreo`·비짐 힌트는 모델의 픽셀 합성을 이기지 못한다: ① 손목이 회전하는 손·문손잡이·맞잡은 손의 좌우 반전은 `start_frame`+`end_frame` 스틸 2장 또는 손목 회전 프레임을 건너뛰는 점프 컷으로만 피한다 ② 노래 클로즈업 립싱크는 텍스트 비짐으로 안 맞는다 — **오디오 구동 후처리 립싱크** 또는 클로즈업 가창 컷 축소 ③ 문 열림→닫힘 같은 기계 상태 역전은 `mechanism_type` + 단방향 잠금 + `start_frame`/`end_frame` 선언으로 줄이고, 생성 후엔 **썸네일이 아니라 풀해상도 크롭**으로 손·문 프레임을 검수한다. 게이트의 pass는 선언 일관성 판정일 뿐 픽셀 보장이 아니다.
+- **"light bloom" 같은 공통 접미 주의** — `clip_gate`의 지시 하드 게이트 `clip_unmotivated_vfx_blocked`는 `bloom`/`glow`/`flare` 같은 VFX 토큰을 3필드 시나리오 계약(`vfx_purpose`+`vfx_source`+`vfx_target`) 없이 쓰면 차단한다. 광원 사유가 없으면 접미에서 빼고, 정당한 광원(예: 창가 역광)이면 계약 3필드로 명시한다.
 
 ## 파일 구조
 
@@ -650,8 +719,9 @@ work/film-pipeline-mcp/
 ├── identity_gate.py      # #0.1 CHARACTER_ID_LOCK 하드 게이트 — 오버랩 체인 깊이(max_chain=2)·cast-manifest/1 등록·앵커 대조(palette/hue/style/skin-tone/skin-coverage + 컷 내부 드리프트) (identity-gate/1, identity-signature/1)
 ├── model_profiles.py     # 모델별 능력 프로파일 적합성 검사 model_fit_check (순수 표준 라이브러리, model-fit/1) + CLI
 ├── model_profiles.json   # 모델 프로파일 단일 소스 — veo-3.1-lite / veo-3.1-fast / veo-3.1-full / muse-video / generic (증거 상태·observed·known_failure_modes 포함)
+├── action_physics.py     # #0.4 ACTION_PHYSICS 전투·체술 물리 게이트 — 체중 이동·반작용·전이 빈칸·무기×공간·스텝/피벗 + 손 접촉 handedness·기계 상태 잠금 (action-physics/1) + CLI
 ├── verify.py             # 컴팩트 verdict·fix·did-you-mean·블랙프레임/ffprobe 파일 게이트
-├── server.py             # MCPServer("film-pipeline") stdio, 도구 54개 + skill:// 리소스
+├── server.py             # MCPServer("film-pipeline") stdio, 도구 55개 + skill:// 리소스
 ├── scripts/
 │   ├── clone_repos.sh    # 12개 공개 레포 → vendor/<repo> shallow clone
 │   └── run_tests.sh      # tests/test_*.py 자동 발견·전체 스위트 실행 (CI 3번째 스텝)
@@ -668,5 +738,6 @@ work/film-pipeline-mcp/
     ├── test_identity_gate.py # identity_gate 오버랩 체인·cast 등록·시그니처 비교(합성 PNG/MP4)·full_v5 실기준선·CLI·MCP 스모크
     ├── test_pregen_declaration.py # Gate 5 누락/모호/범위 위반·handle_overlap↔시드 모순·check_clip_cards 중복 방지·CLI (27 tests)
     ├── test_reset_5shot_template.py # reset_5shot_sequence.json PASS 검증 + 변이 차단 + 비짐 힌트 (15 tests)
-    └── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
+    ├── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
+    └── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
 ```

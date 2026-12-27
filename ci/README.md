@@ -6,7 +6,7 @@
 `Resource not accessible by integration`) 저장소의 실제 워크플로 파일로 올리지 못했다.
 
 이 폴더의 `test.yml` 이 적용 대기본이다 — 3스텝(checkout → Python 3.11/3.12 setup →
-`sh scripts/run_tests.sh` 로 `tests/test_*.py` 10개·491 tests 자동 발견 실행).
+`sh scripts/run_tests.sh` 로 `tests/test_*.py` 11개·559 tests 자동 발견 실행).
 
 ## 적용 방법 (둘 중 하나)
 

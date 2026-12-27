@@ -113,7 +113,22 @@ INSTRUCTIONS = (
     "status; an unknown model fails closed with supported_models. "
     "Everything is declaration/measurement only: "
     "model compliance, mood and aesthetics are human_review, and there is "
-    "no automatic regeneration loop."
+    "no automatic regeneration loop. "
+    "#0.4 ACTION_PHYSICS combat/melee choreography physics gate: "
+    "action_physics_check(cuts?, strict=False, options?) returns "
+    "action-physics/1 and checks five physical dimensions per combat/action "
+    "cut — weight_transfer (action_missing_weight_transfer), recoil_reaction "
+    "(action_missing_recoil_reaction), transition_gap "
+    "(action_missing_transition_gap), weapon_reach x available_space "
+    "(action_weapon_space_mismatch: long+open needs spacing recovery, "
+    "long+tight/confined needs upper-body twist/lean/pivot or short-grip / "
+    "butt-strike) and footwork_pivot (action_missing_footwork_pivot). "
+    "Opt-in: cuts without an action_physics block are skipped (combat cues "
+    "warn action_physics_undeclared); strict=True is fail-closed. Also "
+    "action_hand_contact_needs_end_frame — a declared hand_contact cut "
+    "(grab, door handle, interlocked hands) without BOTH start_frame and "
+    "end_frame (or split_cut) warns because text-only handedness lock fails "
+    "when the wrist rotates. 0 paid calls."
 )
 
 mcp = MCPServer("film-pipeline", instructions=INSTRUCTIONS)
@@ -407,6 +422,68 @@ def model_fit_check(
     that returns supported_models.
     """
     return P.model_fit_check(cuts=cuts, model=model, options=options)
+
+
+@mcp.tool()
+def action_physics_check(
+    cuts: list | dict | str | None = None,
+    strict: bool = False,
+    options: dict | None = None,
+) -> dict[str, object]:
+    """Combat / melee choreography physics gate (0 paid calls) — action-physics/1.
+
+    Checks five physical choreography dimensions per combat/action cut:
+      1. weight_transfer   — center-of-gravity / stance shift aligned with
+         the strike (action_missing_weight_transfer)
+      2. recoil_reaction   — follow-through / impact recoil / counter-force
+         (action_missing_recoil_reaction)
+      3. transition_gap    — anticipation + recovery/reset gap (default
+         >= 0.2 s total) between consecutive actions; blocks abrupt
+         'if close -> swing' loops (action_missing_transition_gap)
+      4. weapon_space_fit  — weapon_reach (unarmed|short|long) x
+         available_space (open|tight|confined): long+open needs spacing
+         recovery (retreat / lateral / keep-distance); long+tight|confined
+         needs upper-body evade/twist/lean/pivot or short-grip / butt-strike
+         (action_weapon_space_mismatch)
+      5. footwork_pivot    — step change / footwork / pivot
+         (action_missing_footwork_pivot)
+
+    A cut opts in with an 'action_physics' block:
+      {"weapon_reach": "long", "available_space": "confined",
+       "weight_transfer": "hips drive forward...",
+       "recoil_reaction": "blade rebounds...",
+       "transition_gap": {"anticipation_s": 0.3, "recovery_s": 0.4},
+       "weapon_space_fit": {"pivot": true, "twist": true},
+       "footwork_pivot": "shuffle step, rear-foot pivot"}
+    Missing dimensions are errors; prompt/text cues (weight shift, recoil,
+    anticipation/recovery, retreat, twist/lean/pivot/short-grip, step/pivot)
+    satisfy a dimension when no explicit field is declared.
+
+    Opt-in / non-breaking: cuts without the block are skipped, except combat
+    or melee cues emit a warning action_physics_undeclared. strict=True is
+    fail-closed: undeclared combat cuts become errors and their dimensions
+    are read from the prompt cues.
+
+    Two mechanical guards also run (warnings):
+      - action_hand_contact_needs_end_frame — a cut declaring hand_contact
+        (grab / door handle / interlocked hands) without BOTH start_frame
+        and end_frame (or split_cut: true): text-only handedness lock fails
+        when the wrist rotates; supply both stills or split the cut around
+        the wrist-rotation frame.
+      - action_mechanism_state_unlocked — a declared mechanism_state
+        (hinge / slide / latch / sheath / pour / zip / button ...) without
+        mechanism_type + direction/monotone lock, or an unforced reverse
+        transition (state_sequence open -> closed -> open) without
+        opposing_force: declare mechanism_type + single-direction state
+        transition (e.g. closed->open; no reverse without opposing force)
+        and consider start_frame+end_frame stills.
+
+    Returns action-physics/1: passed, verdict, strict, errors, warnings,
+    issues[] (cut_id, rule, severity, detail, fix), counts, checks, metrics
+    (per-cut dimension table) and limit. Options: overrides/waivers,
+    severity/checks, disabled, min_gap_s. 0 paid calls, pure stdlib.
+    """
+    return P.action_physics_check(cuts=cuts, strict=strict, options=options)
 
 
 @mcp.tool()
