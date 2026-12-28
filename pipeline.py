@@ -2203,6 +2203,18 @@ def clip_gate_check(card: dict | list | str | None = None,
     vague/placeholder or out-of-contract values are hard errors (fail-closed,
     each with the field + concrete fix) so no Flow credit is spent on an
     undeclared shot.
+
+    #0.7 (opt-in, 2026-12-28) — mid_transition_keyframe_split (2+ state
+    transitions in one clip, or 1 on a >=5 s take -> split into IMAGE
+    keyframes A(start)->B(mid)->C(end), each 1.5-2.5 s, generated in
+    parallel from the clean master anchor), frame_chaining_drift_risk
+    (never re-extract a previous video's end frame for A/B/C) and
+    turnaround_in_video_prompt (the 6-face turnaround is an IMAGE anchor
+    rule only, not video prompt text).  They run when the card declares
+    transitions / keyframes / turnaround, or with
+    options={'mid_transition_split': True} /
+    options={'turnaround_separation': True} to also scan prompt text;
+    otherwise they stay 'skipped'.
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "

@@ -118,6 +118,33 @@ and returns a structured ``clip-gate/1`` verdict:
    and a concrete per-field ``fix`` so the plan is fixed in [레포 계산] and
    re-checked (0 paid calls) instead of discovering the defect after a
    credit was spent.
+21. ``mid_transition_keyframe_split`` — **#0.7 TRANSITION_KEYFRAME_SPLIT**
+   (opt-in: declared transition fields, or options
+   ``mid_transition_split: true`` to also scan prompt text).  One clip
+   that holds 2+ state transitions (closed -> open -> closed, right hand
+   <-> left hand, 90°+ rotation then return ...) — or 1 transition on a
+   long >= 5 s take — must be split into separate IMAGE keyframes
+   ``A (start) -> B (mid) -> C (end)``, each a 1.5-2.5 s clip, generated in
+   PARALLEL from the clean original master anchor.  A long 5-10 s
+   single-action take gets padded with model slow-motion, so the short
+   split also wins on playback tempo.  A declared split
+   (``keyframe_split`` / ``transition_keyframes`` with 3 keyframes and
+   ``keyframe_durations_s`` inside 1.5-2.5 s) satisfies the rule.
+22. ``frame_chaining_drift_risk`` — **#0.7** (same opt-in): never
+   re-extract a previous video's last frame as the next transition
+   keyframe (``keyframe_source: "prev_end_frame"``, ``frame_chaining: true``,
+   a start/seed reference to a previous clip end frame, or prompt text
+   asking to extract the last frame).  A/B/C chained from video end frames
+   drift — face, lighting and sharpness degrade step by step.  When no
+   clean master-anchor source is declared for the transition keyframes the
+   check reminds the caller to declare ``keyframe_source`` (e.g.
+   ``master_anchor:anchors/lead_v5.png``).
+23. ``turnaround_in_video_prompt`` — **#0.7** (opt-in: declared turnaround
+   fields, or options ``turnaround_separation: true`` to also scan prompt
+   text).  The six-face turnaround (top/bottom/left/right/front/back,
+   정면·후면·좌·우·위·아래) is an IMAGE anchor generation rule only — listing
+   it in the video model's text prompt overloads the prompt and a 2D
+   pixel-probability model forgets it as soon as the wrist or door moves.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -157,7 +184,16 @@ Input card keys (aliases accepted where noted)::
     intentional_speed_contrast, vfx_surface_binding (surface_anchor |
     surface_binding), handle_overlap (bool | "overlap" | "anchor" |
     {enabled, overlap_s, in_s, k, match_mode, seed_from}), overrides
-    (waivers), checks
+    (waivers), checks,
+    #0.7 (opt-in): state_transitions (transitions | state_changes |
+    transition_sequence | state_sequence | action_physics.mechanism_state
+    .state_sequence), transition_count, hand_sequence (handedness_sequence),
+    hand_switches, handedness_switch, rotation_events, duration_s,
+    keyframe_split (transition_keyframes | split_keyframes | keyframe_plan),
+    keyframe_durations_s (segment_durations_s | split_durations_s),
+    keyframe_source (transition_keyframe_source | keyframes_source),
+    frame_chaining, turnaround (turnaround_views | turnaround_sheet)
+    # options: mid_transition_split, turnaround_separation
 
 Result (``clip-gate/1``)::
 
@@ -216,6 +252,10 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "vfx_unbound_surface", "global_fast_forward_excessive",
                 "speed_jump_cliff", "prop_deform_without_contact",
                 "negative_vfx_trigger",
+                # --- #0.7 mid-transition A->B->C keyframe split + 6-face
+                #     turnaround separation (opt-in, declaration or option) ---
+                "mid_transition_keyframe_split", "frame_chaining_drift_risk",
+                "turnaround_in_video_prompt",
                 # --- directing hard gates (opt-in per card / sequence gate) ---
                 "missing_shot_purpose", "static_talking_head_loop",
                 "vfx_purpose_gate", "hangul_in_visual_prompt",
@@ -364,6 +404,37 @@ RULES: dict[str, tuple[str, str, str]] = {
         "propagation (drip/seep/spread/arc/from impact/따라 번/흐르/묻어), "
         "or declare vfx_surface_binding / surface_anchor; never use "
         "mood-only bloody/gore wording without a cause",
+    ),
+    # ------------------------------------------------------------------
+    # #0.7 TRANSITION_KEYFRAME_SPLIT (opt-in — declaration or option)
+    # ------------------------------------------------------------------
+    "mid_transition_keyframe_split": (
+        "mid_transition_keyframe_split", "warning",
+        "#0.7: one clip, one state transition — split 2+ transitions into "
+        "separate IMAGE keyframes A (start) -> B (mid) -> C (end), each a "
+        "1.5-2.5 s clip, generated in PARALLEL from the clean original master "
+        "anchor stills (keyframe_source: 'master_anchor:...'), never by "
+        "re-extracting the previous video's last frame. A long 5-10 s "
+        "single-action take gets padded with model slow-motion, so the short "
+        "1.5-2.5 s A->B->C split also wins on playback tempo",
+    ),
+    "frame_chaining_drift_risk": (
+        "frame_chaining_drift_risk", "warning",
+        "#0.7: never re-extract a previous video's last frame as the next "
+        "transition keyframe (A, B, C chained from video end frames drift — "
+        "face, lighting and sharpness degrade step by step). Generate A, B, C "
+        "as clean still images in PARALLEL, each referenced to the original "
+        "master anchor (anchor sheet + state), then drive the short clips "
+        "from those stills",
+    ),
+    "turnaround_in_video_prompt": (
+        "turnaround_in_video_prompt", "warning",
+        "the six-face turnaround (top/bottom/left/right/front/back) is an "
+        "IMAGE anchor generation rule only — keep it out of the video "
+        "model's text prompt (prompt overload; a 2D pixel-probability video "
+        "model forgets it as soon as the wrist or door moves). Put the 6-view "
+        "turnaround on the character/prop anchor sheet (image model), then "
+        "drive the video with that anchor still + motion/camera text only",
     ),
     # ------------------------------------------------------------------
     # DIRECTING HARD GATES (fail-closed errors) — Gates 2/3/4
@@ -2184,6 +2255,817 @@ def _check_negative_vfx_trigger(card: dict, text_keys, opts: dict):
 
 
 # ---------------------------------------------------------------------
+# #0.7 TRANSITION_KEYFRAME_SPLIT — mid-transition A -> B -> C keyframe
+# split + frame-chaining drift risk + 6-face turnaround separation
+# (opt-in, 2026-12-28, 0 paid calls)
+#
+# Field finding (경계 60s MV 컷, 2026-12-27): one 2D video-model clip that
+# holds 2+ state transitions (closed -> open -> closed, right hand <->
+# left hand, 90°+ rotation then return) reverses / flips inside the shot.
+# Fix: split the transition into separate IMAGE keyframes
+#   A (start) -> B (mid) -> C (end), each a 1.5-2.5 s clip,
+# generated in PARALLEL from clean original master-anchor stills — never by
+# re-extracting the previous video's last frame (frame-chaining drift).
+# A long 5-10 s single-action take also gets padded with model
+# slow-motion, so the short 1.5-2.5 s A->B->C split wins on playback tempo
+# too.
+#
+# The six-face turnaround (top/bottom/left/right/front/back) is an IMAGE
+# anchor generation rule only — listing it in the video model's text
+# prompt overloads the prompt and a 2D pixel-probability model forgets it
+# as soon as the wrist or door moves.
+#
+# Opt-in (legacy behaviour unchanged — otherwise the checks stay
+# "skipped"):
+#   * declaration opt-in — a card that declares transitions / keyframes
+#     (state_transitions, state_sequence, transitions,
+#     action_physics.mechanism_state.state_sequence, hand_sequence,
+#     rotation_events, transition_count, keyframe_split,
+#     transition_keyframes, keyframe_source, frame_chaining ...) or the
+#     turnaround (turnaround, turnaround_views, turnaround_sheet ...);
+#   * options opt-in — {"mid_transition_split": true} also scans the
+#     prompt text for transition cues; {"turnaround_separation": true}
+#     also scans the prompt text for a six-face turnaround listing.
+# ---------------------------------------------------------------------
+
+_MID_TRANSITION_OPTION_KEYS = ("mid_transition_split", "keyframe_split_gate",
+                               "transition_keyframe_split")
+_TURNAROUND_OPTION_KEYS = ("turnaround_separation", "turnaround_anchor_only",
+                           "six_face_separation")
+
+_TRANSITION_SEQ_KEYS = ("state_transitions", "transitions", "state_changes",
+                        "transition_sequence", "state_sequence",
+                        "transition_events")
+_TRANSITION_COUNT_KEYS = ("transition_count", "state_transition_count",
+                          "transitions_count")
+_HAND_SEQ_KEYS = ("hand_sequence", "handedness_sequence",
+                  "hand_switch_sequence")
+_HAND_SWITCH_COUNT_KEYS = ("hand_switches", "handedness_switches")
+_HAND_SWITCH_FLAG_KEYS = ("handedness_switch", "hand_swap", "hand_switch",
+                          "hands_switch")
+_ROTATION_KEYS = ("rotation_events", "rotation_sequence")
+_KEYFRAME_SPLIT_KEYS = ("keyframe_split", "transition_keyframes",
+                        "split_keyframes", "keyframe_plan",
+                        "transition_keyframe_split")
+_KEYFRAME_DURATION_KEYS = ("keyframe_durations_s", "segment_durations_s",
+                           "split_durations_s", "transition_durations_s")
+_KEYFRAME_SOURCE_KEYS = ("keyframe_source", "transition_keyframe_source",
+                         "keyframes_source", "split_frame_source",
+                         "keyframe_anchor_source", "transition_frame_source")
+_FRAME_CHAINING_KEYS = ("frame_chaining", "keyframe_chaining",
+                        "chain_keyframes_from_prev_end",
+                        "transition_frame_chaining",
+                        "keyframe_chain_from_previous_video")
+_TURNAROUND_DECL_KEYS = ("turnaround", "turnaround_views", "turnaround_sheet",
+                         "six_view_sheet", "six_face_turnaround",
+                         "turnaround_anchor")
+_CLIP_DURATION_KEYS = ("duration_s", "clip_duration_s", "cut_duration_s",
+                       "planned_duration_s")
+_KF_DESC_FIELDS = frozenset((
+    "duration_s", "duration", "length_s", "len_s", "clip_s", "source",
+    "from", "anchor", "ref", "image", "path", "seed", "state", "id",
+    "label", "name", "prompt", "style", "chain_from", "chained_from",
+    "start_s", "end_s", "start_image",
+))
+
+_MIN_SPLIT_CLIP_S = 1.5
+_MAX_SPLIT_CLIP_S = 2.5
+_LONG_TAKE_S = 5.0
+_LONG_TAKE_TEMPO_NOTE = (
+    "a long 5-10 s single-action take tends to be padded with model "
+    "slow-motion; the short 1.5-2.5 s A->B->C split also wins on playback "
+    "tempo")
+
+_ARROW_RE = re.compile(r"-->|->|=>|→|⇒|⟶")
+_SWAP_RE = re.compile(r"↔|⇄|⇆|<->|<-->")
+_ANGLE_RE = re.compile(r"(?:90|180|270|360)\s*(?:°|º|deg(?:rees?)?|도)", re.I)
+_RETURN_RE = re.compile(
+    r"\b(?:back|returns?|returning|reverses?|undo(?:es)?)\b|복귀|되돌|원위치|돌아",
+    re.I)
+_OPEN_CLOSE_RE = re.compile(
+    r"\b(?:opens?|opening|opened)\b|\b(?:closes?|closing)\b(?!\s*-?\s*up|\s+to\b)"
+    r"|\b(?:swings?|slams?)\s+shut\b"
+    r"|열(?:린다|렸다|리고|리며|려|고|어)|닫(?:는다|았다|히고|힌다|혀|고|아)",
+    re.I)
+_HAND_SWAP_RE = re.compile(
+    r"(?:right|오른)\s*(?:hand|손)[^.\n]{0,40}(?:to|into|→|->|에서|으로)\s*(?:the\s+)?(?:left|왼)\s*(?:hand|손)"
+    r"|(?:left|왼)\s*(?:hand|손)[^.\n]{0,40}(?:to|into|→|->|에서|으로)\s*(?:the\s+)?(?:right|오른)\s*(?:hand|손)"
+    r"|\b(?:switches?|swaps?|passes?|transfers?)\b[^.\n]{0,30}\b(?:hand|hands)\b"
+    r"|\bhandedness\s+(?:flip|swap|switch)\b"
+    r"|(?:오른손|왼손)\s*(?:↔|⇄|<->|과|와|에서)\s*(?:왼손|오른손)"
+    r"|손(?:을|이)?\s*(?:바꿔|바꾼다|바꾸며|옮겨|스위치)",
+    re.I)
+_ALTERNATE_RE = re.compile(
+    r"\b(?:back\s+and\s+forth|alternat(?:es?|ing|ion))\b|왕복|왔다갔다|교대",
+    re.I)
+_FRAME_CHAIN_TEXT_RE = re.compile(
+    r"\b(?:last|final|end)\s+frame\s+of\s+(?:the\s+)?(?:previous|last|prior|preceding|prev)\s+(?:clip|video|shot)\b"
+    r"|\b(?:extract|re-?extract|grab|pull|take)\b[^.\n]{0,40}\b(?:last|final|end)\s+frame\b"
+    r"|\b(?:use|as)\b[^.\n]{0,40}\b(?:last|final|end)\s+frame\b[^.\n]{0,40}\b(?:start|seed|first frame|keyframe|image|still)\b"
+    r"|(?:이전|직전|앞)\s*(?:영상|컷|클립|비디오)\s*(?:의\s*)?(?:끝|마지막|최종)\s*(?:프레임)?[^.\n]{0,24}(?:추출|재추출|사용|시작|키프레임|씨드|이어)"
+    r"|(?:끝|마지막)\s*프레임\s*(?:을\s*)?(?:재추출|추출|뽑아|이어|사용)",
+    re.I)
+_PREV_END_SOURCE_TOKENS = (
+    "prev_end_frame", "previous_end_frame", "prev_video_end",
+    "previous_video_end", "video_end_frame", "last_frame_of_prev",
+    "prev_last_frame", "previous_clip_end", "prev_clip_end",
+    "extract_last_frame", "extract_end_frame", "video_last_frame",
+    "last_video_frame", "prev_video_last_frame", "end_frame_of",
+    "previous video", "prev video", "이전 영상", "이전 컷", "끝 프레임",
+    "마지막 프레임", "재추출",
+)
+_PREV_END_EXACT = frozenset(("end_frame", "prev_end", "end", "video_end",
+                             "last_frame", "final_frame"))
+_MASTER_ANCHOR_TOKENS = (
+    "master_anchor", "master anchor", "master-anchor", "original_anchor",
+    "original anchor", "clean_image", "clean image", "clean still",
+    "clean_still", "anchor:", "anchor_sheet", "anchor sheet",
+    "turnaround_sheet", "character_anchor", "cast_anchor", "master",
+    "anchor", "앵커", "원본",
+)
+_TURNAROUND_DIRECT_RE = re.compile(
+    r"\bturn[\s-]?around\b|\bsix[\s-]?(?:view|views|face|faces|angle|angles|sided)\b"
+    r"|\b6[\s-]?(?:view|views|face|faces|angle|angles)\b"
+    r"|턴\s*어라운드|6면|육면|여섯\s*면"
+    r"|상\s*[·,、/]?\s*하\s*[·,、/]?\s*좌\s*[·,、/]?\s*우\s*[·,、/]?\s*앞\s*[·,、/]?\s*뒤"
+    r"|상하좌우앞뒤|앞\s*뒤\s*좌\s*우\s*상\s*하",
+    re.I)
+_SIX_VIEW_GROUPS = (
+    ("front", "front view", "정면", "앞면", "앞모습"),
+    ("back", "rear", "back view", "후면", "뒷면", "뒤모습"),
+    ("left", "left side", "left view", "좌측", "왼쪽", "좌면"),
+    ("right", "right side", "right view", "우측", "오른쪽", "우면"),
+    ("top", "above", "upper side", "상단", "위쪽", "상면", "위에서"),
+    ("bottom", "below", "under side", "하단", "아래쪽", "하면", "아래에서"),
+)
+
+
+def _arrow_transition_count(text: str) -> int:
+    """Arrow chain = 1 transition per arrow; a <-> swap counts as 2."""
+    if not isinstance(text, str) or not text.strip():
+        return 0
+    swaps = len(_SWAP_RE.findall(text))
+    rest = _SWAP_RE.sub(" ", text)
+    return len(_ARROW_RE.findall(rest)) + 2 * swaps
+
+
+def _flatten_strings(value, depth: int = 0) -> list[str]:
+    if depth > 4 or value is None or value is False:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            out.extend(_flatten_strings(item, depth + 1))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for item in value.values():
+            out.extend(_flatten_strings(item, depth + 1))
+        return out
+    return []
+
+
+def _as_float_list(value) -> list[float]:
+    out: list[float] = []
+    if value is None or value is False:
+        return out
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [float(value)]
+    if isinstance(value, str):
+        for tok in re.split(r"[,;\s/]+", value.strip()):
+            num = _as_number(tok)
+            if num is not None:
+                out.append(num)
+        return out
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            out.extend(_as_float_list(item))
+        return out
+    if isinstance(value, dict):
+        for k in ("duration_s", "duration", "length_s", "len_s", "clip_s",
+                  "durations", "durations_s"):
+            if k in value:
+                out.extend(_as_float_list(value[k]))
+        return out
+    return out
+
+
+def _count_transitions_value(value) -> tuple[int, list[str]]:
+    """Count declared state transitions in one value -> (count, evidence)."""
+    if value is None or value is False:
+        return 0, []
+    if isinstance(value, bool):
+        return (1, ["true"]) if value else (0, [])
+    if isinstance(value, (int, float)):
+        n = int(value)
+        return (n, [str(value)]) if n > 0 else (0, [])
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return 0, []
+        n = _arrow_transition_count(s)
+        if n:
+            return n, [s]
+        parts = [p.strip() for p in re.split(r"[,/;|]", s) if p.strip()]
+        if len(parts) >= 3 and all(len(p) <= 24 for p in parts):
+            return len(parts) - 1, [s]
+        return 0, []
+    if isinstance(value, dict):
+        for k in ("sequence", "states", "state_sequence", "transitions",
+                  "events", "chain"):
+            if k in value:
+                return _count_transitions_value(value[k])
+        for k in ("count", "transition_count", "n"):
+            if k in value and not isinstance(value[k], bool):
+                num = _as_number(value[k])
+                if num is not None:
+                    return max(0, int(num)), [
+                        json.dumps(value, ensure_ascii=False, sort_keys=True)]
+        if any(k in value for k in ("from", "state_from", "to", "state_to",
+                                    "state", "transition")):
+            return 1, [json.dumps(value, ensure_ascii=False, sort_keys=True)]
+        return 0, []
+    if isinstance(value, (list, tuple)):
+        items = list(value)
+        if not items:
+            return 0, []
+        ev = [json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list))
+              else str(v) for v in items]
+        arrow_total = 0
+        for v in items:
+            if isinstance(v, str):
+                arrow_total += _arrow_transition_count(v)
+            elif isinstance(v, dict):
+                arrow_total += _arrow_transition_count(
+                    " ".join(str(x) for x in v.values()
+                             if isinstance(x, (str, int, float))))
+        if arrow_total:
+            return arrow_total, ev
+        if all(isinstance(v, dict) for v in items):
+            total = 0
+            for v in items:
+                if any(k in v for k in ("sequence", "states", "state_sequence")):
+                    total += _count_transitions_value(v)[0]
+                else:
+                    total += 1
+            return total, ev
+        toks = [str(v).strip() for v in items if str(v).strip()]
+        if len(toks) >= 2 and all(re.fullmatch(r"[^\s]+", t) for t in toks):
+            return len(toks) - 1, ev  # ["open", "closed", "open"] -> 2
+        return len(toks), ev
+    return 0, []
+
+
+def _count_text_rotation(text: str) -> tuple[int, list[str]]:
+    """>=90 deg rotation = 1 transition; +1 more if it returns/backs."""
+    count = 0
+    ev: list[str] = []
+    for m in _ANGLE_RE.finditer(text):
+        tail = text[m.end():m.end() + 70]
+        rm = _RETURN_RE.search(tail)
+        n = 2 if rm else 1
+        count += n
+        ev.append((m.group(0) + (f" ... {rm.group(0)}" if rm else ""))[:80])
+    return count, ev
+
+
+def _rotation_transition_count(value) -> tuple[int, list[str]]:
+    if value is None or value is False:
+        return 0, []
+    if isinstance(value, bool):
+        return (1, ["true"]) if value else (0, [])
+    if isinstance(value, dict):
+        angle = None
+        for k in ("angle_deg", "angle", "degrees", "deg", "rotation_deg"):
+            if k in value:
+                angle = _as_number(value[k])
+                if angle is not None:
+                    break
+        returns = any(_truthy(value.get(k)) for k in
+                      ("returns", "return", "back", "returns_to_start",
+                       "return_to_start", "reverses", "reverse", "복귀"))
+        base = 1 if (angle is None or angle >= 90) else 0
+        n = base + (1 if (returns and base) else 0)
+        if not n:
+            return 0, []
+        return n, [json.dumps(value, ensure_ascii=False, sort_keys=True)]
+    if isinstance(value, (list, tuple)):
+        total = 0
+        ev: list[str] = []
+        for v in value:
+            n, e = _rotation_transition_count(v)
+            total += n
+            ev.extend(e)
+        return total, ev
+    if isinstance(value, str) and value.strip():
+        return _count_text_rotation(value)
+    if isinstance(value, (int, float)):
+        return (1, [str(value)]) if value >= 90 else (0, [])
+    return 0, []
+
+
+def _text_transition_count(text: str) -> dict:
+    """Heuristic state-transition count from prompt text (opt-in only)."""
+    if not isinstance(text, str) or not text.strip():
+        return {"count": 0, "evidence": []}
+    count = 0
+    evidence: list[str] = []
+    work = text
+
+    # 1) hand swaps — right hand <-> left hand (counted as 2: both hands
+    #    exchange roles; handedness flips are a known 2D-model failure)
+    for m in _HAND_SWAP_RE.finditer(work):
+        count += 2
+        evidence.append(m.group(0).strip()[:80])
+    work = _HAND_SWAP_RE.sub(" ", work)
+
+    # 2) rotation events: >=90° = 1; ... then return/back = 2
+    for m in _ANGLE_RE.finditer(work):
+        tail = work[m.end():m.end() + 70]
+        rm = _RETURN_RE.search(tail)
+        count += 2 if rm else 1
+        evidence.append((m.group(0) + (f" ... {rm.group(0)}" if rm else ""))[:80])
+    work = _ANGLE_RE.sub(" ", work)
+
+    # 3) explicit arrow / swap state chains (open -> closed -> open)
+    arrows = _arrow_transition_count(work)
+    if arrows:
+        count += arrows
+        evidence.append(f"arrow chain x{arrows}")
+    work = _SWAP_RE.sub(" ", work)
+    work = _ARROW_RE.sub(" ", work)
+
+    # 4) open / close / shut event verbs ("the door opens, then closes")
+    oc = [m.group(0) for m in _OPEN_CLOSE_RE.finditer(work)]
+    if oc:
+        count += len(oc)
+        evidence.append("state-change verbs: " + ", ".join(oc[:5]))
+
+    # 5) alternation wording (back and forth / 교대 / 왕복)
+    alt = [m.group(0) for m in _ALTERNATE_RE.finditer(work)]
+    if alt:
+        count += 2 * len(alt)
+        evidence.append("alternation: " + ", ".join(alt[:3]))
+
+    return {"count": count, "evidence": evidence[:6]}
+
+
+def _declared_transition_info(card: dict) -> dict:
+    """Collect declared state transitions from a clip card (opt-in fields)."""
+    declared = False
+    evidence: list[str] = []
+    seq_count = 0
+    count_direct = 0
+
+    def take_seq(value, label: str) -> None:
+        nonlocal declared, seq_count
+        if value in (None, "", [], {}):
+            return
+        n, ev = _count_transitions_value(value)
+        declared = True
+        if n > seq_count:
+            seq_count = n
+            if ev:
+                evidence[:0] = [f"{label}: {e[:80]}" for e in ev[:2]]
+
+    for key in _TRANSITION_COUNT_KEYS:
+        val = card.get(key)
+        if isinstance(val, bool):
+            continue
+        num = _as_number(val)
+        if num is not None:
+            declared = True
+            count_direct = max(count_direct, int(num))
+            evidence.append(f"{key}={val}")
+    for key in _TRANSITION_SEQ_KEYS:
+        take_seq(card.get(key), key)
+
+    # nested mechanism / action_physics state declarations
+    for holder_key in ("mechanism_state", "action_physics"):
+        holder = card.get(holder_key)
+        if not isinstance(holder, dict):
+            continue
+        ms = holder.get("mechanism_state")
+        if not isinstance(ms, dict):
+            ms = holder
+        for key in ("state_sequence", "state_transitions", "transitions"):
+            take_seq(ms.get(key), f"{holder_key}.{key}")
+
+    hand = 0
+    for key in _HAND_SWITCH_COUNT_KEYS:
+        val = card.get(key)
+        if isinstance(val, bool):
+            if val:
+                declared = True
+                hand = max(hand, 2)
+                evidence.append(f"{key}=true")
+            continue
+        num = _as_number(val)
+        if num is not None:
+            declared = True
+            hand = max(hand, 2 if num >= 1 else 0)
+            evidence.append(f"{key}={val}")
+    for key in _HAND_SWITCH_FLAG_KEYS:
+        if _truthy(card.get(key)):
+            declared = True
+            hand = max(hand, 2)
+            evidence.append(f"{key}=true")
+    for key in _HAND_SEQ_KEYS:
+        val = card.get(key)
+        if val in (None, "", [], {}):
+            continue
+        declared = True
+        n, ev = _count_transitions_value(val)
+        hand = max(hand, max(n, 2))
+        evidence.extend(f"{key}: {e[:60]}" for e in ev[:2])
+
+    rot = 0
+    for key in _ROTATION_KEYS:
+        val = card.get(key)
+        if val in (None, "", [], {}):
+            continue
+        declared = True
+        n, ev = _rotation_transition_count(val)
+        if n > rot:
+            rot = n
+            evidence.extend(f"{key}: {e[:60]}" for e in ev[:2])
+
+    seq_total = max(seq_count, count_direct)
+    return {"declared": declared, "count": seq_total + hand + rot,
+            "seq_count": seq_total, "hand": hand, "rotation": rot,
+            "evidence": evidence[:6]}
+
+
+def _keyframe_labels(value) -> list[str]:
+    """Extract keyframe labels (A / B / C ...) from a split declaration."""
+    if value is None or value is False:
+        return []
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return []
+        if _arrow_transition_count(s) or any(sep in s for sep in
+                                             ("->", "→", "⇒", "↔")):
+            parts = [p.strip() for p in re.split(
+                r"(?:-->|->|=>|→|⇒|⟶|↔|⇄|⇆|<->)", s) if p.strip()]
+            if len(parts) >= 2:
+                return parts
+        if "," in s:
+            parts = [p.strip() for p in s.split(",") if p.strip()]
+            if len(parts) >= 2:
+                return parts
+        return [s]
+    if isinstance(value, (list, tuple)):
+        labels: list[str] = []
+        for i, item in enumerate(value):
+            if isinstance(item, dict):
+                lab = None
+                for k in ("id", "label", "name", "keyframe", "letter"):
+                    if item.get(k) not in (None, ""):
+                        lab = str(item[k])
+                        break
+                labels.append(lab or f"K{i + 1}")
+            elif isinstance(item, str) and item.strip():
+                sub = _keyframe_labels(item)
+                labels.extend(sub or [item.strip()])
+        return labels
+    if isinstance(value, dict):
+        for k in ("keyframes", "frames", "steps", "labels", "sequence",
+                  "split"):
+            if k in value and isinstance(value[k], (list, tuple, dict, str)):
+                return _keyframe_labels(value[k])
+        keys = [str(k) for k in value.keys()]
+        if keys and all(k not in _KF_DESC_FIELDS for k in keys):
+            return keys
+    return []
+
+
+def _collect_split_details(value, out: dict, depth: int = 0) -> None:
+    """Walk a keyframe split declaration: labels, durations, sources."""
+    if depth > 4 or value is None or value is False:
+        return
+    if isinstance(value, str):
+        labels = _keyframe_labels(value)
+        if labels and not out["labels"]:
+            out["labels"] = labels
+        return
+    if isinstance(value, (list, tuple)):
+        if not out["labels"]:
+            out["labels"] = _keyframe_labels(value)
+        for item in value:
+            if isinstance(item, dict):
+                dur = None
+                for k in ("duration_s", "duration", "length_s", "len_s",
+                          "clip_s"):
+                    if k in item:
+                        dur = _as_number(item[k])
+                        if dur is not None:
+                            break
+                if dur is not None:
+                    out["durations"].append(dur)
+                for k in ("source", "from", "anchor", "ref", "image", "path",
+                          "seed", "chained_from", "chain_from", "start_image"):
+                    v = item.get(k)
+                    if isinstance(v, (str, dict, list, tuple)):
+                        out["sources"].extend(_flatten_strings(v))
+        return
+    if isinstance(value, dict):
+        container = None
+        for k in ("keyframes", "frames", "steps", "labels", "sequence",
+                  "split"):
+            if k in value:
+                container = value[k]
+                break
+        if container is not None:
+            _collect_split_details(container, out, depth + 1)
+        for k in _KEYFRAME_DURATION_KEYS + ("durations_s", "durations"):
+            if k in value and value[k] not in (None, "", [], {}):
+                out["durations"].extend(_as_float_list(value[k]))
+        for k in ("source", "anchor", "keyframe_source"):
+            v = value.get(k)
+            if v not in (None, "", [], {}):
+                out["sources"].extend(_flatten_strings(v))
+        if container is None:
+            keys = [str(k) for k in value.keys()]
+            if keys and all(k not in _KF_DESC_FIELDS for k in keys):
+                if not out["labels"]:
+                    out["labels"] = keys
+                for k in keys:
+                    v = value[k]
+                    if isinstance(v, dict):
+                        _collect_split_details([v], out, depth + 1)
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                        out["durations"].append(float(v))
+        return
+
+
+def _declared_keyframe_split(card: dict) -> dict:
+    out: dict = {"declared": False, "labels": [], "durations": [],
+                 "sources": []}
+    for key in _KEYFRAME_SPLIT_KEYS:
+        val = card.get(key)
+        if val in (None, "", [], {}):
+            continue
+        out["declared"] = True
+        _collect_split_details(val, out)
+    for key in _KEYFRAME_DURATION_KEYS:
+        val = card.get(key)
+        if val in (None, "", [], {}):
+            continue
+        out["declared"] = True
+        out["durations"].extend(_as_float_list(val))
+    for key in _KEYFRAME_SOURCE_KEYS:
+        val = card.get(key)
+        if val in (None, "", [], {}):
+            continue
+        out["declared"] = True
+        out["sources"].extend(_flatten_strings(val))
+    # de-duplicate while keeping order
+    for field in ("labels", "sources", "durations"):
+        seen = []
+        for item in out[field]:
+            if item in seen:
+                continue
+            seen.append(item)
+        out[field] = seen
+    return out
+
+
+def _source_kind(text) -> str:
+    """Classify a keyframe-source string: prev video end / master anchor."""
+    if not isinstance(text, str) or not text.strip():
+        return "unknown"
+    low = text.strip().lower()
+    if any(tok in low for tok in _PREV_END_SOURCE_TOKENS) \
+            or low in _PREV_END_EXACT:
+        return "prev_end_frame"
+    if any(tok in low for tok in _MASTER_ANCHOR_TOKENS):
+        return "master_anchor"
+    return "unknown"
+
+
+def _check_mid_transition_keyframe_split(card: dict, text_keys, opts: dict):
+    """2+ state transitions in one clip -> split into A -> B -> C stills."""
+    opt_in = any(_truthy(opts.get(k)) for k in _MID_TRANSITION_OPTION_KEYS) \
+        or _truthy(card.get("mid_transition_split"))
+    decl = _declared_transition_info(card)
+    split = _declared_keyframe_split(card)
+    texts = _collect_prompt_text(card, text_keys)
+    text = "\n".join(t for _k, t in texts)
+    text_res = {"count": 0, "evidence": []}
+    if opt_in and text:
+        text_res = _text_transition_count(text)
+
+    if not decl["declared"] and not split["declared"] and not (opt_in and text):
+        return None  # skipped: not opted in (legacy behaviour unchanged)
+
+    count = max(decl["count"], text_res["count"])
+    evidence = (decl["evidence"] + text_res["evidence"])[:6]
+    duration = None
+    for k in _CLIP_DURATION_KEYS:
+        v = _as_number(card.get(k))
+        if v is not None:
+            duration = v
+            break
+    long_take = duration is not None and duration >= _LONG_TAKE_S
+
+    if count <= 0 and not split["declared"]:
+        return []  # nothing transition-like declared / detected
+    needs_split = count >= 2 or (count >= 1 and long_take)
+    if not needs_split:
+        return []  # 1 transition on a short clip: A (start) -> C (end) stills
+
+    n_kf = len(split["labels"])
+    dur_bad = [d for d in split["durations"]
+               if d < _MIN_SPLIT_CLIP_S - 0.05 or d > _MAX_SPLIT_CLIP_S + 0.05]
+    if split["declared"] and n_kf >= 3 and not dur_bad:
+        return []  # already split into A -> B -> C with 1.5-2.5 s segments
+
+    problems: list[str] = []
+    if count >= 2:
+        problems.append(f"{count} state transition(s) inside one clip")
+    elif long_take:
+        problems.append(
+            f"single-action long take ({duration:g} s >= {_LONG_TAKE_S:g} s) "
+            "with a state transition")
+    if split["declared"]:
+        if n_kf and n_kf < 3:
+            problems.append(
+                f"declared keyframe split has only {n_kf} keyframe(s) — "
+                "A(start) -> B(mid) -> C(end) needs 3")
+        if dur_bad:
+            problems.append(
+                "keyframe duration(s) outside 1.5-2.5 s: "
+                + ", ".join(f"{d:g}s" for d in dur_bad))
+    detail = (
+        "; ".join(problems)
+        + " — split into separate IMAGE keyframes A (start) -> B (mid) -> "
+        "C (end), each a 1.5-2.5 s clip, and generate them in PARALLEL from "
+        "the clean original master anchor (an anchor sheet + state), never by "
+        "re-extracting the previous video's last frame. Practical note: "
+        + _LONG_TAKE_TEMPO_NOTE + ".")
+    return [{
+        "rule": "mid_transition_keyframe_split",
+        "detail": detail,
+        "transitions": count,
+        "transition_evidence": evidence,
+        "recommended_clip_s": [_MIN_SPLIT_CLIP_S, _MAX_SPLIT_CLIP_S],
+        "keyframes": ["A (start)", "B (mid)", "C (end)"],
+        "long_take_s": duration if long_take else None,
+        "practical_note": _LONG_TAKE_TEMPO_NOTE,
+    }]
+
+
+def _check_frame_chaining_drift_risk(card: dict, text_keys, opts: dict):
+    """Forbid re-extracting the previous video's end frame as A/B/C."""
+    opt_in = any(_truthy(opts.get(k)) for k in _MID_TRANSITION_OPTION_KEYS) \
+        or _truthy(card.get("mid_transition_split"))
+    decl = _declared_transition_info(card)
+    split = _declared_keyframe_split(card)
+    flags = [k for k in _FRAME_CHAINING_KEYS if _truthy(card.get(k))]
+
+    kf_sources = list(split["sources"])
+    for key in _KEYFRAME_SOURCE_KEYS:
+        val = card.get(key)
+        if val not in (None, "", [], {}):
+            kf_sources.extend(_flatten_strings(val))
+    kf_sources = list(dict.fromkeys(kf_sources))
+
+    ref_sources: list[str] = []
+    for key in ("seed_source", "start_frame_ref", "anchor_frame", "anchor",
+                "master_anchor"):
+        val = card.get(key)
+        if isinstance(val, str) and val.strip():
+            ref_sources.append(val.strip())
+        elif isinstance(val, (dict, list, tuple)):
+            ref_sources.extend(_flatten_strings(val))
+    ref_sources = list(dict.fromkeys(ref_sources))
+
+    texts = _collect_prompt_text(card, text_keys)
+    text = "\n".join(t for _k, t in texts)
+    text_chain: list[str] = []
+    text_trans = {"count": 0, "evidence": []}
+    if opt_in and text:
+        text_chain = [m.group(0).strip()[:80]
+                      for m in _FRAME_CHAIN_TEXT_RE.finditer(text)]
+        text_trans = _text_transition_count(text)
+
+    ctx = (decl["declared"] or split["declared"] or bool(flags)
+           or bool(kf_sources) or bool(text_chain)
+           or text_trans["count"] >= 2)
+    if not ctx:
+        return None  # skipped: no transition / keyframe declaration
+
+    chained = [s for s in kf_sources if _source_kind(s) == "prev_end_frame"]
+    chained_refs = [s for s in ref_sources
+                    if _source_kind(s) == "prev_end_frame"]
+    if chained_refs and not (decl["count"] >= 1 or split["declared"]
+                             or text_trans["count"] >= 1):
+        chained_refs = []
+    anchor_found = [s for s in kf_sources + ref_sources
+                    if _source_kind(s) == "master_anchor"]
+
+    problems: list[str] = []
+    if flags:
+        problems.append("frame chaining flag(s): " + ", ".join(flags))
+    if chained:
+        problems.append("keyframe source from a previous video end frame: "
+                        + ", ".join(chained[:3]))
+    if chained_refs:
+        problems.append("start/seed reference is a previous video end frame: "
+                        + ", ".join(chained_refs[:3]))
+    if text_chain:
+        problems.append("prompt asks to re-extract a video end frame: "
+                        + "; ".join(text_chain[:3]))
+
+    if problems:
+        return [{
+            "rule": "frame_chaining_drift_risk",
+            "detail": (
+                "chaining transition keyframes from a previous VIDEO end frame "
+                "is forbidden — " + " | ".join(problems)
+                + "; re-extracting the previous video's last frame as the next "
+                "keyframe (A, B, C in series) drifts — face, lighting and "
+                "sharpness degrade step by step"),
+            "chaining_evidence": list(dict.fromkeys(
+                flags + chained + chained_refs + text_chain))[:6],
+        }]
+    duration = None
+    for k in _CLIP_DURATION_KEYS:
+        v = _as_number(card.get(k))
+        if v is not None:
+            duration = v
+            break
+    long_take = duration is not None and duration >= _LONG_TAKE_S
+    split_ctx = (decl["count"] >= 2 or text_trans["count"] >= 2
+                 or split["declared"] or long_take)
+    if not split_ctx:
+        return []  # a single transition on a short clip: nothing to split
+    if not anchor_found:
+        return [{
+            "rule": "frame_chaining_drift_risk",
+            "detail": (
+                "transition keyframes need a clean original master-anchor "
+                "source — no anchor reference was declared for the A/B/C "
+                "keyframes (declare keyframe_source, e.g. "
+                "'master_anchor:anchors/lead_v5.png', or a per-keyframe "
+                "source); generate A, B, C as clean still images in PARALLEL "
+                "from the master anchor, never from the previous video's last "
+                "frame"),
+            "missing_master_anchor": True,
+        }]
+    return []
+
+
+def _six_view_groups(text: str) -> list[str]:
+    hits: list[str] = []
+    for group in _SIX_VIEW_GROUPS:
+        found = _match_terms(text, group)
+        if found:
+            hits.append(found[0])
+    return hits
+
+
+def _check_turnaround_in_video_prompt(card: dict, text_keys, opts: dict):
+    """6-face turnaround belongs to the IMAGE anchor, not the video prompt."""
+    declared_turnaround = any(
+        card.get(k) not in (None, "", False, [], {})
+        for k in _TURNAROUND_DECL_KEYS)
+    opt_in = any(_truthy(opts.get(k)) for k in _TURNAROUND_OPTION_KEYS) \
+        or _truthy(card.get("turnaround_separation"))
+    if not declared_turnaround and not opt_in:
+        return None  # skipped: not opted in (legacy behaviour unchanged)
+    texts = _collect_prompt_text(card, text_keys)
+    if not texts:
+        return None  # skipped: no video prompt text on the card
+    text = "\n".join(t for _k, t in texts)
+    direct = [m.group(0).strip()
+              for m in _TURNAROUND_DIRECT_RE.finditer(text)]
+    groups = _six_view_groups(text)
+    if not direct and len(groups) < 4:
+        return []  # clean video prompt (turnaround kept in the image anchor)
+    matched = direct[:4] + groups
+    return [{
+        "rule": "turnaround_in_video_prompt",
+        "detail": (
+            "six-face turnaround listed in the VIDEO prompt text ("
+            + ", ".join(matched[:8])
+            + ") — the top/bottom/left/right/front/back turnaround is an "
+            "IMAGE anchor generation rule only: build the character/prop "
+            "turnaround sheet with the image model, attach it as the "
+            "anchor/start frame, and keep the video model's text prompt to "
+            "motion + camera. Listing the six faces in the video prompt "
+            "overloads the prompt and a 2D pixel-probability video model "
+            "forgets it as soon as the wrist or door moves"),
+        "matched": matched[:8],
+        "views_found": groups,
+        "turnaround_declared": declared_turnaround,
+    }]
+
+
+# ---------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------
 
@@ -3606,6 +4488,15 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_vfx_unbound_surface(card, text_keys, opts),
          "vfx_unbound_surface")
 
+    # --- #0.7 mid-transition A->B->C keyframe split + 6-face turnaround
+    #     separation (opt-in: declared fields or options; else "skipped") ---
+    emit(_check_mid_transition_keyframe_split(card, text_keys, opts),
+         "mid_transition_keyframe_split")
+    emit(_check_frame_chaining_drift_risk(card, text_keys, opts),
+         "frame_chaining_drift_risk")
+    emit(_check_turnaround_in_video_prompt(card, text_keys, opts),
+         "turnaround_in_video_prompt")
+
     # --- directing hard gates (Gates 2/3/4) — opt-in per card ---
     if _truthy(opts.get("directing_gates", False)):
         emit(_check_missing_shot_purpose(card, opts), "missing_shot_purpose")
@@ -3806,11 +4697,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="enable the directing hard gates (Gates 2/3/4)")
     p_card.add_argument("--pregen", action="store_true",
                         help="enable the strict pre-generation declaration contract")
+    p_card.add_argument("--mid-transition", action="store_true",
+                        help="#0.7: also scan prompt text for 2+ state transitions (A->B->C split)")
+    p_card.add_argument("--turnaround", action="store_true",
+                        help="#0.7: also scan prompt text for a six-face turnaround listing")
 
     p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
     p_cards.add_argument("path")
     p_cards.add_argument("--directing", action="store_true")
     p_cards.add_argument("--pregen", action="store_true")
+    p_cards.add_argument("--mid-transition", action="store_true")
+    p_cards.add_argument("--turnaround", action="store_true")
 
     p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
     p_seq.add_argument("path")
@@ -3847,11 +4744,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("passed") else 1
     data = json.loads(Path(args.path).read_text(encoding="utf-8"))
-    options = {} if getattr(args, "directing", False) or getattr(args, "pregen", False) else None
+    options = {} if (getattr(args, "directing", False)
+                     or getattr(args, "pregen", False)
+                     or getattr(args, "mid_transition", False)
+                     or getattr(args, "turnaround", False)) else None
     if getattr(args, "directing", False):
         options["directing_gates"] = True
     if getattr(args, "pregen", False):
         options["pregen_declaration"] = True
+    if getattr(args, "mid_transition", False):
+        options["mid_transition_split"] = True
+    if getattr(args, "turnaround", False):
+        options["turnaround_separation"] = True
     if args.cmd == "card":
         res = check_clip_card(data, options=options)
     elif args.cmd == "cards":

@@ -85,6 +85,13 @@ https://github.com/ymchominzzo/film-pipeline-mcp
 > 1. **Tier 1 — 추가 툴링 0 (오늘 바로)**: 컷은 **1.0–2.5초**로 유지, 손·문·근접전은 **`start_frame` + `end_frame`** 스틸 2장으로 잠근다. 손목 회전·상태 전환은 2D 모델에 보간을 맡기지 말고 **점프 컷**(`split_cut`)으로 건너뛴다.
 > 2. **Tier 2 — 진짜 3D 앵커 (세팅 비용 큼)**: 문 힌지·근접전 궤적·카메라 무빙을 단순 회색 3D 프리비즈/마네킹(depth·pose 패스)으로 잡고 스타일만 V2V/ControlNet으로 입힌다. **정직하게: Veo·Muse는 아직 depth/pose 가이드를 네이티브로 받지 않는다.**
 > 3. **Tier 3 — 묻지 말 것(Do-not-ask)**: 문 열기 10초 연속 테이크 · 전신 근접전 · 노래 클로즈업 립싱크를 현행 2D 비디오 모델에 통째로 맡기지 않는다 — 몽타주 컷 또는 **오디오 구동 후처리 립싱크**로 해결한다.
+>
+> ## #0.7 TRANSITION_KEYFRAME_SPLIT (상태 전환 중간 키프레임 A→B→C + 6면 턴어라운드 용도 분리 — 2026-12-28)
+>
+> - **한 클립에 상태 전환 2회 이상**(닫힘→열림→닫힘, 오른손↔왼손 교대, 90°+ 회전 후 복귀 …) 또는 **5초 이상 긴 컷의 단일 상태 전환**은 `A(시작) → B(중간) → C(끝)` **별도 이미지 키프레임 3장**으로 분할 — 각 컷 **`1.5–2.5s`**. `clip_gate_check`가 `mid_transition_keyframe_split`으로 경고(전환·키프레임 필드를 선언한 카드이거나 `options={"mid_transition_split": true}`로 프롬프트 텍스트까지 스캔). 분할 선언(`keyframe_split: ["A","B","C"]` + `keyframe_durations_s` 1.5–2.5s)이 맞으면 pass.
+> - **영상 끝 프레임 재추출 체이닝 금지**(`frame_chaining_drift_risk`): `A·B·C`는 이전 영상 끝 프레임을 뽑아 이어 붙이지 말고 **원본 마스터 앵커 참조의 깨끗한 이미지로 병렬 생성**(`keyframe_source: "master_anchor:anchors/lead_v5.png"`). 끝 프레임 체이닝은 얼굴·조명·선명도가 단계마다 뭉개진다(drift).
+> - **실전 메모**: 5–10s 긴 컷의 단일 동작은 모델이 **슬로우모션으로 시간을 때우는** 경향 — 짧은 `1.5–2.5s` `A→B→C` 분할이 **재생 템포에도 유리**하다.
+> - **6면 턴어라운드(상·하·좌·우·앞·뒤) 용도 분리** — **이미지 앵커 생성 규칙으로만** 쓰고(이미지 모델에서 정면·후면·좌·우·위·아래 시트 1장), **영상 모델 텍스트 프롬프트에 직접 나열하지 않는다**(프롬프트 과적·2D 픽셀 확률 모델 망각). `turnaround_in_video_prompt` 경고 — 카드에 `turnaround_sheet` 등을 선언했거나 `options={"turnaround_separation": true}`일 때만 스캔. 옵트인 밖(평소 호출)에서는 새 검사 3종 모두 `skipped`로 기존 결과 무변경.
 
 영상 스킬 레포 **12개**(엔진 5 + 스킬 팩 7)를 하나의 MCP 서버(stdio)로 묶는 얇은 통합 뼈대.
 Google Flow의 **앞단**(비트·샷·선언 → 프롬프트·팔레트·검수 스펙)과 **뒷단**(생성 프레임 → 픽셀 검수·`human_review`)을 도구 두 개로 잇는다.
@@ -599,6 +606,41 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 | **Tier 2 — 진짜 3D 앵커 (세팅 비용 큼)** | 문 힌지·근접전 궤적·카메라 무빙을 단순 **회색 3D 프리비즈/마네킹(depth·pose 패스)**으로 잡고 **V2V/ControlNet**으로 스타일만 입힘 | **정직하게: Veo·Muse는 아직 depth/pose 가이드를 네이티브로 받지 않는다** |
 | **Tier 3 — 묻지 말 것 (Do-not-ask)** | 문 열기 **10초 연속 테이크** · 전신 근접전 · 노래 **클로즈업 립싱크**를 현행 2D 비디오 모델에 통째로 맡기지 않기 | 몽타주 컷 또는 **오디오 구동 후처리 립싱크**로 해결 |
 
+## #0.7 TRANSITION_KEYFRAME_SPLIT — 중간 키프레임 분할 · 드리프트 경고 · 6면 턴어라운드 (2026-12-28)
+
+**문제**: 한 클립(샷) 안에 상태 전환이 2회 이상 들어가면(닫힘→열림→닫힘, 오른손↔왼손 교대, 90°+ 회전 후 복귀 …) 2D 비디오 모델이 그 안에서 반전·역전된다(경계 60s MV 컷 관찰). **해법**: 전환을 **별도 이미지 키프레임 `A(시작) → B(중간) → C(끝)` 3장**으로 쪼개 각 **`1.5–2.5s`** 짧은 컷으로 병렬 생성한다.
+
+`clip_gate.py`에 추가된 **옵트인** 검사 3종(기존 동작 무변경, 새 MCP 도구 없음 · 도구 55개 유지):
+
+| 규칙(check) | 기본 | 발동 조건 | 내용 |
+|---|---|---|---|
+| `mid_transition_keyframe_split` | warning | 전환·키프레임 필드 선언 카드 **또는** `options={"mid_transition_split": true}`(텍스트 스캔) | 상태 전환 2회 이상, 또는 1회라도 `duration_s ≥ 5.0` 긴 컷 → `A (start) → B (mid) → C (end)` 분할·각 1.5–2.5s 안내. `keyframe_split: ["A","B","C"]` + `keyframe_durations_s`(1.5–2.5s) 선언이면 pass |
+| `frame_chaining_drift_risk` | warning | 같은 옵트인 문맥 | 영상 끝 프레임 재추출 체이닝 금지(`keyframe_source: "prev_end_frame"`·`frame_chaining: true`·`start_frame_ref`가 이전 컷 end·프롬프트의 "last frame of the previous clip" 등) / 마스터 앵커 소스 미선언 시 `keyframe_source` 선언 안내 |
+| `turnaround_in_video_prompt` | warning | `turnaround_sheet` 등 선언 카드 **또는** `options={"turnaround_separation": true}` | 6면 턴어라운드(상·하·좌·우·앞·뒤 / front·back·left·right·top·bottom)를 **영상 프롬프트 텍스트**에 나열하면 경고 — **이미지 앵커 생성 규칙 전용**(프롬프트 과적·2D 픽셀 확률 모델 망각) |
+
+**선언 예** (전환 2회 → A→B→C 분할 정상 통과):
+
+```json
+{
+  "clip_id": "c07",
+  "duration_s": 6.0,
+  "state_transitions": ["closed -> open -> closed"],
+  "keyframe_split": ["A", "B", "C"],
+  "keyframe_durations_s": [1.5, 2.0, 2.0],
+  "keyframe_source": "master_anchor:anchors/lead_v5.png",
+  "turnaround_sheet": "anchors/lead_six_view.png",
+  "prompt": "Use the uploaded anchor still as the exact first frame; slow push-in, coat trailing"
+}
+```
+
+- **전환 감지 입력**: `state_transitions` / `transitions` / `state_changes` / `transition_sequence` / `state_sequence`(문자열 화살표 `a -> b -> c`, `↔` 교대 = 2회), `action_physics.mechanism_state.state_sequence`, `hand_sequence`, `handedness_switch`, `hand_switches`, `rotation_events`(`{angle_deg: 90, returns: true}` = 2회), `transition_count`. 옵션 스캔 시 프롬프트의 `opens…closes…opens`, `right hand -> left hand`, `90° … back/returns`, `back and forth/교대/왕복`도 감지.
+- **A·B·C 분할 선언**: `keyframe_split` / `transition_keyframes` / `split_keyframes` / `keyframe_plan`(리스트·`A->B->C` 문자열·`{A,B,C}` 딕셔너리), 각 키프레임의 `duration_s`(또는 `keyframe_durations_s`) 1.5–2.5s.
+- **드리프트 금지 실전 메모**: 이전 영상 끝 프레임을 재추출해 `Start`로 3~4번 이어 붙이면 화질·얼굴·조명이 점점 뭉개진다 — `A·B·C` 전부 **원본 마스터 앵커 참조의 깨끗한 이미지**로 먼저 뽑고 각 1.5–2.5s 컷을 **병렬 생성**해 붙인다. 긴 컷(5–10s) 단일 동작은 모델이 **슬로우모션으로 시간을 때우는** 경향이 있어 짧은 `A→B→C` 분할이 **재생 템포에도 유리**하다.
+- **6면 턴어라운드(상·하·좌·우·앞·뒤)**: **이미지 앵커 생성 규칙으로만** 쓴다(이미지 모델에서 `정면·후면·좌·우·위·아래` 턴어라운드/상태 시트 1장 → 열린 문(Start)·닫힌 문(End) 픽셀 고정). 영상 모델 텍스트 프롬프트에 나열하면 프롬프트 과적으로 평균화되고 손목·문이 움직이는 순간 잊혀진다. 이미지 앵커 프롬프트 필드(`anchor_prompt` 등)는 스캔 대상이 아니다.
+- **오버라이드**: 다른 규칙과 동일 — `overrides`/`waivers`, `severity`/`checks`(`"error"`로 승격 가능), `strict: true`.
+- **CLI**: `python3 clip_gate.py card plan.json [--mid-transition] [--turnaround]` / `cards`.
+- **테스트**: `tests/test_transition_keyframe_split.py`(44 tests) — 선언 전환·손 교대·회전 복귀·긴 컷 템포 메모·A→B→C 정상 분할·2키프레임/구간 위반·드리프트 소스·턴어라운드 임계(4/6면)·옵트인 밖 skipped·오버라이드·CLI·MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -667,10 +709,11 @@ python3 tests/test_pregen_declaration.py   # ALL PASS (27 tests; Gate 5 누락·
 python3 tests/test_reset_5shot_template.py # ALL PASS (15 tests; templates/reset_5shot_sequence.json PASS 검증 + 변이 차단)
 python3 tests/test_model_profiles.py     # ALL PASS (36 tests; 5개 프로파일·위반 트리거·미지 모델·reset 템플릿 lite PASS·CLI·MCP enum)
 python3 tests/test_action_physics.py    # ALL PASS (68 tests; 체중·반작용·전이 빈칸·무기×공간·스텝 + 손 접촉/기계 상태 가드·옵트인 호환·CLI·MCP)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 11 files · 559 tests
+python3 tests/test_transition_keyframe_split.py # ALL PASS (44 tests; #0.7 A→B→C 분할·드리프트 경고·6면 턴어라운드·옵트인 skipped·오버라이드·CLI·MCP)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 12 files · 603 tests
 # mcp 설치 환경에서는 서버 도구 55개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 11개·559 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 12개·603 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -699,6 +742,7 @@ MCP 서버 `outputSchema`·도구 호출·`skill://` 리소스.
 - **`model_profiles.json` 수치는 증거 상태와 함께 읽어라** — `veo-3.1-lite`만 measured/reviewed(2026 리뷰 + BiBi 12/23 랩 테스트), `veo-3.1-fast`/`veo-3.1-full`은 리뷰·벤더 주장 기반(reviewed, not lab-measured), `muse-video`는 underlying model 미공개·대부분 미검증(conservative baseline, `unverified_vendor_cap` — 10s 클립 1건만 관찰, 실패모드 8종 관찰 — 5종은 생성기 미확인 경계 60s MV 컷), `generic`은 측정 모델이 아닌 보수적 기본값. `model_fit_check`의 pass는 **그 프로파일 한도 안에 들어온다는 선언 검사**일 뿐 모델 준수·화질 판정이 아니다.
 - **깃 게이트가 못 고치는 것 (2026-12-27, 경계 60s MV 컷 검수)** — 텍스트 프롬프트·`choreo`·비짐 힌트는 모델의 픽셀 합성을 이기지 못한다: ① 손목이 회전하는 손·문손잡이·맞잡은 손의 좌우 반전은 `start_frame`+`end_frame` 스틸 2장 또는 손목 회전 프레임을 건너뛰는 점프 컷으로만 피한다 ② 노래 클로즈업 립싱크는 텍스트 비짐으로 안 맞는다 — **오디오 구동 후처리 립싱크** 또는 클로즈업 가창 컷 축소 ③ 문 열림→닫힘 같은 기계 상태 역전은 `mechanism_type` + 단방향 잠금 + `start_frame`/`end_frame` 선언으로 줄이고, 생성 후엔 **썸네일이 아니라 풀해상도 크롭**으로 손·문 프레임을 검수한다. 게이트의 pass는 선언 일관성 판정일 뿐 픽셀 보장이 아니다.
 - **"light bloom" 같은 공통 접미 주의** — `clip_gate`의 지시 하드 게이트 `clip_unmotivated_vfx_blocked`는 `bloom`/`glow`/`flare` 같은 VFX 토큰을 3필드 시나리오 계약(`vfx_purpose`+`vfx_source`+`vfx_target`) 없이 쓰면 차단한다. 광원 사유가 없으면 접미에서 빼고, 정당한 광원(예: 창가 역광)이면 계약 3필드로 명시한다.
+- **#0.7 중간 키프레임 분할·턴어라운드 게이트의 한계 (2026-12-28)** — `mid_transition_keyframe_split`·`frame_chaining_drift_risk`·`turnaround_in_video_prompt`는 **선언·텍스트 린트**로, 전환을 못 잡아주는 게 아니라 모델이 A→B→C 스틸을 실제로 따르는지는 보장하지 않는다. 텍스트 전환 감지(옵션)는 휴리스틱(`opens…closes`, `right hand -> left hand`, `90° … returns`, `교대/왕복`, 화살표 체인)이며, 옵트인 밖에서는 새 검사 3종이 모두 `skipped`로 기존 결과를 바꾸지 않는다. 6면 턴어라운드도 이미지 모델에서 픽셀 앵커 시트로 뽑아 `start_frame`으로 꽂아야 효력이 있다.
 
 ## 파일 구조
 
@@ -740,5 +784,6 @@ work/film-pipeline-mcp/
     ├── test_pregen_declaration.py # Gate 5 누락/모호/범위 위반·handle_overlap↔시드 모순·check_clip_cards 중복 방지·CLI (27 tests)
     ├── test_reset_5shot_template.py # reset_5shot_sequence.json PASS 검증 + 변이 차단 + 비짐 힌트 (15 tests)
     ├── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
-    └── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
+    ├── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
+    └── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
 ```

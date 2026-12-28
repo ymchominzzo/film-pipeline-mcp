@@ -349,6 +349,19 @@ def clip_gate_check(card: dict | list | str | None = None,
     gates (Gates 2/3/4); options={'pregen_declaration': true} adds Gate 5,
     the strict pre-generation declaration contract (shot_purpose,
     entity_lock, appearance_prop_flow, playback_speed_x, handle_overlap).
+    #0.7 (opt-in, 2026-12-28): mid_transition_keyframe_split — 2+ state
+    transitions in one clip (closed->open->closed, right/left hand swap,
+    90°+ rotation then return, ...) or a single transition on a >=5 s take
+    get split into IMAGE keyframes A (start) -> B (mid) -> C (end), each
+    1.5-2.5 s;
+    frame_chaining_drift_risk — never re-extract a previous video's end
+    frame for A/B/C (drift), use clean master-anchor stills in parallel;
+    turnaround_in_video_prompt — the 6-face turnaround (top/bottom/left/
+    right/front/back) is an IMAGE anchor rule only, not video prompt text.
+    These run when the card declares transitions/keyframes/turnaround, or
+    with options={'mid_transition_split': true} /
+    options={'turnaround_separation': true} to also scan prompt text;
+    otherwise they stay 'skipped' (legacy results unchanged).
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)
