@@ -2215,6 +2215,17 @@ def clip_gate_check(card: dict | list | str | None = None,
     options={'mid_transition_split': True} /
     options={'turnaround_separation': True} to also scan prompt text;
     otherwise they stay 'skipped'.
+
+    Opt-in card blocks (2026-12-29, each 'skipped' when not declared):
+    motion {start, action, end} -> motion_breakdown (shape errors,
+    camera-vs-action mixing warning in motion.action, freeze-end error in
+    motion.end; compile_motion_text(motion) joins the slots into a prompt
+    line); review {verdict: KEEP|CHECK|revise, note} -> take_review (enum /
+    note errors, KEEP vs failing review_output/post_gen_check verdict
+    contradiction warning for the same trace_id; templates/take_ledger.json);
+    voice_lang / sub_lang -> language_declaration (non-empty string check,
+    on-screen subtitle text risk error unless allow_text_in_frame: true;
+    compile_language_clause(voice_lang, sub_lang) builds the closing clause).
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "

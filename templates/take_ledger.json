@@ -1,0 +1,62 @@
+{
+  "schema": "take-ledger/1",
+  "title": "Per-shot take ledger — 예시 스키마 (clip_gate take_review 옵트인 블록과 같은 모양)",
+  "how_to_use": [
+    "테이크를 한 장 뽑을 때마다 한 줄(entry)을 남긴다: {cut_id, take, trace_id, verdict, note}.",
+    "verdict enum은 case-sensitive: KEEP | CHECK | revise. CHECK·revise 는 note 필수(빈 노트 -> error).",
+    "생성 후 게이트 결과(review_output.verdict / post_gen_check.verdict)가 같은 trace_id 로 fail·review_failed 인데 KEEP 이면 clip_gate 가 clip_take_review_contradiction 경고를 낸다.",
+    "같은 블록을 컷 카드에도 그대로 붙일 수 있다: card['review'] = entry['review'] ({verdict, note}).",
+    "노트는 추적과 재발 방지용 — 다음 유료 테이크 전에 무엇을 볼지/바꿀지 한 줄로 적는다."
+  ],
+  "verdict_enum": ["KEEP", "CHECK", "revise"],
+  "failing_gate_verdicts": ["fail", "review_failed"],
+  "entry_fields": {
+    "cut_id": "clip card clip_id (string)",
+    "take": "take number for this cut, 1-based (int)",
+    "trace_id": "trace/1 chain this take was generated/reviewed under, when present (string, optional)",
+    "verdict": "KEEP | CHECK | revise",
+    "note": "what to check / what to change — required for CHECK and revise, optional for KEEP",
+    "review_output": "review_output() result summary {verdict, trace_id} attached after Framecheck, when present (optional)",
+    "post_gen_check": "post_gen_check() result summary {verdict, trace_id} attached after the code gate, when present (optional)"
+  },
+  "entries": [
+    {
+      "cut_id": "c01",
+      "take": 1,
+      "trace_id": "beat:arrival>shot:wide>dsl:street>frame:f01>check:c01",
+      "verdict": "KEEP",
+      "note": "coat hem ends mid-stride, camera push-in obeys the card; hand stays on the door edge until the cut",
+      "review_output": {
+        "verdict": "pass",
+        "trace_id": "beat:arrival>shot:wide>dsl:street>frame:f01>check:c01"
+      }
+    },
+    {
+      "cut_id": "c02",
+      "take": 1,
+      "trace_id": "beat:arrival>shot:medium>dsl:door>frame:f02>check:c02",
+      "verdict": "CHECK",
+      "note": "door hinge flips direction around 0.8 s — watch at full speed before spending another take",
+      "review_output": {
+        "verdict": "review_failed",
+        "trace_id": "beat:arrival>shot:medium>dsl:door>frame:f02>check:c02"
+      }
+    },
+    {
+      "cut_id": "c02",
+      "take": 2,
+      "trace_id": "beat:arrival>shot:medium>dsl:door>frame:f02>check:c02",
+      "verdict": "revise",
+      "note": "hand leaves the handle before the cut; split the hinge turn into a jump cut (split_cut: true) instead of asking one clip for open then closed",
+      "post_gen_check": {
+        "verdict": "fail",
+        "trace_id": "beat:arrival>shot:medium>dsl:door>frame:f02>check:c02"
+      }
+    }
+  ],
+  "clip_gate_checks": {
+    "motion_breakdown": "motion: {start, action, end} — 3 non-empty slots, camera wording kept out of action, end mid-motion (freeze-end phrasing is an error)",
+    "take_review": "review: {verdict, note} — enum, note for CHECK/revise, KEEP vs failing gate verdict contradiction",
+    "language_declaration": "voice_lang / sub_lang — non-empty strings; sub_lang != 'none' needs allow_text_in_frame: true"
+  }
+}

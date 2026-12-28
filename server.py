@@ -362,6 +362,18 @@ def clip_gate_check(card: dict | list | str | None = None,
     with options={'mid_transition_split': true} /
     options={'turnaround_separation': true} to also scan prompt text;
     otherwise they stay 'skipped' (legacy results unchanged).
+    Opt-in card blocks (2026-12-29, 'skipped' when not declared):
+    motion {start, action, end} -> motion_breakdown (shape error;
+    camera wording in motion.action -> clip_motion_camera_action_mixed
+    warning; freeze-end phrasing in motion.end -> clip_motion_freeze_end
+    error; compile_motion_text() joins the slots into one prompt line);
+    review {verdict: KEEP|CHECK|revise, note} -> take_review (enum error,
+    CHECK/revise with empty note error, KEEP vs failing review_output /
+    post_gen_check verdict for the same trace_id -> contradiction warning;
+    templates/take_ledger.json); voice_lang / sub_lang ->
+    language_declaration (non-empty string error; sub_lang set to a real
+    language without allow_text_in_frame: true -> subtitle text risk error;
+    compile_language_clause() builds the closing clause).
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)

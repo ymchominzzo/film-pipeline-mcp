@@ -4,6 +4,7 @@
 |---|---|
 | `reset_5shot_sequence.json` | **2027-01-21 23:22 KST Flow 리셋 직후 바로 쏘는 5컷(50cr) 스타터 시퀀스** — Gate 2~5 PASS 검증본 |
 | `reset_5shot_cast_manifest.json` | 위 시퀀스의 `cast-manifest/1` (`cast_1`·`cast_4`, 실제 v5 앵커 파일은 `anchors/`에 복사하거나 `anchor_path`를 바꾼다) |
+| `take_ledger.json` | 컷·테이크별 검수 원장 예시 스키마 `take-ledger/1` — `{cut_id, take, trace_id, verdict(KEEP\|CHECK\|revise), note}`. 같은 `review` 블록을 컷 카드에 붙이면 `clip_gate`의 옵트인 `take_review` 검사가 돈다 |
 
 ## 쓰는 법
 

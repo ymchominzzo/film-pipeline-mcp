@@ -145,6 +145,37 @@ and returns a structured ``clip-gate/1`` verdict:
    정면·후면·좌·우·위·아래) is an IMAGE anchor generation rule only — listing
    it in the video model's text prompt overloads the prompt and a 2D
    pixel-probability model forgets it as soon as the wrist or door moves.
+24. ``motion_breakdown`` — opt-in cut-card ``motion: {start, action, end}``
+   block (only when ``motion`` is a dict; a plain string ``motion`` keeps
+   its legacy role as a prompt-text alias).  Shape: all three slots must be
+   non-empty strings (``clip_motion_shape_invalid``, error).  Camera wording
+   (``CAMERA_MOVE_PATTERNS`` families + a bare camera reference) inside
+   ``motion.action`` mixes the subject action with the camera
+   (``clip_motion_camera_action_mixed``, warning — one core action verb in
+   ``action``, the move goes to ``camera`` / ``camera_intent``).  The
+   existing ``_check_freeze_end_phrasing`` patterns run on ``motion.end``
+   (``clip_motion_freeze_end``, error — ``뻗은 채`` / ``holding the pose``
+   freezes the last ~1 s; the clip must end mid-motion).  Pure helper
+   ``compile_motion_text(motion)`` joins the three slots into one sequential
+   prompt line (no new MCP tool).
+25. ``take_review`` — opt-in per-shot take ledger ``review: {verdict, note}``
+   (``templates/take_ledger.json`` shows the row shape).  ``verdict`` must
+   be one of ``KEEP`` | ``CHECK`` | ``revise``
+   (``clip_take_review_invalid_verdict``, error); ``CHECK`` / ``revise``
+   need a non-blank ``note`` (``clip_take_review_note_missing``, error);
+   ``KEEP`` on a card whose ``review_output.verdict`` or ``post_gen_check.verdict``
+   for the same ``trace_id`` is failing (``fail`` /
+   ``review_failed``) raises ``clip_take_review_contradiction`` (warning).
+26. ``language_declaration`` — opt-in ``voice_lang`` / ``sub_lang`` per cut.
+   Both must be non-empty strings when present (``none`` allowed for
+   ``sub_lang`` or a silent cut; ``clip_language_field_invalid``, error).
+   ``sub_lang`` set to a real language while ``allow_text_in_frame`` is not
+   true raises ``clip_subtitle_text_risk`` (error, same family as
+   ``raw_hangul_in_visual_prompt`` / ``character_name_label_risk`` — the
+   video model renders in-frame text as floating gibberish).  Pure helper
+   ``compile_language_clause(voice_lang, sub_lang)`` builds the short
+   English closing clause ("Spoken language: Korean; no on-screen
+   subtitles.").
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -215,6 +246,8 @@ __all__ = [
     "check_clip_card", "check_clip_cards", "lint_clip_card",
     "check_sequence_directing_gates", "check_pregen_declaration",
     "PREGEN_DECLARATION_FIELDS",
+    "compile_motion_text", "compile_language_clause",
+    "MOTION_SLOT_FIELDS", "TAKE_REVIEW_VERDICTS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -261,7 +294,10 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "vfx_purpose_gate", "hangul_in_visual_prompt",
                 "character_name_label_risk", "uniform_viseme_timing",
                 # --- Gate 5 strict pre-generation declaration contract ---
-                "pregen_declaration")
+                "pregen_declaration",
+                # --- 2026-12-29 opt-in card blocks: motion {start,action,end},
+                #     take review ledger {verdict,note}, voice_lang/sub_lang ---
+                "motion_breakdown", "take_review", "language_declaration")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -519,6 +555,61 @@ RULES: dict[str, tuple[str, str, str]] = {
         "anchor ref, appearance_prop_flow is cumulative_damage / "
         "intentional_transform / unchanged (+ what changes), playback_speed_x "
         "is a number in 1.0–1.35×, handle_overlap agrees with the cut's seed",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-29 — opt-in card blocks: motion {start,action,end},
+    # take review ledger {verdict,note}, voice_lang / sub_lang
+    # ------------------------------------------------------------------
+    "clip_motion_shape_invalid": (
+        "motion_breakdown", "error",
+        "a motion block is {start, action, end} — three non-empty strings: "
+        "start = frame-0 state carried from the seed, action = one core "
+        "subject action, end = the mid-motion state the clip cuts on",
+    ),
+    "clip_motion_camera_action_mixed": (
+        "motion_breakdown", "warning",
+        "keep camera wording out of motion.action: write the single core "
+        "subject action there and move the move (push-in / pan / tilt / zoom "
+        "/ orbit / crane / track) to the card's camera / camera_intent — "
+        "state subject motion and camera motion separately",
+    ),
+    "clip_motion_freeze_end": (
+        "motion_breakdown", "error",
+        "motion.end must describe the mid-motion state the clip cuts on "
+        "(e.g. 'still turning, coat trailing' / '동작 도중에 끊어라') — a "
+        "held end pose (뻗은 채 / holding the pose) freezes the last ~1 s",
+    ),
+    "clip_take_review_invalid_verdict": (
+        "take_review", "error",
+        "review.verdict must be one of the ledger enum values — KEEP | CHECK "
+        "| revise (case-sensitive); an unknown verdict cannot be tallied in "
+        "the take ledger",
+    ),
+    "clip_take_review_note_missing": (
+        "take_review", "error",
+        "a CHECK or revise take needs a concrete review.note saying what to "
+        "look at / what to change before the next paid take",
+    ),
+    "clip_take_review_contradiction": (
+        "take_review", "warning",
+        "review.verdict KEEP contradicts the same trace_id's failing gate "
+        "verdict (review_output.verdict review_failed / post_gen_check."
+        "verdict fail) — re-check the take or change the verdict",
+    ),
+    "clip_language_field_invalid": (
+        "language_declaration", "error",
+        "voice_lang / sub_lang must be a non-empty string when present "
+        "(e.g. 'ko', 'en', 'ja', or 'Korean'); use 'none' for no on-screen "
+        "subtitles or for a silent cut",
+    ),
+    "clip_subtitle_text_risk": (
+        "language_declaration", "error",
+        "sub_lang asks for on-screen subtitles while allow_text_in_frame is "
+        "not true — the video model renders in-frame text as floating "
+        "gibberish (same family as raw_hangul_in_visual_prompt / "
+        "character_name_label_risk). Set sub_lang: 'none' and add subtitles "
+        "in post, or set allow_text_in_frame: true if on-screen text is "
+        "genuinely wanted",
     ),
 }
 
@@ -4179,6 +4270,351 @@ def check_pregen_declaration(cuts, options: dict | None = None) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------
+# 2026-12-29 — opt-in card blocks (motion 3-slot / take review ledger /
+# voice_lang + sub_lang).  All three stay 'skipped' (None) on a card that
+# does not declare the block, so legacy cards behave as before.
+# ---------------------------------------------------------------------
+
+MOTION_SLOT_FIELDS = ("start", "action", "end")
+TAKE_REVIEW_VERDICTS = ("KEEP", "CHECK", "revise")
+
+# A bare camera reference or generic camera wording that CAMERA_MOVE_PATTERNS
+# does not list (a move family such as push-in / pan / tilt / zoom / orbit /
+# crane / track is already caught by the shared vocabulary).
+_MOTION_CAMERA_TOKEN_RE = re.compile(
+    r"\bcamera\b|\bhand[- ]?held\b|\bwhip[- ]?pan\b|\btracking\b|"
+    r"\bcrash[- ]?zoom\b|카메라|휩\s*팬|핸드헬드",
+    re.IGNORECASE)
+
+# written verdict -> English language name for the closing clause
+_LANGUAGE_NAMES = {
+    "ko": "Korean", "kor": "Korean", "en": "English", "eng": "English",
+    "ja": "Japanese", "jp": "Japanese", "jpn": "Japanese",
+    "zh": "Chinese", "cmn": "Chinese", "fr": "French", "fra": "French",
+    "de": "German", "deu": "German", "es": "Spanish", "spa": "Spanish",
+    "it": "Italian", "pt": "Portuguese", "ru": "Russian",
+    "ar": "Arabic", "hi": "Hindi", "vi": "Vietnamese", "th": "Thai",
+    "id": "Indonesian", "tl": "Filipino",
+}
+
+
+def _motion_slot_camera_hits(text: str) -> dict:
+    """Camera wording inside a motion.action slot (existing vocabulary)."""
+    families: list[str] = []
+    terms: list[str] = []
+    for _pid, family, _direction, lang, regex, display in CAMERA_MOVE_PATTERNS:
+        flags = re.IGNORECASE if lang == "en" else 0
+        try:
+            rx = re.compile(regex, flags)
+        except re.error:
+            continue
+        if rx.search(text):
+            if family not in families:
+                families.append(family)
+            if display not in terms:
+                terms.append(display)
+    m = _MOTION_CAMERA_TOKEN_RE.search(text)
+    if m:
+        phrase = m.group(0).strip()
+        if phrase.lower() not in [t.lower() for t in terms]:
+            terms.append(phrase)
+        if "camera_reference" not in families:
+            families.append("camera_reference")
+    return {"families": families, "terms": terms}
+
+
+def _check_motion_breakdown(card: dict, text_keys, opts: dict):
+    """Opt-in ``motion: {start, action, end}`` cut-card block.
+
+    Only runs when ``card['motion']`` is a dict — a plain string ``motion``
+    keeps its legacy role as a prompt-text alias (``_TEXT_KEYS``).  Returns
+    None (skipped) when no motion block is declared.
+    """
+    raw = card.get("motion")
+    if not isinstance(raw, dict):
+        return None
+    candidates: list[dict] = []
+    clean: dict[str, str] = {}
+    bad: list[str] = []
+    for slot in MOTION_SLOT_FIELDS:
+        val = raw.get(slot)
+        if isinstance(val, str) and val.strip():
+            clean[slot] = val.strip()
+        else:
+            bad.append(slot)
+    if bad:
+        candidates.append({
+            "rule": "clip_motion_shape_invalid",
+            "detail": ("motion block needs three non-empty string slots "
+                       "start, action, end — missing/blank/invalid: "
+                       + ", ".join(bad)),
+            "missing_slots": bad,
+            "accepted_slots": list(MOTION_SLOT_FIELDS),
+        })
+    action = clean.get("action")
+    if action:
+        hits = _motion_slot_camera_hits(action)
+        if hits["families"]:
+            candidates.append({
+                "rule": "clip_motion_camera_action_mixed",
+                "detail": ("motion.action mixes camera wording ("
+                           + ", ".join(hits["terms"])
+                           + ") with the subject action — one core action "
+                           "verb in action; move the camera move to camera / "
+                           "camera_intent (subject motion and camera motion "
+                           "stated separately)"),
+                "slot": "action",
+                "families": hits["families"],
+                "terms": hits["terms"],
+            })
+    end = clean.get("end")
+    if end:
+        # reuse the freeze-end phrasing patterns exactly as written for the
+        # prompt text (custom freeze_phrases / ignore_freeze_phrases apply).
+        pseudo = {"motion_end": end}
+        for hit in (_check_freeze_end_phrasing(pseudo, ("motion_end",),
+                                               opts) or []):
+            candidates.append({
+                "rule": "clip_motion_freeze_end",
+                "detail": (f"motion.end uses freeze-end phrasing "
+                           f"'{hit.get('phrase')}' — a held end pose "
+                           "freezes the last ~1 s; write the mid-motion "
+                           "state the clip cuts on instead"),
+                "slot": "end",
+                "phrase": hit.get("phrase"),
+                "lang": hit.get("lang"),
+                "positions": hit.get("positions"),
+            })
+    return candidates
+
+
+def compile_motion_text(card_or_motion) -> str:
+    """Compile a ``motion: {start, action, end}`` block into one clean
+    sequential prompt line: ``<start>. <action>. <end>.`` (pure helper, no
+    MCP tool).
+
+    Accepts the motion block itself or a clip card carrying ``motion``.
+    Whitespace is collapsed and trailing periods are stripped per slot before
+    joining; raises ``ValueError`` when a slot is missing or blank.
+    """
+    motion = card_or_motion
+    if isinstance(motion, dict) and isinstance(motion.get("motion"), dict) \
+            and not any(k in motion for k in MOTION_SLOT_FIELDS):
+        motion = motion["motion"]
+    if not isinstance(motion, dict):
+        raise ValueError("motion must be a dict {start, action, end}")
+    parts: list[str] = []
+    missing: list[str] = []
+    for slot in MOTION_SLOT_FIELDS:
+        val = motion.get(slot)
+        if not isinstance(val, str) or not val.strip():
+            missing.append(slot)
+            continue
+        text = re.sub(r"\s+", " ", val.strip()).rstrip(". ")
+        if not text:
+            missing.append(slot)
+            continue
+        parts.append(text)
+    if missing:
+        raise ValueError("motion block needs non-empty start, action, end "
+                         "strings — missing/blank: " + ", ".join(missing))
+    return ". ".join(parts) + "."
+
+
+def _first_trace_id(obj) -> str | None:
+    if not isinstance(obj, dict):
+        return None
+    for key in ("trace_id", "trace"):
+        val = obj.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _failing_gate_verdicts(card: dict, review: dict) -> list[dict]:
+    """Failing review_output / post_gen_check verdicts carried on the card
+    (or inside the review entry) whose trace_id matches this take's."""
+    review_trace = _first_trace_id(review) or _first_trace_id(card)
+    found: list[dict] = []
+    for holder in (card, review):
+        for source in ("review_output", "post_gen_check"):
+            gate = holder.get(source)
+            gates = gate if isinstance(gate, list) else [gate]
+            for item in gates:
+                if not isinstance(item, dict):
+                    continue
+                verdict = item.get("verdict")
+                if not (isinstance(verdict, str)
+                        and verdict.strip().lower() in ("fail",
+                                                        "review_failed")):
+                    continue
+                gate_trace = _first_trace_id(item)
+                if review_trace and gate_trace and review_trace != gate_trace:
+                    continue  # a different take / trace_id
+                found.append({
+                    "source": source,
+                    "verdict": verdict.strip(),
+                    "trace_id": gate_trace or review_trace,
+                })
+    return found
+
+
+def _check_take_review(card: dict, opts: dict):
+    """Opt-in per-shot take ledger entry ``review: {verdict, note}``."""
+    raw = card.get("review")
+    if raw is None:
+        return None  # skipped: no take ledger entry on the card
+    if not isinstance(raw, dict):
+        return [{
+            "rule": "clip_take_review_invalid_verdict",
+            "detail": ("review must be an object {verdict, note} — verdict "
+                       "one of KEEP | CHECK | revise; got "
+                       f"{type(raw).__name__}"),
+            "field": "review",
+            "accepted_verdicts": list(TAKE_REVIEW_VERDICTS),
+        }]
+    candidates: list[dict] = []
+    verdict = raw.get("verdict")
+    note = raw.get("note")
+    verdict_ok = isinstance(verdict, str) and verdict in TAKE_REVIEW_VERDICTS
+    if not verdict_ok:
+        guess = None
+        if isinstance(verdict, str) and verdict.strip():
+            for allowed in TAKE_REVIEW_VERDICTS:
+                if verdict.strip().lower() == allowed.lower():
+                    guess = allowed
+                    break
+        shown = repr(verdict) if verdict is not None else "missing"
+        cand = {
+            "rule": "clip_take_review_invalid_verdict",
+            "detail": (f"review.verdict {shown} is not one of the allowed "
+                       "verdicts KEEP | CHECK | revise"
+                       + (f" — did you mean '{guess}'?" if guess else "")),
+            "field": "review.verdict",
+            "accepted_verdicts": list(TAKE_REVIEW_VERDICTS),
+        }
+        if guess:
+            cand["did_you_mean"] = guess
+        candidates.append(cand)
+    note_txt = note.strip() if isinstance(note, str) else ""
+    if verdict in ("CHECK", "revise") and not note_txt:
+        candidates.append({
+            "rule": "clip_take_review_note_missing",
+            "detail": (f"review.verdict is {verdict!r} but review.note is "
+                       "empty — say what to check / what to change in the "
+                       "next take"),
+            "field": "review.note",
+            "verdict": verdict,
+        })
+    if verdict == "KEEP":
+        failing = _failing_gate_verdicts(card, raw)
+        if failing:
+            summary = ", ".join(
+                f"{f['source']}.verdict '{f['verdict']}'" for f in failing)
+            trace = next((f.get("trace_id") for f in failing
+                          if f.get("trace_id")), None)
+            candidates.append({
+                "rule": "clip_take_review_contradiction",
+                "detail": (f"review.verdict 'KEEP' contradicts a failing gate "
+                           f"verdict for this take: {summary}"
+                           + (f" (trace_id {trace})" if trace else "")),
+                "field": "review.verdict",
+                "contradictions": failing,
+            })
+    return candidates
+
+
+def _check_language_declaration(card: dict, opts: dict):
+    """Opt-in per-cut ``voice_lang`` / ``sub_lang`` declaration."""
+    fields = ("voice_lang", "sub_lang")
+    present = {f: (f in card and card.get(f) is not None) for f in fields}
+    if not any(present.values()):
+        return None  # skipped: no language declaration on the card
+    candidates: list[dict] = []
+    invalid: list[dict] = []
+    for field in fields:
+        if not present[field]:
+            continue
+        val = card.get(field)
+        if not (isinstance(val, str) and val.strip()):
+            invalid.append({"field": field, "value": val})
+    if invalid:
+        candidates.append({
+            "rule": "clip_language_field_invalid",
+            "detail": ("language field(s) must be a non-empty string — "
+                       + ", ".join(f"{i['field']}={i['value']!r}"
+                                   for i in invalid)
+                       + "; e.g. voice_lang 'ko', sub_lang 'none'"),
+            "invalid_fields": invalid,
+        })
+    sub = card.get("sub_lang")
+    if isinstance(sub, str) and sub.strip() \
+            and sub.strip().lower() != "none" \
+            and not _truthy(card.get("allow_text_in_frame")):
+        candidates.append({
+            "rule": "clip_subtitle_text_risk",
+            "detail": (f"sub_lang '{sub.strip()}' asks for on-screen "
+                       "subtitles while allow_text_in_frame is not true — "
+                       "the video model renders in-frame text as floating "
+                       "gibberish (raw_hangul_in_visual_prompt / "
+                       "character_name_label_risk family). Set sub_lang: "
+                       "'none' and add subtitles in post, or set "
+                       "allow_text_in_frame: true if on-screen text is "
+                       "genuinely wanted"),
+            "sub_lang": sub.strip(),
+        })
+    return candidates
+
+
+def _language_label(value: str) -> str:
+    raw = value.strip()
+    key = raw.lower().replace("_", "-")
+    if key in _LANGUAGE_NAMES:
+        return _LANGUAGE_NAMES[key]
+    primary = key.split("-")[0]
+    if primary in _LANGUAGE_NAMES:
+        return _LANGUAGE_NAMES[primary]
+    return raw
+
+
+def compile_language_clause(voice_lang=None, sub_lang=None) -> str:
+    """Compile ``voice_lang`` / ``sub_lang`` into one short English closing
+    clause for the prompt tail (pure helper, no MCP tool).
+
+    Accepts ``(voice_lang, sub_lang)`` or a clip card dict carrying them::
+
+        voice_lang 'ko', sub_lang 'none' -> "Spoken language: Korean; no
+            on-screen subtitles."
+        voice_lang 'ko', sub_lang 'en'   -> "Spoken language: Korean;
+            on-screen subtitles in English."
+        voice_lang 'none' (silent), sub_lang 'none' -> "Silent; no on-screen
+            subtitles."
+        nothing declared -> ""
+    """
+    if isinstance(voice_lang, dict) and sub_lang is None:
+        card = voice_lang
+        voice_lang = card.get("voice_lang")
+        sub_lang = card.get("sub_lang")
+    voice = (voice_lang.strip() if isinstance(voice_lang, str)
+             and voice_lang.strip() else None)
+    sub = (sub_lang.strip() if isinstance(sub_lang, str)
+           and sub_lang.strip() else None)
+    parts: list[str] = []
+    if voice and voice.lower() != "none":
+        parts.append(f"Spoken language: {_language_label(voice)}")
+    elif voice is not None and voice.lower() == "none":
+        parts.append("Silent")
+    if sub and sub.lower() == "none":
+        parts.append("no on-screen subtitles")
+    elif sub:
+        parts.append(f"on-screen subtitles in {_language_label(sub)}")
+    if not parts:
+        return ""
+    clause = "; ".join(parts)
+    return clause[0].upper() + clause[1:] + "."
+
+
 # ---- sequence gate ---------------------------------------------------
 
 def _emit_into(cand: dict, card: dict, options: dict, label, idx,
@@ -4520,6 +4956,13 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
         emit(_check_pregen_declaration(card, opts), "pregen_declaration")
     else:
         _add_state(states, "pregen_declaration", "skipped")
+
+    # --- 2026-12-29 opt-in card blocks: motion {start,action,end}, take
+    #     review ledger {verdict,note}, voice_lang / sub_lang — each stays
+    #     "skipped" (None) when the card does not declare the block ---
+    emit(_check_motion_breakdown(card, text_keys, opts), "motion_breakdown")
+    emit(_check_take_review(card, opts), "take_review")
+    emit(_check_language_declaration(card, opts), "language_declaration")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")

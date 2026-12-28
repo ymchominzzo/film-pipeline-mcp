@@ -641,6 +641,38 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **CLI**: `python3 clip_gate.py card plan.json [--mid-transition] [--turnaround]` / `cards`.
 - **테스트**: `tests/test_transition_keyframe_split.py`(44 tests) — 선언 전환·손 교대·회전 복귀·긴 컷 템포 메모·A→B→C 정상 분할·2키프레임/구간 위반·드리프트 소스·턴어라운드 임계(4/6면)·옵트인 밖 skipped·오버라이드·CLI·MCP 55툴.
 
+## 컷 카드 옵트인 블록 3종 — motion 3슬롯 · 테이크 원장 · voice_lang/sub_lang (2026-12-29)
+
+`clip_gate.py`에 추가된 **옵트인** 블록 3종(새 MCP 도구 없음 · 도구 55개 유지, 0원). 카드에 해당 블록을 **선언한 경우에만** 검사가 돌고, 없으면 기존 3종과 같이 `checks[name] == "skipped"`로 남아 옛 카드 결과는 그대로다.
+
+| check | 선언 필드 | 규칙 |
+|---|---|---|
+| `motion_breakdown` | `motion: {start, action, end}` (dict일 때만 — 문자열 `motion`은 기존 프롬프트 별칭 그대로) | `clip_motion_shape_invalid`(error — 세 슬롯 모두 비어 있지 않은 문자열) · `clip_motion_camera_action_mixed`(warning — `motion.action`에 기존 `CAMERA_MOVE_PATTERNS` 카메라 어휘/`camera`·`카메라`·handheld 등이 섞이면: 핵심 동작 하나만 남기고 카메라는 `camera`/`camera_intent`로) · `clip_motion_freeze_end`(error — 기존 `_check_freeze_end_phrasing` 패턴을 `motion.end`에 그대로 적용, `뻗은 채`·`holding the pose`면 동작 도중 종료로 고쳐야 함) |
+| `take_review` | `review: {verdict, note}` (+ 카드의 `review_output`/`post_gen_check` verdict, `trace_id`) | `clip_take_review_invalid_verdict`(error — enum `KEEP` \| `CHECK` \| `revise`, case-sensitive, 대소문자만 다르면 `did_you_mean`) · `clip_take_review_note_missing`(error — `CHECK`/`revise`인데 `note`가 공백) · `clip_take_review_contradiction`(warning — `KEEP`인데 같은 `trace_id`의 `review_output.verdict` `review_failed` / `post_gen_check.verdict` `fail`) |
+| `language_declaration` | `voice_lang`, `sub_lang` | `clip_language_field_invalid`(error — 있으면 비어 있지 않은 문자열, `none`은 `sub_lang`·무음 컷에 허용) · `clip_subtitle_text_risk`(error — `sub_lang`이 `none`이 아닌데 `allow_text_in_frame: true`가 없으면 화면 텍스트 뭉개짐 위험: `raw_hangul_in_visual_prompt`·`character_name_label_risk`와 같은 계열, 자막은 후편집으로) |
+
+**선언 예**:
+
+```json
+{
+  "clip_id": "c03",
+  "prompt": "Use the uploaded anchor as the exact first frame; she turns toward the doorway, coat trailing mid-step",
+  "motion": {
+    "start": "frame 0 holds the anchor still: hand on the door edge, shoulders squared to the frame",
+    "action": "she pulls the door open and steps through in one stride",
+    "end": "still turning inside the doorway, coat hem swinging behind her"
+  },
+  "voice_lang": "ko",
+  "sub_lang": "none",
+  "review": {"verdict": "CHECK", "note": "door hinge direction around 0.8 s — watch at full speed"}
+}
+```
+
+- **순수 컴파일 헬퍼(새 도구 아님)**: `clip_gate.compile_motion_text(motion_or_card)` → `"<start>. <action>. <end>."` 연속 프롬프트 텍스트(공백 정리·슬롯 끝 마침표 제거, 빈 슬롯이면 `ValueError`). `clip_gate.compile_language_clause(voice_lang, sub_lang)`(= 카드 dict도 받음) → `"Spoken language: Korean; no on-screen subtitles."` / `"Spoken language: Korean; on-screen subtitles in English."` / `"Silent; no on-screen subtitles."` / 미선언 `""`. 둘 다 `clip_gate.__all__`에 export.
+- **테이크 원장 예시**: `templates/take_ledger.json`(`take-ledger/1`) — `{cut_id, take, trace_id, verdict, note}` 행 모양, 각 행에 `review_output`/`post_gen_check`의 `{verdict, trace_id}`를 붙이는 규약. 같은 `review` 블록을 컷 카드에 그대로 넣으면 `take_review`가 돈다.
+- **오버라이드**: 다른 규칙과 동일 — `overrides`/`waivers`, `severity`/`checks`, `strict: true`. `clip_subtitle_text_risk`는 `allow_text_in_frame: true`로도 꺼진다.
+- **테스트**: `tests/test_motion_review_lang_optin.py` — 3블록 유효/무효/엣지·미선언 skipped(기존 카드 무변경)·오버라이드·헬퍼·CLI·MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -772,7 +804,8 @@ work/film-pipeline-mcp/
 ├── templates/
 │   ├── anime_action_skeleton.md         # 참고용 액션 프롬프트 뼈대 — Style→image_N 잠금→CAMERA LAW→SPEED RAMP→[0–Xs] 샷리스트→마무리 규칙 + 수율 경고(25× 버림, #0.5와 짝)
 │   ├── reset_5shot_sequence.json        # 2027-01-21 23:22 Flow 리셋용 5컷 스타터 (Gate 2~5 PASS)
-│   └── reset_5shot_cast_manifest.json   # 그 템플릿의 cast-manifest/1 (cast_1·cast_4)
+│   ├── reset_5shot_cast_manifest.json   # 그 템플릿의 cast-manifest/1 (cast_1·cast_4)
+│   └── take_ledger.json                 # 컷·테이크별 검수 원장 예시 스키마 take-ledger/1 (KEEP|CHECK|revise + note, 같은 review 블록을 카드에 부착)
 └── tests/
     ├── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
     ├── test_clip_gate.py # 129 tests — 카드 린트 + 지시 하드 게이트(Gates 2/3/4) (표준 라이브러리만, python3 -S 동작)
@@ -785,5 +818,6 @@ work/film-pipeline-mcp/
     ├── test_reset_5shot_template.py # reset_5shot_sequence.json PASS 검증 + 변이 차단 + 비짐 힌트 (15 tests)
     ├── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
     ├── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
-    └── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
+    ├── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
+    └── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
 ```
