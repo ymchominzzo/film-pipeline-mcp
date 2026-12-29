@@ -1,5 +1,19 @@
 # film-pipeline-mcp
 
+> ## 🚪 입구 룰 — 샷 하나를 돌릴 때는 두 게이트만 부른다 (2026-12-29)
+>
+> **55개 도구 중에서 골라 쓰지 않는다.** 생성 전 `pre_gen_check()` → 생성(Flow, 이 서버 밖) → 생성 후 `post_gen_check()` — 이 두 리시트가 전부이고, 나머지 53개는 이 두 게이트 안에 묶여 돌거나 보조 점검이다. 55개 지도: [`docs/TOOL_MAP.md`](docs/TOOL_MAP.md)
+>
+> 1. **생성 전 — `pre_gen_check()`** (0원, `paid_calls: 0`, `gate/1`) → `passed: true` 리시트가 나와야만 생성기에 넣는다.
+>    - 묶여 도는 것: Stillframe evaluate · stillgen compile/validate · Canvaslint · choreo `compile_prompt`/`timeline_compile` · vector_layers · blocking · I2V anchor(`start_frame`/`character_refs`/`beat_window`) · 컴파일 프롬프트 금지어 스캔.
+>    - `passed: false`면 `errors[]`의 `fix`/`did_you_mean`만 고쳐 다시 `pre_gen_check()` — 생성 호출 금지. 통과 리시트의 `prompt`·`negative`·`review_spec`을 그대로 넘긴다.
+>    - 컷 플랜 단위 선언 게이트(`clip_gate_check`·`pregen_declaration_check`·`model_fit_check`·`action_physics_check`·`identity_gate_check`)는 여기 번들되지 않는다 — 생성 전에 따로 돌려 `passed: true`를 확인한다.
+> 2. **생성 후 — `post_gen_check(frames, review_spec)`** (0원, `gate/1`) → `verdict: pass` 리시트가 나와야만 concat/upscale(`post_edit_concat`)로 넘긴다.
+>    - `file_checks`(파일 존재·디코드·해상도·`black_frame`), `video`면 ffprobe 길이·스트림·volumedetect 무음, `framecheck`(`review_spec`의 Framecheck 프록시: palette·dimensions·contact·video_time·vector_layers·entity_time …).
+>    - `verdict: fail` → `errors[]`대로 그 컷만 고쳐 재생성. `verdict: human_review` → `human_review.items`를 눈/VLM으로 확인한 뒤에만 다음 단계.
+>
+> **경고 — README·스킬 글을 읽는 것만으로는 막지 못한다.** 3편 「손오공 vs 메두사」는 글만 참고하고 MCP 게이트를 한 번도 실행하지 않아, 이미 있는 검사(이음매·암전·드리프트·인과 프록시 등)도 걸리지 않은 채 나갔다. 글은 참고, 차단은 `pre_gen_check()`·`post_gen_check()` 리시트가 한다.
+
 https://github.com/ymchominzzo/film-pipeline-mcp
 
 > ## #0 WORLD_LOCK (최상위 불변 원칙 — 모든 게이트·VFX·타이밍 규칙에 우선)
