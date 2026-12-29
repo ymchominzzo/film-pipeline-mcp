@@ -673,6 +673,35 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **오버라이드**: 다른 규칙과 동일 — `overrides`/`waivers`, `severity`/`checks`, `strict: true`. `clip_subtitle_text_risk`는 `allow_text_in_frame: true`로도 꺼진다.
 - **테스트**: `tests/test_motion_review_lang_optin.py` — 3블록 유효/무효/엣지·미선언 skipped(기존 카드 무변경)·오버라이드·헬퍼·CLI·MCP 55툴.
 
+## 컷 카드 옵트인 경고 2종 — 이음매 프레임 안정성 · 프리비즈 유체 프록시 (2026-12-29)
+
+3편 「손오공 vs 메두사」(시댄스 실사풍 74초) 실전 정리 메모에서 나온 두 가지 관찰을 **옵트인 경고(warning 전용, error 아님)** 로 추가했다. 새 MCP 도구 없음(55개 유지). 카드에 해당 필드를 선언한 경우에만 돌고, 없으면 `checks[name] == "skipped"`로 남는다.
+
+> **정직한 출처**: 2026-12-29 3편(손오공 vs 메두사, 시댄스 실사풍 74초) 실전 메모 기반 힌트; A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님(`[가설/힌트]`). 각 관찰은 3편에서 한 번씩 겪은 사례다.
+
+| check | 선언 필드 | 규칙 |
+|---|---|---|
+| `stitch_frame_stability` | `motion_cut`(bool/str/dict), `stitch_frame`(str 또는 `{mode, state}`), `seam`(`{mode, frame_state}`), `match_on_motion`/`mid_action_cut: true`, 평면 `stitch_frame_state`·`seam_mode` 등 | 동작 도중 이음(`match-on-motion` / `mid_action_cut`)인데 이음 프레임이 막 뛰어오르는/발이 뜬 상태(`airborne`·`takeoff`·`jump_start`·`feet_off_ground`·`mid_air`·`공중`·`도약`·`점프` 등)로 표시되면 `clip_stitch_frame_airborne`(warning): **"발이 땅에 붙은 0.25초 앞 칸 등 안정된 진행 프레임으로 이동 권장"**. `grounded`·`planted`·`feet_on_ground` 같은 안정 상태, `hard_cut` 등 비(非)동작 이음, 미선언 카드는 pass/skipped. |
+| `previz_proxies` | `previz_proxies`(list/dict/str), `previz_proxy`·`previs_proxies`·`proxy_objects`, 또는 `previz.proxies`·`blocking.previz_proxies` | 프리비즈·인형 동선 프록시에서 유체/입자(물방울·물보라·불꽃·화염·연기·안개·증기·먼지·스파크·비·눈·혈액·파티클 등)를 단순 도형(흰 공·구·원·큐브 등) 프록시로 선언하면 `clip_previz_fluid_shape_proxy`(warning): **"단순 도형 프록시를 참조 영상에 넣으면 '실제 물보라'를 글로 써도 구슬/도형으로 렌더될 수 있음 — 유체·입자는 프리비즈에서 제거 권장"**. `removed: true`·`enabled: false`·`proxy: "none"` 등 제거 표시는 무시. |
+
+**선언 예**:
+
+```json
+{
+  "clip_id": "c07",
+  "prompt": "...",
+  "motion_cut": {"mode": "match_on_motion", "state": "airborne"},
+  "previz_proxies": [
+    {"name": "water splash", "proxy": "white ball"},
+    {"name": "smoke", "proxy": "none", "removed": true}
+  ]
+}
+```
+
+- **옵트인·호환**: 두 필드가 없는 기존 카드는 `checks["stitch_frame_stability"] == "skipped"`, `checks["previz_proxies"] == "skipped"`로 남고 경고 수·통과 결과는 그대로다. 다른 규칙과 동일하게 `overrides`/`waivers`, `checks`/`severity`, `strict: true`(경고→error 승격)를 따른다.
+- **상수 export**: `STITCH_FRAME_SUGGESTED_OFFSET_S`(0.25), `STITCH_MID_ACTION_MODES`, `STITCH_UNSTABLE_STATES`, `PREVIZ_PROXY_KEYS`.
+- **테스트**: `tests/test_stitch_previz_optin.py` — 이음매 모드·발 뜬 상태별 warning, 안정 프레임/비동작 이음/미선언 skipped, 프록시 유체·제거 표시·중첩 필드, 오버라이드, CLI, MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -819,5 +848,6 @@ work/film-pipeline-mcp/
     ├── test_model_profiles.py # 모델 프로파일 5종·증거 상태·위반 트리거·미지 모델 fail-closed·reset 템플릿 lite PASS·CLI·MCP enum (36 tests)
     ├── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
     ├── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
-    └── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
+    ├── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
+    └── test_stitch_previz_optin.py # 2026-12-29 옵트인 경고 2종: stitch_frame_stability(동작 이음 발 뜬 프레임)·previz_proxies(유체·입자 도형 프록시)·[가설/힌트] 출처·미선언 skipped·CLI·MCP 55툴
 ```

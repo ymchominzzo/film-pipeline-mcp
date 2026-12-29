@@ -176,6 +176,30 @@ and returns a structured ``clip-gate/1`` verdict:
    ``compile_language_clause(voice_lang, sub_lang)`` builds the short
    English closing clause ("Spoken language: Korean; no on-screen
    subtitles.").
+27. ``stitch_frame_stability`` — opt-in mid-action seam declaration
+   (``motion_cut: true`` / ``motion_cut: "match_on_motion"`` /
+   ``stitch_frame: {mode, state}`` / ``seam: {mode, frame_state}`` /
+   ``match_on_motion: true``).  A seam that joins MID-ACTION
+   (``match-on-motion`` / ``mid_action_cut``) on a frame marked unstable —
+   ``airborne`` / ``takeoff`` / ``jump_start`` / ``feet_off_ground`` /
+   ``mid_air`` ... — raises ``clip_stitch_frame_airborne`` (warning, never
+   an error): move the stitch to a stable in-progress frame (e.g. 0.25 s
+   earlier, feet on the ground).  A grounded/planted state, a hard cut, or
+   no declaration stays pass/skipped.
+   [가설/힌트] 2026-12-29 3편(손오공 vs 메두사, 시댄스 실사풍 74초) 실전
+   메모 기반 힌트; A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님.
+28. ``previz_proxies`` — opt-in previz / doll blocking proxy declaration
+   (``previz_proxies`` / ``previz_proxy`` / ``previs_proxies`` /
+   ``proxy_objects``, or nested ``previz.proxies`` / ``blocking.
+   previz_proxies``).  When a fluid or particle (water droplets, splash,
+   fire, flame, smoke, fog, dust, sparks, rain, snow, blood, liquid,
+   particles ...) is declared as a proxy in the previz, raises
+   ``clip_previz_fluid_shape_proxy`` (warning): a simple-shape proxy in the
+   reference video can render beads/shapes even when the prompt text says
+   'real water splash' — remove fluids/particles from the previz.  Entries
+   marked removed / disabled / proxy none are ignored.
+   [가설/힌트] 2026-12-29 3편(손오공 vs 메두사, 시댄스 실사풍 74초) 실전
+   메모 기반 힌트; A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -223,7 +247,13 @@ Input card keys (aliases accepted where noted)::
     keyframe_split (transition_keyframes | split_keyframes | keyframe_plan),
     keyframe_durations_s (segment_durations_s | split_durations_s),
     keyframe_source (transition_keyframe_source | keyframes_source),
-    frame_chaining, turnaround (turnaround_views | turnaround_sheet)
+    frame_chaining, turnaround (turnaround_views | turnaround_sheet),
+    # 2026-12-29 opt-in warnings (3편 실전 메모, [가설/힌트]):
+    #   motion_cut (bool | str | dict), stitch_frame (str | {mode, state}),
+    #   seam ({mode, frame_state}), match_on_motion, mid_action_cut,
+    #   stitch_frame_state, airborne / takeoff / jump_start / feet_off_ground;
+    #   previz_proxies (list | dict), previz_proxy, previs_proxies,
+    #   proxy_objects, previz.proxies, blocking.previz_proxies
     # options: mid_transition_split, turnaround_separation
 
 Result (``clip-gate/1``)::
@@ -248,6 +278,8 @@ __all__ = [
     "PREGEN_DECLARATION_FIELDS",
     "compile_motion_text", "compile_language_clause",
     "MOTION_SLOT_FIELDS", "TAKE_REVIEW_VERDICTS",
+    "STITCH_FRAME_SUGGESTED_OFFSET_S", "STITCH_MID_ACTION_MODES",
+    "STITCH_UNSTABLE_STATES", "PREVIZ_PROXY_KEYS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -297,7 +329,10 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "pregen_declaration",
                 # --- 2026-12-29 opt-in card blocks: motion {start,action,end},
                 #     take review ledger {verdict,note}, voice_lang/sub_lang ---
-                "motion_breakdown", "take_review", "language_declaration")
+                "motion_breakdown", "take_review", "language_declaration",
+                # --- 2026-12-29 opt-in warnings (3편 실전 메모, [가설/힌트]):
+                #     mid-action stitch frame stability + previz fluid proxy ---
+                "stitch_frame_stability", "previz_proxies")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -610,6 +645,29 @@ RULES: dict[str, tuple[str, str, str]] = {
         "character_name_label_risk). Set sub_lang: 'none' and add subtitles "
         "in post, or set allow_text_in_frame: true if on-screen text is "
         "genuinely wanted",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-29 — opt-in warnings from the 3rd film postmortem
+    # (손오공 vs 메두사, 시댄스 실사풍 74초).  [가설/힌트] 실전 메모 기반 —
+    # A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님.  Warning only.
+    # ------------------------------------------------------------------
+    "clip_stitch_frame_airborne": (
+        "stitch_frame_stability", "warning",
+        "발이 땅에 붙은 0.25초 앞 칸 등 안정된 진행 프레임으로 이동 권장 — "
+        "mid-action seam (match-on-motion / mid_action_cut) stitched on an "
+        "airborne / takeoff / jump_start / feet_off_ground frame: move the "
+        "stitch to a stable in-progress frame (e.g. 0.25 s earlier, feet on "
+        "the ground). [가설/힌트] 2026-12-29 3편 실전 메모 기반, A/B 대조군 "
+        "없음·중간 업데이트 혼재 → 인과 확정 아님",
+    ),
+    "clip_previz_fluid_shape_proxy": (
+        "previz_proxies", "warning",
+        "단순 도형 프록시를 참조 영상에 넣으면 '실제 물보라'를 글로 써도 "
+        "구슬/도형으로 렌더될 수 있음 — 유체·입자는 프리비즈에서 제거 권장 "
+        "(a simple-shape proxy in the previz reference video can render as "
+        "beads/shapes even when the prompt says 'real water splash'; remove "
+        "fluids/particles from the previz). [가설/힌트] 2026-12-29 3편 실전 "
+        "메모 기반, A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님",
     ),
 }
 
@@ -4567,6 +4625,341 @@ def _check_language_declaration(card: dict, opts: dict):
     return candidates
 
 
+# ---------------------------------------------------------------------
+# 2026-12-29 — opt-in warnings from the 3rd film postmortem
+# (손오공 vs 메두사, 시댄스 실사풍 74초, 12/29 정리 메모).
+#
+# [가설/힌트] 2026-12-29 3편(손오공 vs 메두사, 시댄스 실사풍 74초) 실전
+# 메모 기반 힌트; A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님.
+# Both checks are opt-in (declaration only, None -> 'skipped'), warning-only
+# (never an error), and add no MCP tool (55 tools stay).
+# ---------------------------------------------------------------------
+
+STITCH_FRAME_SUGGESTED_OFFSET_S = 0.25
+STITCH_FRAME_BLOCK_KEYS = ("stitch_frame", "seam", "stitch", "seam_cut",
+                           "motion_cut")
+STITCH_FRAME_STATE_KEYS = ("stitch_frame_state", "seam_frame_state",
+                           "motion_cut_state", "stitch_state")
+STITCH_FRAME_MODE_KEYS = ("motion_cut_mode", "seam_mode", "stitch_mode")
+# canonical (lowercase, non-alnum -> '_') mid-action seam mode tokens
+STITCH_MID_ACTION_MODES = frozenset((
+    "match_on_motion", "match_motion", "motion_match", "match_on_move",
+    "mid_action_cut", "mid_action", "mid_action_match", "action_cut",
+    "action_match", "motion_cut", "mid_motion_cut", "moving_cut",
+    "cut_on_motion", "on_motion", "motion_continuation", "continuation_cut",
+    "동작_이음", "동작_도중", "동작도중", "움직임_이음",
+))
+# frames that are NOT a stable in-progress stitch point
+STITCH_UNSTABLE_STATES = (
+    "airborne", "midair", "mid_air", "air", "takeoff", "take_off",
+    "jump", "jumping", "jump_start", "jumpstart", "feet_off_ground",
+    "feet_off", "off_ground", "offground", "leaving_ground",
+    "leaves_ground", "leap", "leaping", "launch", "launching", "apex",
+    "springing", "jumping_off", "bounce", "bouncing",
+    "공중", "도약", "점프", "뛰어오름", "뛰어오르", "이륙",
+    "발이_땅에서_뜸", "발이_땅에서_떨어",
+)
+STITCH_STABLE_STATES = (
+    "grounded", "feet_on_ground", "foot_on_ground", "feet_on_floor",
+    "planted", "feet_planted", "on_ground", "stable", "anchored",
+    "contact_ground", "땅에_붙", "발이_땅", "안정",
+)
+_PREVIZ_PROXY_KEYS = ("previz_proxies", "previz_proxy", "previs_proxies",
+                      "proxy_objects")
+PREVIZ_PROXY_KEYS = _PREVIZ_PROXY_KEYS
+_PREVIZ_ENTRY_KEYS = (
+    "name", "label", "element", "type", "kind", "effect", "fluid",
+    "particle", "source", "item", "what", "description", "proxy", "shape",
+    "geometry", "primitive", "representation", "replacement", "as",
+    "drawn_as", "visual", "enabled", "removed", "include", "included",
+    "present", "active",
+)
+_PREVIZ_FLUID_RE = re.compile(
+    r"\b(?:water|droplets?|drops?|splash(?:es)?|spray(?:s|ed)?|mist|foam|"
+    r"rain|blood(?:y)?|liquid|fluid|fire|flames?|blaze|embers?|sparks?|"
+    r"smoke|fog|haze|steam|vapou?r|dust|sand|snow(?:fall)?|particles?|"
+    r"bubbles?)\b|"
+    r"물방울|물보라|물줄기|물기둥|물결|수류|액체|유체|불꽃|화염|불길|불티|"
+    r"연기|연무|안개|증기|스팀|먼지|모래|눈보라|파티클|입자|스파크|혈액|"
+    r"혈흔|피투성이|핏빛|"
+    r"(?:^|[^가-힣])(?:물|불|피|눈|비)(?:$|[^가-힣])",
+    re.IGNORECASE)
+_PREVIZ_SIMPLE_SHAPE_RE = re.compile(
+    r"\b(?:white\s+balls?|balls?|spheres?|orbs?|circles?|dots?|cubes?|"
+    r"boxes?|blocks?|cones?|cylinders?|capsules?|discs?|disks?|polygons?|"
+    r"primitives?|simple\s+shapes?|simple\s+geometry|placeholders?|"
+    r"proxy|proxies)\b|"
+    r"흰\s*공|공\s*모양|공으로|구\s*모양|구체|도형|원형|사각형|큐브|박스|"
+    r"실린더|캡슐|프록시|대체물",
+    re.IGNORECASE)
+_PREVIZ_REMOVED_RE = re.compile(
+    r"\b(?:removed?|excluded|omit(?:ted)?|not\s+included|none)\b|제거|뺌|빼",
+    re.IGNORECASE)
+
+
+def _stitch_norm(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else ""
+    if value is None:
+        return ""
+    s = str(value).strip().lower()
+    s = re.sub(r"[^0-9a-z가-힣]+", "_", s)
+    return s.strip("_")
+
+
+def _stitch_collect(card: dict) -> dict:
+    """Collect seam mode / frame-state evidence from the opt-in fields."""
+    modes: list[tuple[str, str]] = []
+    states: list[tuple[str, str]] = []
+    declared = False
+    for key in STITCH_FRAME_BLOCK_KEYS:
+        if key not in card or card.get(key) is None:
+            continue
+        declared = True
+        val = card.get(key)
+        if isinstance(val, bool):
+            if val:
+                if key == "motion_cut":
+                    modes.append((key, "mid_action_cut"))
+                else:
+                    states.append((key, key))
+            continue
+        if isinstance(val, str):
+            if val.strip():
+                modes.append((key, val))
+                states.append((key, val))
+            continue
+        if isinstance(val, dict):
+            for mk in ("mode", "type", "kind", "cut_mode", "seam_mode",
+                       "stitch_mode", "cut_type", "transition"):
+                mv = val.get(mk)
+                if isinstance(mv, str) and mv.strip():
+                    modes.append((f"{key}.{mk}", mv))
+            for sk in ("state", "frame_state", "motion_state", "pose",
+                       "pose_state", "status", "phase", "frame"):
+                sv = val.get(sk)
+                if isinstance(sv, str) and sv.strip():
+                    states.append((f"{key}.{sk}", sv))
+            for flag in ("airborne", "takeoff", "jump_start",
+                         "feet_off_ground", "mid_air", "off_ground"):
+                if _truthy(val.get(flag)):
+                    states.append((f"{key}.{flag}", flag))
+            for flag in ("match_on_motion", "mid_action_cut", "on_motion",
+                         "match_motion"):
+                if _truthy(val.get(flag)):
+                    modes.append((f"{key}.{flag}", flag))
+    for key in STITCH_FRAME_STATE_KEYS:
+        sv = _nonempty_str(card.get(key))
+        if sv is not None:
+            declared = True
+            states.append((key, sv))
+    for key in STITCH_FRAME_MODE_KEYS:
+        sv = _nonempty_str(card.get(key))
+        if sv is not None:
+            declared = True
+            modes.append((key, sv))
+    for flag in ("match_on_motion", "mid_action_cut", "match_motion"):
+        if flag in card and _truthy(card.get(flag)):
+            declared = True
+            modes.append((flag, flag))
+    for flag in ("airborne", "takeoff", "jump_start", "feet_off_ground",
+                 "mid_air", "off_ground"):
+        if flag in card and _truthy(card.get(flag)):
+            declared = True
+            states.append((flag, flag))
+    return {"declared": declared, "modes": modes, "states": states}
+
+
+def _stitch_mid_action(modes) -> tuple[bool, str | None, str | None]:
+    for field, raw in modes:
+        t = _stitch_norm(raw)
+        if not t:
+            continue
+        for term in STITCH_MID_ACTION_MODES:
+            if term in t:
+                return True, field, raw
+    return False, None, None
+
+
+def _stitch_unstable_hit(states) -> dict | None:
+    for field, raw in states:
+        t = _stitch_norm(raw)
+        if not t:
+            continue
+        tokens = [w for w in t.split("_") if w]
+        # explicit negation ("not_airborne", "no_jump") or a grounded state
+        if any(w in ("not", "no", "without") for w in tokens):
+            continue
+        if any(s in t for s in STITCH_STABLE_STATES):
+            continue
+        # compound / Korean terms first, then single English tokens
+        for kw in STITCH_UNSTABLE_STATES:
+            if "_" in kw or any(ord(ch) > 127 for ch in kw):
+                if kw in t:
+                    return {"field": field, "value": raw, "matched": kw}
+        for kw in STITCH_UNSTABLE_STATES:
+            if "_" not in kw and not any(ord(ch) > 127 for ch in kw) \
+                    and kw in tokens:
+                return {"field": field, "value": raw, "matched": kw}
+    return None
+
+
+def _check_stitch_frame_stability(card: dict, opts: dict):
+    """Opt-in mid-action stitch-frame stability (3편 실전 메모, [가설/힌트])."""
+    ev = _stitch_collect(card)
+    if not ev["declared"]:
+        return None  # skipped: no stitch / motion_cut declaration
+    mid, mode_field, mode_val = _stitch_mid_action(ev["modes"])
+    if not mid:
+        return []  # declared seam but not mid-action (or not a seam mode)
+    hit = _stitch_unstable_hit(ev["states"])
+    if hit is None:
+        return []
+    return [{
+        "rule": "clip_stitch_frame_airborne",
+        "detail": (
+            f"mid-action seam ({mode_field} '{mode_val}') is stitched on an "
+            f"unstable frame ({hit['field']} '{hit['value']}' — matched "
+            f"'{hit['matched']}'): 발이 땅에 붙은 0.25초 앞 칸 등 안정된 "
+            "진행 프레임으로 이동 권장 — a stitch on the instant the "
+            "character springs off / is airborne can read as jumping up and "
+            "landing again [가설/힌트] 2026-12-29 3편 실전 메모"),
+        "seam_mode": mode_val,
+        "seam_mode_field": mode_field,
+        "frame_state": hit["value"],
+        "frame_state_field": hit["field"],
+        "matched_state": hit["matched"],
+        "recommended_shift_s": STITCH_FRAME_SUGGESTED_OFFSET_S,
+    }]
+
+
+def _previz_collect(card: dict) -> tuple[bool, list[tuple[str, object]]]:
+    found: list[tuple[str, object]] = []
+    for key in _PREVIZ_PROXY_KEYS:
+        if key in card and card.get(key) is not None:
+            found.append((key, card.get(key)))
+    for holder_key in ("previz", "blocking"):
+        holder = card.get(holder_key)
+        if isinstance(holder, dict):
+            for key in ("previz_proxies", "proxies", "proxy_objects"):
+                if key in holder and holder.get(key) is not None:
+                    found.append((f"{holder_key}.{key}", holder.get(key)))
+    return bool(found), found
+
+
+def _previz_entries(raw) -> list[dict]:
+    entries: list[dict] = []
+    if isinstance(raw, str):
+        if raw.strip():
+            entries.append({"name": raw.strip()})
+        return entries
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            if isinstance(item, dict):
+                entries.append(item)
+            elif isinstance(item, str) and item.strip():
+                entries.append({"name": item.strip()})
+        return entries
+    if isinstance(raw, dict):
+        if any(k in raw for k in _PREVIZ_ENTRY_KEYS):
+            entries.append(raw)
+        else:
+            for k, v in raw.items():
+                if not (isinstance(k, str) and k.strip()):
+                    continue
+                if isinstance(v, str):
+                    entries.append({"name": k.strip(), "proxy": v.strip()})
+                elif isinstance(v, dict):
+                    entry = dict(v)
+                    entry.setdefault("name", k.strip())
+                    entries.append(entry)
+                elif v is True:
+                    entries.append({"name": k.strip()})
+    return entries
+
+
+def _previz_entry_texts(entry: dict) -> tuple[list[str], list[str]]:
+    """(all texts, proxy/shape descriptions) of one proxy entry."""
+    texts: list[str] = []
+    shape_texts: list[str] = []
+    shape_keys = ("proxy", "shape", "geometry", "primitive",
+                  "representation", "replacement", "as", "drawn_as",
+                  "visual")
+    for key, val in entry.items():
+        if isinstance(val, str) and val.strip():
+            texts.append(val.strip())
+            if str(key).lower() in shape_keys:
+                shape_texts.append(val.strip())
+    if not texts:
+        texts = _flatten_strings(entry)
+    return texts, shape_texts
+
+
+def _previz_entry_removed(entry: dict, texts: list[str]) -> bool:
+    for key in ("removed", "excluded", "omit", "omitted"):
+        if _truthy(entry.get(key)):
+            return True
+    for key in ("enabled", "include", "included", "present", "active"):
+        if key in entry and entry.get(key) is False:
+            return True
+    for key in ("proxy", "shape", "representation", "replacement"):
+        v = _nonempty_str(entry.get(key))
+        if v and _stitch_norm(v) in ("none", "removed", "off", "omitted",
+                                     "no_proxy", "제거", "없음", "빼기"):
+            return True
+    joined = " | ".join(texts)
+    return bool(_PREVIZ_REMOVED_RE.search(joined))
+
+
+def _check_previz_proxies(card: dict, opts: dict):
+    """Opt-in previz / doll blocking fluid-proxy warning (3편 메모, [가설/힌트])."""
+    declared, sources = _previz_collect(card)
+    if not declared:
+        return None  # skipped: no previz proxy declaration
+    candidates: list[dict] = []
+    for source, raw in sources:
+        for entry in _previz_entries(raw):
+            texts, shape_texts = _previz_entry_texts(entry)
+            if not texts:
+                continue
+            if _previz_entry_removed(entry, texts):
+                continue
+            joined = " | ".join(texts)
+            m = _PREVIZ_FLUID_RE.search(joined)
+            if not m:
+                continue
+            shape_join = " | ".join(shape_texts)
+            shape_m = _PREVIZ_SIMPLE_SHAPE_RE.search(shape_join or joined)
+            proxy_val = entry.get("proxy")
+            proxy_desc = (shape_texts[0] if shape_texts else
+                          (proxy_val if isinstance(proxy_val, str) else None))
+            label = None
+            for key in ("name", "label", "element", "type", "kind", "effect",
+                        "fluid", "particle", "item", "what"):
+                if isinstance(entry.get(key), str) and entry[key].strip():
+                    label = entry[key].strip()
+                    break
+            label = label or joined[:80]
+            candidates.append({
+                "rule": "clip_previz_fluid_shape_proxy",
+                "detail": (
+                    f"previz/doll proxy declares fluid/particle "
+                    f"'{m.group(0).strip()}' ({label})"
+                    + (f" as simple-shape proxy '{proxy_desc}'"
+                       if proxy_desc else " as a proxy")
+                    + f" [{source}]: 단순 도형 프록시를 참조 영상에 넣으면 "
+                    "'실제 물보라'를 글로 써도 구슬/도형으로 렌더될 수 있음 "
+                    "— 유체·입자는 프리비즈에서 제거 권장 "
+                    "[가설/힌트] 2026-12-29 3편 실전 메모"),
+                "source_field": source,
+                "declared_fluid": m.group(0).strip(),
+                "proxy_label": label,
+                "proxy_shape": proxy_desc,
+                "simple_shape_proxy": bool(shape_m),
+            })
+    return candidates
+
+
 def _language_label(value: str) -> str:
     raw = value.strip()
     key = raw.lower().replace("_", "-")
@@ -4963,6 +5356,12 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_motion_breakdown(card, text_keys, opts), "motion_breakdown")
     emit(_check_take_review(card, opts), "take_review")
     emit(_check_language_declaration(card, opts), "language_declaration")
+    # --- 2026-12-29 opt-in warnings from the 3rd film postmortem
+    #     ([가설/힌트] — 3편 실전 메모 기반, A/B 대조군 없음): mid-action
+    #     stitch frame stability + previz fluid proxy — each stays
+    #     "skipped" (None) when the card does not declare the block ---
+    emit(_check_stitch_frame_stability(card, opts), "stitch_frame_stability")
+    emit(_check_previz_proxies(card, opts), "previz_proxies")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")

@@ -374,6 +374,17 @@ def clip_gate_check(card: dict | list | str | None = None,
     language_declaration (non-empty string error; sub_lang set to a real
     language without allow_text_in_frame: true -> subtitle text risk error;
     compile_language_clause() builds the closing clause).
+    Opt-in warnings from the 3rd film postmortem (2026-12-29, [가설/힌트] —
+    실전 메모 기반, A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님;
+    warning only, 'skipped' when not declared): stitch_frame_stability — a
+    mid-action seam (motion_cut / match_on_motion / mid_action_cut via
+    motion_cut, stitch_frame, seam, match_on_motion) on an airborne /
+    takeoff / jump_start / feet_off_ground frame -> clip_stitch_frame_airborne
+    warning (발이 땅에 붙은 0.25초 앞 칸 등 안정된 진행 프레임으로 이동
+    권장); previz_proxies — a previz/doll proxy declaring a fluid/particle
+    (water droplets, fire, smoke ...) -> clip_previz_fluid_shape_proxy
+    warning (단순 도형 프록시를 참조 영상에 넣으면 '실제 물보라'를 글로 써도
+    구슬/도형으로 렌더될 수 있음 — 유체·입자는 프리비즈에서 제거 권장).
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)
