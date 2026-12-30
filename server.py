@@ -410,6 +410,33 @@ def clip_gate_check(card: dict | list | str | None = None,
     diagnose_frame_drift(shape_mismatch, position_mismatch,
     repeated_action) -> reference_sheet | previous_cut_last_frame |
     trim_edit_point.
+    Opt-in DeepDive 9원칙 rules (2026-12-31, warning only, 'skipped' unless
+    declared): end_frame_guard — end_frame / has_end_frame: true /
+    end_frame_spec -> clip_end_frame_checklist_missing /
+    clip_end_frame_spec_incomplete (is_exact_end_moment ·
+    reachable_in_duration · result_state_not_pose ·
+    same_headcount_and_positions; previous-last-frame -> next START frame
+    chaining does not trigger); camera_facing_gaze_guard —
+    enforce_non_camera_gaze: true -> clip_camera_facing_gaze (가슴을 렌즈 ·
+    카메라를 향해 · facing the camera · looking directly at camera) unless
+    allow_fourth_wall: true; single_color_light_bleed_guard —
+    enforce_light_falloff: true -> clip_single_color_light_bleed (붉은 조명 ·
+    파란 빛 · red lighting · neon blue light missing falloff / surface base
+    colors; natural sky/sea gradients exempt);
+    handoff_and_obstacle_side_guard — handoff_action /
+    obstacle_side_required / two_hand_action ->
+    clip_handoff_recipient_hand_missing / clip_obstacle_side_missing /
+    clip_two_hand_roles_missing; multishot_min_duration_and_carryover —
+    multishot_cuts / carryover_states -> clip_multishot_cut_too_short /
+    clip_carryover_state_missing (gen_duration_s enforced, short
+    edit_duration_s -> "trim in post" note). rule_conflict_resolution —
+    clip_conflict_first_frame_mode (reference-sheet first frame +
+    frame_chain / start_frame_is_previous_last -> keep previous_last_frame
+    as frame 1, move the reference sheet to an @ImageN design-reference
+    slot, or disable chaining); natural gradients exempt; mucha_closed_loop_
+    gaze / is_symbolic_loop auto-allow fourth-wall gaze; shot_size ECU /
+    SILHOUETTE relaxes the identity marker floor to 1, INSERT / DETAIL to 0.
+    Info-only resolutions appear in notes[].
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)

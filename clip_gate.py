@@ -271,6 +271,70 @@ and returns a structured ``clip-gate/1`` verdict:
    (combined flags keep every needed step in priority order).
    [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 — 생성기 강제 아님,
    opt-in 카드에만 돈다.
+34. ``end_frame_guard`` — opt-in when an end frame is declared on the card
+   (``end_frame`` / ``has_end_frame: true`` / ``end_frame_spec``; options
+   ``end_frame_guard``).  Default is end frame OFF; chaining the previous
+   clip's last frame to the next clip's START frame (``start_frame_ref`` /
+   ``prev_end_frame_ref`` / ``start_frame_is_previous_last``) is allowed and
+   does NOT trigger this guard.  A bare ``has_end_frame: true`` / ``end_frame``
+   without the 4-condition checklist -> ``clip_end_frame_checklist_missing``;
+   an ``end_frame_spec`` dict missing any of ``is_exact_end_moment`` ·
+   ``reachable_in_duration`` · ``result_state_not_pose`` ·
+   ``same_headcount_and_positions`` -> ``clip_end_frame_spec_incomplete``
+   (both warning, ``rewrite_hint`` = ``END_FRAME_CHECKLIST_HINT``).
+   [원문] @DeepDive_KR 9원칙 ① (2026-12-31) 기반 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
+35. ``camera_facing_gaze_guard`` — opt-in when the card/options declare
+   ``enforce_non_camera_gaze`` / ``camera_facing_gaze_guard``.  Korean or
+   English prompt wording that turns the actor's chest/face/eyes toward the
+   lens (``가슴을 렌즈`` · ``카메라를 향해`` · ``chest toward camera`` ·
+   ``facing the camera`` · ``looking directly at camera`` …; negated forms
+   ignored) -> ``clip_camera_facing_gaze`` (warning).  Explicit
+   ``allow_fourth_wall: true`` or a declared symbolic loop
+   (``mucha_closed_loop_gaze`` / ``is_symbolic_loop: true``) auto-allows
+   fourth-wall gaze (conflict resolution #3); no new MCP tool.
+   [원문] @DeepDive_KR 9원칙 ④ (2026-12-31) 기반 — opt-in 카드에만 돈다.
+36. ``single_color_light_bleed_guard`` — opt-in when the card/options declare
+   ``enforce_light_falloff`` / ``single_color_light_bleed_guard``.  A bare
+   colored artificial/local light phrase (``붉은 조명`` · ``파란 빛`` ·
+   ``red lighting`` · ``neon blue light``) that lacks the local falloff /
+   radius constraint (``1m`` · ``이내`` · ``within 1m`` · ``localized`` ·
+   ``falloff`` · ``around the lamp``) or the explicit surface base colors
+   (``회색`` · ``흰색`` · ``gray concrete`` · ``neutral``) ->
+   ``clip_single_color_light_bleed`` (warning).  Natural atmospheric
+   gradients (하늘 · 바다 · 그라데이션 · sky · sea · ocean · gradient) are
+   exempt even when ``sky_cloud_sea_gradient`` is declared (conflict
+   resolution #2).  [원문] @DeepDive_KR 9원칙 ⑤ (2026-12-31) 기반.
+37. ``handoff_and_obstacle_side_guard`` — opt-in when the card/options
+   declare ``handoff_action`` / ``obstacle_side_required`` /
+   ``two_hand_action`` (or structured ``handoff_recipient_hand`` /
+   ``obstacle_side``).  A handoff scene without which hand the receiver
+   uses -> ``clip_handoff_recipient_hand_missing``; a rigid obstacle
+   (난간 · 기둥 · railing · pillar) without which side the person is on ->
+   ``clip_obstacle_side_missing``; a two-handed task without both hands'
+   roles -> ``clip_two_hand_roles_missing`` (all warning).
+   [원문] @DeepDive_KR 9원칙 ⑧·⑨ (2026-12-31) 기반.
+38. ``multishot_min_duration_and_carryover`` — opt-in when
+   ``multishot_cuts`` and/or ``carryover_states`` lists are declared.  A cut
+   whose generation duration is under 1.0 s -> ``clip_multishot_cut_too_short``;
+   a carryover state (broken window, injury, wet clothes, prop state …)
+   missing from the current shot prompt -> ``clip_carryover_state_missing``.
+   Separate ``gen_duration_s`` (enforced >= 1.0 s) and ``edit_duration_s``
+   (short 0.2–0.9 s allowed, info note ``"trim in post"`` in ``notes[]``) are
+   supported (conflict resolution #4).  [원문] @DeepDive_KR 9원칙 ②·⑦
+   (2026-12-31) 기반.
+39. ``rule_conflict_resolution`` — deterministic cross-rule conflict layer
+   (no new MCP tool, optional ``notes[]`` in the verdict): (1) a reference
+   sheet first frame plus frame chaining / start-from-previous-last ->
+   ``clip_conflict_first_frame_mode`` with a structured ``resolution``
+   (keep previous_last_frame as frame 1 and move the reference sheet to an
+   ``@ImageN`` design-reference slot, or disable chaining); (2) natural
+   atmospheric gradients exempt from the light-bleed guard; (3)
+   ``mucha_closed_loop_gaze`` / ``is_symbolic_loop`` / ``allow_fourth_wall``
+   auto-allow fourth-wall gaze; (4) ``gen_duration_s`` vs ``edit_duration_s``
+   split (trim in post note); (5) ``shot_size`` ECU/SILHOUETTE relaxes the
+   identity marker floor to 1 and INSERT/DETAIL to 0.  Stays ``skipped``
+   when no conflict pair is present.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -340,16 +404,32 @@ Input card keys (aliases accepted where noted)::
     #   repair_mode (bool), repair_contract ({keep, fix, pass_criterion} |
     #   [keep, fix, pass_criterion]), repair_keep / repair_fix /
     #   repair_pass_criterion
+    # 2026-12-31 opt-in DeepDive 9원칙 rules (5 checks) + conflict layer:
+    #   end_frame (path | dict), has_end_frame (bool | dict), end_frame_spec
+    #   ({is_exact_end_moment, reachable_in_duration, result_state_not_pose,
+    #   same_headcount_and_positions}); enforce_non_camera_gaze,
+    #   camera_facing_gaze_guard, allow_fourth_wall, is_symbolic_loop;
+    #   enforce_light_falloff, single_color_light_bleed_guard;
+    #   handoff_action, obstacle_side_required, two_hand_action,
+    #   handoff_recipient_hand, obstacle_side; multishot_cuts (list of
+    #   {cut_id, gen_duration_s, edit_duration_s, duration_s, prompt}),
+    #   carryover_states (list | str), shot_size / shot_scale
     # options: mid_transition_split, turnaround_separation,
     #          sky_cloud_sea_gradient, mucha_closed_loop_gaze, style_rules,
     #          reference_sheet_leak_guard, repair_3line_contract,
-    #          repair_mode, min_visible_markers
+    #          repair_mode, min_visible_markers, end_frame_guard,
+    #          camera_facing_gaze_guard, enforce_non_camera_gaze,
+    #          enforce_light_falloff, handoff_and_obstacle_side_guard,
+    #          multishot_min_duration_and_carryover
 
 Result (``clip-gate/1``)::
 
     {schema, tool, clip_id?, passed, counts:{errors,warnings,overrides},
      errors:[{rule,severity,detail,fix,...}], warnings:[...],
-     overrides:[{rule,clip_id,reason}], checks:{check:state}}
+     overrides:[{rule,clip_id,reason}], checks:{check:state},
+     notes?:[{kind,conflict,note,...}]   # info-only (conflict resolutions,
+                                          # "trim in post")
+
 
 ``passed`` is ``errors == 0``.  Warnings do not fail the gate unless a
 severity override / ``strict`` turns them into errors.  The lint is text and
@@ -378,6 +458,11 @@ __all__ = [
     "REFERENCE_SHEET_RULE_KEYS", "IDENTITY_MARKER_FLOOR_DEFAULT",
     "REPAIR_CONTRACT_FIELDS", "REPAIR_3LINE_HINT",
     "diagnose_frame_drift", "FRAME_DRIFT_ACTIONS",
+    "END_FRAME_CONDITIONS", "END_FRAME_CHECKLIST_HINT",
+    "CAMERA_FACING_GAZE_RULE_KEYS", "LIGHT_BLEED_RULE_KEYS",
+    "HANDOFF_OBSTACLE_RULE_KEYS", "MULTISHOT_MIN_DURATION_S",
+    "MULTISHOT_RULE_KEYS", "FIRST_FRAME_MODE_CONFLICT_RULE",
+    "SHOT_SCALE_MARKER_CAPS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -438,7 +523,14 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 #     (#39 うきよ reference-sheet leak guard + identity marker
                 #     floor; #28 PENGUINJA 3-line repair contract) ---
                 "reference_sheet_leak_guard", "identity_marker_floor",
-                "repair_3line_contract")
+                "repair_3line_contract",
+                # --- 2026-12-31 opt-in @DeepDive_KR 9원칙 5 rules + the
+                #     cross-rule conflict resolution layer ---
+                "end_frame_guard", "camera_facing_gaze_guard",
+                "single_color_light_bleed_guard",
+                "handoff_and_obstacle_side_guard",
+                "multishot_min_duration_and_carryover",
+                "rule_conflict_resolution")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -855,6 +947,74 @@ RULES: dict[str, tuple[str, str, str]] = {
         "문장으로 쓰세요(예: 두 윤곽 사이에 배경 틈이 보일 것) — "
         "rewrite_hint(REPAIR_3LINE_HINT) [원문] #28 PENGUINJA "
         "(2026-12-31 레퍼런스 요약)",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-31 — opt-in @DeepDive_KR 9원칙 5 rules + cross-rule conflict
+    # resolution layer.  Warning only, 'skipped' unless the card declares the
+    # opt-in fields.  [원문] @DeepDive_KR (2026-12-31) 기반 — 생성기 강제 아님.
+    # ------------------------------------------------------------------
+    "clip_end_frame_checklist_missing": (
+        "end_frame_guard", "warning",
+        "끝 프레임(has_end_frame/end_frame)을 쓰려면 end_frame_spec에 4조건 "
+        "— is_exact_end_moment · reachable_in_duration · "
+        "result_state_not_pose · same_headcount_and_positions — 을 모두 "
+        "선언하세요(기본은 끝 프레임 OFF, 앞 컷 마지막→다음 컷 시작 체이닝은 "
+        "OK) [원문] @DeepDive_KR 9원칙 ① (2026-12-31)",
+    ),
+    "clip_end_frame_spec_incomplete": (
+        "end_frame_guard", "warning",
+        "end_frame_spec의 4조건 중 빠진 항목을 채우세요 — 동작이 끝나는 바로 그 "
+        "순간인가·정한 시간 안에 갈 수 있는 거리인가·자세가 아니라 달라진 "
+        "결과인가·시작 그림과 사람 수·자리가 같은가 "
+        "[원문] @DeepDive_KR 9원칙 ① (2026-12-31)",
+    ),
+    "clip_camera_facing_gaze": (
+        "camera_facing_gaze_guard", "warning",
+        "가슴·얼굴·눈을 렌즈가 아니라 상대나 하는 일을 향하게 고치세요 — 얼굴이 "
+        "꼭 필요하면 배우 대신 카메라를 상대 어깨 너머로 이동(의도된 4의 벽이면 "
+        "allow_fourth_wall: true) [원문] @DeepDive_KR 9원칙 ④ (2026-12-31)",
+    ),
+    "clip_single_color_light_bleed": (
+        "single_color_light_bleed_guard", "warning",
+        "색 이름(붉은 조명·파란 빛·red lighting …)만 쓰지 말고 물건마다 원래 색을 "
+        "명시(회색 콘크리트·때 묻은 흰 천장)하고 불빛 색은 전등 1m 이내로 "
+        "제한(localized/within 1m/falloff)하세요 "
+        "[원문] @DeepDive_KR 9원칙 ⑤ (2026-12-31)",
+    ),
+    "clip_handoff_recipient_hand_missing": (
+        "handoff_and_obstacle_side_guard", "warning",
+        "건네는 물건은 누가 어느 손으로 받는지 명시하세요(handoff_recipient_hand "
+        "필드 또는 '오른손으로 받는다'/'takes it with her left hand') — 안 적으면 "
+        "봉투가 가슴에 붙음 [원문] @DeepDive_KR 9원칙 ⑧ (2026-12-31)",
+    ),
+    "clip_obstacle_side_missing": (
+        "handoff_and_obstacle_side_guard", "warning",
+        "난간·기둥 같은 단단한 물건은 사람이 어느 쪽에 있는지 명시하세요(앞/뒤/"
+        "안쪽/바깥쪽/왼쪽/오른쪽/behind/in front of, 또는 obstacle_side 필드) — "
+        "관통 방지 [원문] @DeepDive_KR 9원칙 ⑨ (2026-12-31)",
+    ),
+    "clip_two_hand_roles_missing": (
+        "handoff_and_obstacle_side_guard", "warning",
+        "양손 동작은 양손 각각의 역할을 명시하세요(한 손=고정, 다른 손=동작 / "
+        "left hand… right hand…) [원문] @DeepDive_KR 9원칙 ⑧ (2026-12-31)",
+    ),
+    "clip_multishot_cut_too_short": (
+        "multishot_min_duration_and_carryover", "warning",
+        "멀티샷 컷의 생성 길이(gen_duration_s/duration_s)는 컷당 1초 안팎으로 "
+        "적으세요 — 0.35초 같은 짧은 컷은 비슷한 컷들이 합쳐짐. 짧게 자르는 건 "
+        "편집(edit_duration_s)에서 [원문] @DeepDive_KR 9원칙 ② (2026-12-31)",
+    ),
+    "clip_carryover_state_missing": (
+        "multishot_min_duration_and_carryover", "warning",
+        "앞 컷에서 깨지고 다치고 젖고 바뀐 것(누적 상태)을 다음 컷마다 전부 다시 "
+        "기재하세요 [원문] @DeepDive_KR 9원칙 ⑦ (2026-12-31)",
+    ),
+    "clip_conflict_first_frame_mode": (
+        "rule_conflict_resolution", "warning",
+        "프레임1은 하나뿐입니다 — previous_last_frame을 프레임1로 두고 설정화는 "
+        "@ImageN 디자인 레퍼런스 슬롯으로 옮기거나(권장), 체이닝"
+        "(start_frame_is_previous_last/frame_chain)을 끄세요 "
+        "[규칙 충돌 해소] (2026-12-31)",
     ),
 }
 
@@ -5865,12 +6025,23 @@ def _check_identity_marker_floor(card: dict, text_keys, opts: dict):
     out: list[dict] = []
     for label, spec, markers, rigid, soft in specs:
         if markers:
-            min_visible = _as_int(
-                spec.get("min_visible_markers",
-                         card.get("min_visible_markers",
-                                  opts.get("min_visible_markers",
-                                           IDENTITY_MARKER_FLOOR_DEFAULT))),
-                IDENTITY_MARKER_FLOOR_DEFAULT)
+            # explicit min_visible_markers wins; otherwise the declared
+            # shot_size/shot_scale auto-relaxes the floor (conflict #5):
+            # INSERT/DETAIL -> 0, ECU/SILHOUETTE -> 1, CU/MCU/MS/WS -> 2.
+            explicit_min = None
+            for src in (spec, card, opts):
+                if isinstance(src, dict) and "min_visible_markers" in src:
+                    explicit_min = _as_int(src.get("min_visible_markers"),
+                                           IDENTITY_MARKER_FLOOR_DEFAULT)
+                    break
+            shot_scale, _scale_key = _shot_scale_value(card, opts)
+            shot_cap = _shot_scale_marker_cap(shot_scale)
+            if explicit_min is not None:
+                min_visible = explicit_min
+            elif shot_cap is not None:
+                min_visible = shot_cap
+            else:
+                min_visible = IDENTITY_MARKER_FLOOR_DEFAULT
             matched = [m for m in markers
                        if has_text and _marker_in_text(m, text)]
             if len(matched) < min_visible:
@@ -6177,6 +6348,849 @@ def diagnose_frame_drift(shape_mismatch: bool = False,
     }
 
 
+# ---------------------------------------------------------------------
+# 2026-12-31 — opt-in @DeepDive_KR 9원칙 deterministic rules + cross-rule
+# conflict resolution layer.  Warning only; 'skipped' unless declared;
+# prompt-text proxy only (does not judge rendered pixels).
+# [원문] @DeepDive_KR 「AI 영상 크레딧 절약 9원칙」 (2026-12-31)
+# ---------------------------------------------------------------------
+
+END_FRAME_CONDITIONS = ("is_exact_end_moment", "reachable_in_duration",
+                        "result_state_not_pose",
+                        "same_headcount_and_positions")
+END_FRAME_CHECKLIST_HINT = (
+    "End-frame 4-point checklist (use an end_frame only when all four hold): "
+    "1) is_exact_end_moment — the still is the exact instant the action ends; "
+    "2) reachable_in_duration — the distance is actually reachable within the "
+    "clip duration; 3) result_state_not_pose — draw the changed result "
+    "(broken glass, pressed pedal), not a held pose; "
+    "4) same_headcount_and_positions — same number of people and the same "
+    "standing positions as the start frame. Default is end frame OFF; "
+    "chaining the previous clip's last frame to the next clip's START frame "
+    "is allowed and is not an end frame."
+)
+END_FRAME_GUARD_FLAG_KEYS = ("end_frame_guard", "enforce_end_frame_guard")
+_END_FRAME_DECL_KEYS = ("end_frame_spec", "end_frame_specs", "has_end_frame",
+                        "end_frame")
+
+CAMERA_FACING_GAZE_RULE_KEYS = ("enforce_non_camera_gaze",
+                                "camera_facing_gaze_guard",
+                                "non_camera_gaze_guard")
+_FOURTH_WALL_KEYS = ("allow_fourth_wall", "allow_camera_facing",
+                     "is_symbolic_loop", "symbolic_loop")
+_GAZE_TO_LENS_RE = re.compile(
+    r"\b(?:chest|torso|face|eyes?|gaze|eyeline|head|body)\b[^.\n]{0,32}"
+    r"\b(?:toward|towards|to|into|at)\s+(?:the\s+)?(?:camera|lens)\b|"
+    r"\b(?:facing|faces?|turns?\s+(?:to|toward|towards)|turned\s+"
+    r"(?:to|toward|towards))\s+(?:the\s+)?(?:camera|lens)\b|"
+    r"\b(?:look(?:s|ing)?|gaz(?:e|es|ing)|glanc(?:e|es|ing)|"
+    r"star(?:e|es|ing))\s+(?:directly\s+|straight\s+)?(?:at|into)\s+"
+    r"(?:the\s+)?(?:camera|lens)\b|"
+    r"\b(?:look(?:s|ing)?|gaz(?:e|es|ing)|glanc(?:e|es|ing))\s+"
+    r"(?:directly\s+)?(?:at|into)\s+(?:the\s+)?(?:viewer|audience)\b|"
+    r"\b(?:camera|lens)[\s-]facing\b|"
+    r"\bbreak(?:s|ing)?\s+the\s+fourth\s+wall\b|"
+    r"(?:가슴|얼굴|눈|시선|몸|상체)(?:을|이|은|를)?\s*(?:카메라|렌즈)\s*"
+    r"(?:쪽으로|로|를|에|에게)?|"
+    r"(?:카메라|렌즈)\s*(?:를|로|쪽으로|에)?\s*향(?:해|한|하여|한다|하고|하는)|"
+    r"(?:카메라|렌즈)\s*(?:정면\s*)?(?:을\s*)?(?:똑바로\s*)?응시|"
+    r"카메라\s*정면|"
+    r"(?:카메라|렌즈)(?:를|로|쪽으로|에)\s*(?:돌아|돌려|돌린|바라)|"
+    r"4의\s*벽|제4의\s*벽",
+    re.IGNORECASE)
+_GAZE_NEG_RE = re.compile(
+    r"\b(?:not|never|no|without|avoid|avoids|avoiding|don'?t|doesn'?t|"
+    r"does\s+not|do\s+not|won'?t|will\s+not|instead\s+of|rather\s+than)\b|"
+    r"않|말|금지|대신|아니라|아니고|빼고|피하",
+    re.IGNORECASE)
+
+LIGHT_BLEED_RULE_KEYS = ("enforce_light_falloff",
+                         "single_color_light_bleed_guard",
+                         "light_bleed_guard", "enforce_light_bleed_guard")
+_COLOR_KO = (r"붉은|빨간|빨강|파란|푸른|파랑|초록|녹색|노란|노랑|보라|"
+             r"자줏빛|자주빛|분홍|핑크|주황|청록|하늘색")
+_COLOR_EN = (r"red|blue|green|yellow|amber|orange|purple|violet|pink|"
+             r"magenta|cyan|teal|crimson|scarlet|golden")
+_LIGHT_NOUN_KO = r"조명|전등|네온|램프|등불|빛"
+_LIGHT_NOUN_EN = r"lighting|lights?|lamps?|neon|glow"
+_COLOR_LIGHT_FWD_RE = re.compile(
+    rf"(?:{_COLOR_KO}|(?<![A-Za-z])(?:{_COLOR_EN})(?![A-Za-z]))"
+    rf"(?:\s+[A-Za-z가-힣]+){{0,2}}?\s*"
+    rf"(?:{_LIGHT_NOUN_KO}|(?<![A-Za-z])(?:{_LIGHT_NOUN_EN})(?![A-Za-z]))",
+    re.IGNORECASE)
+_COLOR_LIGHT_REV_RE = re.compile(
+    rf"(?:{_LIGHT_NOUN_KO}|(?<![A-Za-z])(?:{_LIGHT_NOUN_EN})(?![A-Za-z]))"
+    rf"\s*(?:은|는|이|가)?\s*"
+    rf"(?:is|are|was|were|turns?|becomes?|glows?)?\s*"
+    rf"(?:{_COLOR_KO}|(?<![A-Za-z])(?:{_COLOR_EN})(?![A-Za-z]))",
+    re.IGNORECASE)
+_NATURAL_ATMOSPHERE_RE = re.compile(
+    r"하늘|바다|노을|석양|일출|일몰|지평선|수평선|물결|파도|호수|강물|"
+    r"그라데이션|하늘빛|바다빛|수면|해수|"
+    r"\b(?:sky|skies|sea|ocean|horizon|sunset|sunrise|dawn|dusk|waves?|"
+    r"water|gradient|gradients|seascape|skyline|clouds?)\b",
+    re.IGNORECASE)
+_LIGHT_FALLOFF_RE = re.compile(
+    r"\b(?:within|inside|in)\s+(?:a\s+|the\s+)?\d+(?:\.\d+)?\s*"
+    r"(?:m|meters?|metres?|ft|feet)\b|"
+    r"\b\d+(?:\.\d+)?\s*(?:m|meters?|metres?)\b|"
+    r"\b(?:radius|falloff|fall-off|fall\s+off|local(?:ized|ised)?|"
+    r"around\s+the\s+(?:lamp|light|bulb|fixture|source)|"
+    r"near\s+the\s+(?:lamp|light|bulb|fixture|source)|"
+    r"spill(?:s|ing)?\s+only|only\s+within)\b|"
+    r"1\s*m|1\s*미터|이내|반경|근처|주변(?:만|에만|으로|에서만)|안에서만",
+    re.IGNORECASE)
+_SURFACE_BASE_COLOR_RE = re.compile(
+    r"회색|흰색|하얀색|회색빛|베이지|갈색|검정|검은색|원래\s*색|본래\s*색|"
+    r"고유\s*색|때\s*묻은\s*흰|흰\s*천장|하얀\s*천장|회색\s*콘크리트|"
+    r"콘크리트\s*본래|"
+    r"\b(?:gray|grey|white|off-white|beige|brown|tan|neutral|slate|"
+    r"ivory|charcoal|black|silver)\b",
+    re.IGNORECASE)
+
+HANDOFF_OBSTACLE_RULE_KEYS = ("handoff_and_obstacle_side_guard",
+                              "handoff_action", "obstacle_side_required",
+                              "two_hand_action")
+_HANDOFF_RECIPIENT_HAND_KEYS = ("handoff_recipient_hand", "receiver_hand",
+                                "handoff_receiver_hand", "recipient_hand")
+_OBSTACLE_SIDE_KEYS = ("obstacle_side", "obstacle_person_side")
+_HANDOFF_CUE_RE = re.compile(
+    r"건네|건넨|건네받|내밀|수령|받는다|받아\s*든|hand(?:s|ed|ing)?\s+over|"
+    r"\bhandover\b|\bhands?\b[^.\n]{0,24}\b(?:to|toward|over to)\b|"
+    r"\b(?:gives?|passes?|offers?|extends?|holds?\s+out|takes?|accepts?)\b",
+    re.IGNORECASE)
+_RECEIVER_HAND_RE = re.compile(
+    r"\b(?:(?:his|her|their|the|receiver'?s?)\s+)?(?:right|left)\s+hand\b"
+    r"[^.\n]{0,32}\b(?:receiv|takes?|grabs?|accepts?|holds?\s+out|"
+    r"reaches?)\w*|\b(?:receiv|takes?|grabs?|accepts?)\w*\b[^.\n]{0,32}"
+    r"\b(?:right|left)\s+hand\b|"
+    r"\b(?:with|in)\s+(?:his|her|their)\s+(?:right|left)\s+hand\b|"
+    r"(?:오른손|왼손)(?:으로|을|이|에)?[^.\n]{0,12}(?:받|잡|쥐|들|내밀|뻗)|"
+    r"받는\s*손|수령\s*손|(?:오른손|왼손)\s*손으로\s*받|건네받",
+    re.IGNORECASE)
+_OBSTACLE_RE = re.compile(
+    r"난간|기둥|\brailing\b|\bbanister\b|\bpillar\b|\bcolumn\b|"
+    r"\bhandrail\b|\bpost\b", re.IGNORECASE)
+_OBSTACLE_SIDE_RE = re.compile(
+    r"앞|뒤|안쪽|바깥쪽|왼쪽|오른쪽|옆|너머|이쪽|저쪽|"
+    r"\bleft\b|\bright\b|\bbehind\b|\bin\s+front\s+of\b|\binside\b|"
+    r"\boutside\b|\bbeside\b|\bnext\s+to\b|"
+    r"\bon\s+the\s+(?:inner|outer|near|far|left|right)\s+side\b|"
+    r"\b(?:near|far)\s+side\b", re.IGNORECASE)
+_TWO_HAND_ROLES_RE = re.compile(
+    r"\bleft\s+hand\b[^.\n]{0,50}\bright\s+hand\b|"
+    r"\bright\s+hand\b[^.\n]{0,50}\bleft\s+hand\b|"
+    r"\bone\s+hand\b[^.\n]{0,50}\b(?:the\s+)?other\s+hand\b|"
+    r"\b(?:both|two)\s+hands?\b[^.\n]{0,30}\b(?:each|separate|respectively)\b|"
+    r"(?:왼손|오른손)[^.\n]{0,40}(?:오른손|왼손)|"
+    r"한\s*손[^.\n]{0,40}(?:다른|나머지)\s*손|"
+    r"(?:양손|두\s*손)(?:으로|을|이)?\s*(?:각각|따로|나눠)",
+    re.IGNORECASE)
+_TWO_HAND_CUE_RE = re.compile(
+    r"양손|두\s*손|\bboth\s+hands?\b|\btwo\s+hands?\b|"
+    r"(?:왼손|오른손)[^.\n]{0,40}(?:오른손|왼손)|"
+    r"\bleft\s+hand\b[^.\n]{0,50}\bright\s+hand\b|"
+    r"\bright\s+hand\b[^.\n]{0,50}\bleft\s+hand\b",
+    re.IGNORECASE)
+
+MULTISHOT_MIN_DURATION_S = 1.0
+MULTISHOT_RULE_KEYS = ("multishot_min_duration_and_carryover",
+                       "multishot_cuts", "multishot_shots",
+                       "carryover_states", "carryover_state")
+_MULTISHOT_CUT_KEYS = ("multishot_cuts", "multishot_shots")
+_CARRYOVER_KEYS = ("carryover_states", "carryover_state")
+_GEN_DURATION_KEYS = ("gen_duration_s", "generation_duration_s",
+                      "gen_duration", "gen_s")
+_EDIT_DURATION_KEYS = ("edit_duration_s", "final_duration_s",
+                       "edit_duration", "edit_s")
+_GENERIC_DURATION_KEYS = ("duration_s", "duration", "length_s", "seconds",
+                         "dur")
+_CARRYOVER_STOP = frozenset((
+    "the", "a", "an", "of", "on", "in", "with", "is", "are", "was",
+    "were", "to", "and", "or", "from", "at", "by", "for", "has",
+    "have", "still", "that", "this", "her", "his", "their",
+))
+
+FIRST_FRAME_MODE_CONFLICT_RULE = "clip_conflict_first_frame_mode"
+_FIRST_FRAME_SHEET_KEYS = ("first_frame_is_reference_sheet",
+                           "first_frame_reference_sheet",
+                           "reference_sheet_first_frame")
+_FRAME_CHAIN_CONFLICT_KEYS = ("frame_chain", "frame_chaining",
+                              "start_frame_is_previous_last",
+                              "start_frame_from_previous_last",
+                              "start_frame_from_prev_last",
+                              "chain_from_previous_last")
+SHOT_SCALE_MARKER_CAPS = {"insert": 0, "detail": 0, "ecu": 1,
+                           "silhouette": 1}
+
+
+def _opt_in_source(card: dict, opts: dict, keys):
+    """(requested, source) — did the card/options switch this rule on?"""
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in keys:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return True, f"{holder_name}.{key}"
+    return False, None
+
+
+def _field_present(card: dict, opts: dict, keys):
+    """(present, source, value) for a structured non-empty field."""
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in keys:
+            val = holder.get(key)
+            if val is None or val is False:
+                continue
+            if isinstance(val, str):
+                s = val.strip()
+                if s and s.lower() not in _STYLE_RULE_OFF_VALUES:
+                    return True, f"{holder_name}.{key}", val
+            elif isinstance(val, (list, tuple, dict)):
+                if val:
+                    return True, f"{holder_name}.{key}", val
+            else:
+                return True, f"{holder_name}.{key}", val
+    return False, None, None
+
+
+def _condition_ok(value) -> bool:
+    """Truthy checklist condition (bool / non-empty string / dict)."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        s = value.strip().lower()
+        return bool(s) and s not in _STYLE_RULE_OFF_VALUES
+    if isinstance(value, dict):
+        for k in ("ok", "met", "passed", "pass", "satisfied", "value",
+                  "enabled"):
+            if k in value:
+                return _condition_ok(value[k])
+        return bool(value)
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, (list, tuple)):
+        return bool(value)
+    return bool(value)
+
+
+def _end_frame_spec_info(card: dict, opts: dict):
+    """(spec_dict | None, declared, source) for end_frame / has_end_frame /
+    end_frame_spec.  start_frame_ref / prev_end_frame_ref (chaining the
+    previous clip's last frame to the next clip's START) never count."""
+    declared = False
+    source = None
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _END_FRAME_DECL_KEYS + END_FRAME_GUARD_FLAG_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            if isinstance(val, dict) and val and any(
+                    c in val for c in END_FRAME_CONDITIONS):
+                return val, True, f"{holder_name}.{key}"
+            if key in _END_FRAME_DECL_KEYS and _style_rule_value_on(val):
+                declared = True
+                source = source or f"{holder_name}.{key}"
+    return None, declared, source
+
+
+def _check_end_frame_guard(card: dict, opts: dict):
+    """Opt-in end-frame 4-condition guard (2026-12-31 [원문] @DeepDive_KR ①)."""
+    spec, declared, source = _end_frame_spec_info(card, opts)
+    requested, _req_source = _opt_in_source(card, opts,
+                                            END_FRAME_GUARD_FLAG_KEYS)
+    if not declared and not requested:
+        return None  # skipped: no end frame declared (start-frame chaining is OK)
+    if spec is None:
+        if not declared:
+            return []  # opted in, but the card uses no end frame -> pass
+        return [{
+            "rule": "clip_end_frame_checklist_missing",
+            "detail": (
+                f"끝 프레임({source})을 선언했지만 4조건 체크리스트가 없음 — "
+                "기본은 끝 프레임 OFF이고, 넣으려면 end_frame_spec에 "
+                "is_exact_end_moment · reachable_in_duration · "
+                "result_state_not_pose · same_headcount_and_positions를 모두 "
+                "선언해야 합니다 [원문] @DeepDive_KR 9원칙 ① (2026-12-31)"),
+            "end_frame_source": source,
+            "missing_conditions": list(END_FRAME_CONDITIONS),
+            "rewrite_hint": END_FRAME_CHECKLIST_HINT,
+        }]
+    missing = [c for c in END_FRAME_CONDITIONS
+               if not _condition_ok(spec.get(c))]
+    if missing:
+        return [{
+            "rule": "clip_end_frame_spec_incomplete",
+            "detail": (
+                f"end_frame_spec({source})의 4조건 중 빠짐/거짓: "
+                f"{', '.join(missing)} — 4조건을 모두 참으로 선언하세요 "
+                "[원문] @DeepDive_KR 9원칙 ① (2026-12-31)"),
+            "end_frame_source": source,
+            "missing_conditions": missing,
+            "declared_conditions": list(END_FRAME_CONDITIONS),
+            "rewrite_hint": END_FRAME_CHECKLIST_HINT,
+        }]
+    return []
+
+
+def _check_camera_facing_gaze_guard(card: dict, text_keys, opts: dict):
+    """Opt-in non-camera gaze guard (2026-12-31 [원문] @DeepDive_KR ④)."""
+    requested, source = _opt_in_source(card, opts,
+                                       CAMERA_FACING_GAZE_RULE_KEYS)
+    if not requested:
+        return None  # skipped: not opted in
+    text = _style_rule_text(card, text_keys,
+                            ("gaze_note", "eyeline_note", "gaze"))
+    if not text.strip():
+        return []
+    # conflict breakthrough #3: closed-loop / symbolic composition or an
+    # explicit allow_fourth_wall auto-allows fourth-wall gaze.
+    mucha_on, _mucha_src = _style_rule_requested(card, opts, "mucha")
+    allowed = bool(mucha_on)
+    for holder in (card, opts):
+        if not isinstance(holder, dict):
+            continue
+        for key in _FOURTH_WALL_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                allowed = True
+    matches: list[str] = []
+    for clause in re.split(r"[.!?;\n]+", text):
+        clause = clause.strip()
+        if not clause:
+            continue
+        for m in _GAZE_TO_LENS_RE.finditer(clause):
+            before = clause[max(0, m.start() - 36):m.start()]
+            after = clause[m.end():m.end() + 16]
+            if _GAZE_NEG_RE.search(before) or _GAZE_NEG_RE.search(after):
+                continue
+            matches.append(m.group(0).strip()[:80])
+    matches = list(dict.fromkeys(matches))
+    if not matches or allowed:
+        return []
+    return [{
+        "rule": "clip_camera_facing_gaze",
+        "detail": (
+            f"배우의 가슴·얼굴·눈이 렌즈를 향하는 지시({'; '.join(matches[:3])}) "
+            "— 상대나 하는 일을 향하게 고치세요. 얼굴이 꼭 필요하면 배우 대신 "
+            "카메라를 상대 어깨 너머로 이동(의도한 4의 벽이면 "
+            "allow_fourth_wall: true / is_symbolic_loop: true) "
+            "[원문] @DeepDive_KR 9원칙 ④ (2026-12-31)"),
+        "gaze_source": source,
+        "matches": matches,
+        "allow_flag": "allow_fourth_wall",
+    }]
+
+
+def _check_single_color_light_bleed_guard(card: dict, text_keys, opts: dict):
+    """Opt-in colored-light falloff / base-color guard
+    (2026-12-31 [원문] @DeepDive_KR ⑤)."""
+    requested, source = _opt_in_source(card, opts, LIGHT_BLEED_RULE_KEYS)
+    if not requested:
+        return None  # skipped: not opted in
+    text = _style_rule_text(card, text_keys,
+                            ("lighting_note", "light_note", "lighting"))
+    if not text.strip():
+        return []
+    phrases: list[str] = []
+    for clause in re.split(r"[.!?;\n]+", text):
+        clause = clause.strip()
+        if not clause:
+            continue
+        found = [m.group(0).strip()
+                 for m in _COLOR_LIGHT_FWD_RE.finditer(clause)]
+        found += [m.group(0).strip()
+                  for m in _COLOR_LIGHT_REV_RE.finditer(clause)]
+        if not found:
+            continue
+        # conflict breakthrough #2: natural atmospheric gradients are exempt
+        if _NATURAL_ATMOSPHERE_RE.search(clause):
+            continue
+        phrases.extend(found)
+    phrases = list(dict.fromkeys(phrases))
+    if not phrases:
+        return []
+    missing: list[str] = []
+    if not _LIGHT_FALLOFF_RE.search(text):
+        missing.append("local_falloff_constraint")
+    if not _SURFACE_BASE_COLOR_RE.search(text):
+        missing.append("surface_base_colors")
+    if not missing:
+        return []
+    return [{
+        "rule": "clip_single_color_light_bleed",
+        "detail": (
+            f"색 이름만 있는 인공/국소 조명 표현({'; '.join(phrases[:3])})에 "
+            f"빠진 항목: {', '.join(missing)} — 물건마다 원래 색을 명시(회색 "
+            "콘크리트·때 묻은 흰 천장)하고 불빛 색은 전등 1m 이내로 "
+            "제한(localized/within 1m/falloff)하세요 "
+            "[원문] @DeepDive_KR 9원칙 ⑤ (2026-12-31)"),
+        "light_source": source,
+        "colored_phrases": phrases,
+        "missing": missing,
+        "rewrite_hint": (
+            "Name each surface's base color (e.g. gray concrete walls, a "
+            "stained white ceiling) and keep the colored light local — within "
+            "1 m of the lamp (localized falloff)."),
+    }]
+
+
+def _check_handoff_and_obstacle_side_guard(card: dict, text_keys, opts: dict):
+    """Opt-in handoff-hand / obstacle-side / two-hand roles guard
+    (2026-12-31 [원문] @DeepDive_KR ⑧·⑨)."""
+    master, _msrc = _opt_in_source(card, opts,
+                                   ("handoff_and_obstacle_side_guard",))
+    handoff_flag, _hsrc = _opt_in_source(card, opts, ("handoff_action",))
+    obstacle_flag, _osrc = _opt_in_source(card, opts,
+                                          ("obstacle_side_required",))
+    twohand_flag, _tsrc = _opt_in_source(card, opts, ("two_hand_action",))
+    handoff_field, handoff_field_src, _hv = _field_present(
+        card, opts, _HANDOFF_RECIPIENT_HAND_KEYS)
+    obstacle_field, obstacle_field_src, _ov = _field_present(
+        card, opts, _OBSTACLE_SIDE_KEYS)
+    if not (master or handoff_flag or obstacle_flag or twohand_flag
+            or handoff_field or obstacle_field):
+        return None  # skipped: not opted in
+    text = _style_rule_text(card, text_keys,
+                            ("handoff_note", "action_note", "shot_note"))
+    has_text = bool(text.strip())
+    out: list[dict] = []
+
+    # (1) handoff — which hand does the receiver use?
+    if (handoff_flag or master) and not handoff_field:
+        run = bool(handoff_flag) or bool(_HANDOFF_CUE_RE.search(text))
+        if run and not (has_text and _RECEIVER_HAND_RE.search(text)):
+            out.append({
+                "rule": "clip_handoff_recipient_hand_missing",
+                "detail": (
+                    "건네는 물건을 받는 사람이 어느 손으로 받는지가 프롬프트에 "
+                    "없음 — '오른손으로 받는다'/'takes it with her left hand' "
+                    "또는 handoff_recipient_hand 필드로 명시하세요(안 적으면 "
+                    "봉투가 가슴에 붙음) "
+                    "[원문] @DeepDive_KR 9원칙 ⑧ (2026-12-31)"),
+                "rewrite_hint": (
+                    "The receiver takes it with her right hand (name the "
+                    "receiving hand explicitly)."),
+            })
+
+    # (2) rigid obstacle — which side is the person on?
+    if (obstacle_flag or master) and not obstacle_field:
+        if has_text:
+            seen_obstacles: set[tuple[str, str]] = set()
+            for clause in re.split(r"[.!?;\n]+", text):
+                clause = clause.strip()
+                if not clause:
+                    continue
+                for m in _OBSTACLE_RE.finditer(clause):
+                    if _OBSTACLE_SIDE_RE.search(clause):
+                        continue
+                    key = (m.group(0), clause[:120])
+                    if key in seen_obstacles:
+                        continue
+                    seen_obstacles.add(key)
+                    out.append({
+                        "rule": "clip_obstacle_side_missing",
+                        "detail": (
+                            f"단단한 물건 '{m.group(0)}'이 나오는데 사람이 어느 "
+                            f"쪽에 있는지가 없음 — \"{clause[:160]}\". "
+                            "앞/뒤/안쪽/바깥쪽/왼쪽/오른쪽/behind/in front of "
+                            "또는 obstacle_side 필드로 명시하세요(관통 방지) "
+                            "[원문] @DeepDive_KR 9원칙 ⑨ (2026-12-31)"),
+                        "obstacle": m.group(0),
+                        "clause": clause[:200],
+                        "rewrite_hint": (
+                            "Say which side of the railing/pillar the person is "
+                            "on (e.g. 'he stands in front of the railing')."),
+                    })
+
+    # (3) two-handed task — roles of both hands
+    if (twohand_flag or master):
+        run = bool(twohand_flag) or bool(_TWO_HAND_CUE_RE.search(text))
+        if run and not (has_text and _TWO_HAND_ROLES_RE.search(text)):
+            out.append({
+                "rule": "clip_two_hand_roles_missing",
+                "detail": (
+                    "양손 동작인데 양손 각각의 역할이 프롬프트에 없음 — "
+                    "'한 손은 고정, 다른 손은 동작'/'left hand … right hand …' "
+                    "처럼 양손의 역할을 각각 명시하세요 "
+                    "[원문] @DeepDive_KR 9원칙 ⑧ (2026-12-31)"),
+                "rewrite_hint": (
+                    "Both hands: the left hand holds the frame steady while "
+                    "the right hand pulls the latch."),
+            })
+    return out
+
+
+def _duration_number(value):
+    """Parse a duration field (number or '0.35s' / '0.35초' / '350ms')."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value.strip():
+        s = value.strip().lower()
+        ms = re.match(r"^(\d+(?:\.\d+)?)\s*ms$", s)
+        if ms:
+            return float(ms.group(1)) / 1000.0
+        s = s.replace("seconds", "").replace("second", "")
+        s = s.replace("secs", "").replace("sec", "").replace("초", "")
+        s = s.rstrip("s").strip()
+        try:
+            return float(s)
+        except ValueError:
+            return None
+    return None
+
+
+def _cut_duration_value(cut, keys):
+    if isinstance(cut, dict):
+        for k in keys:
+            if k in cut:
+                n = _duration_number(cut.get(k))
+                if n is not None:
+                    return n, k
+    elif isinstance(cut, (int, float)) and not isinstance(cut, bool):
+        return float(cut), "value"
+    return None, None
+
+
+def _multishot_cuts_value(card: dict, opts: dict):
+    for holder in (card, opts):
+        if not isinstance(holder, dict):
+            continue
+        for key in _MULTISHOT_CUT_KEYS:
+            if key in holder and isinstance(holder.get(key), (list, tuple)):
+                return list(holder.get(key))
+    return None
+
+
+def _carryover_states_value(card: dict, opts: dict):
+    for holder in (card, opts):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CARRYOVER_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            if isinstance(val, str):
+                return [p.strip() for p in re.split(r"[,;/|\n]+", val)
+                        if p.strip()]
+            if isinstance(val, (list, tuple)):
+                return list(val)
+    return None
+
+
+def _carryover_state_present(state: str, text: str) -> bool:
+    if not isinstance(state, str) or not state.strip():
+        return True
+    if not text or not text.strip():
+        return False
+    low_text = text.lower()
+    low_state = state.lower().strip()
+    if low_state in low_text:
+        return True
+    tokens = re.findall(r"[A-Za-z0-9]+|[가-힣]+", low_state)
+    meaningful: list[str] = []
+    for t in tokens:
+        if re.match(r"^[a-z0-9]+$", t):
+            if len(t) < 3 or t in _CARRYOVER_STOP:
+                continue
+        elif len(t) < 2:
+            continue
+        meaningful.append(t)
+    if not meaningful:
+        return False
+    for t in meaningful:
+        if t.isascii():
+            if not _marker_in_text(t, text):
+                return False
+        elif t not in low_text:
+            return False
+    return True
+
+
+def _check_multishot_min_duration_and_carryover(card: dict, text_keys,
+                                                opts: dict):
+    """Opt-in multishot min generation duration + carryover state guard
+    (2026-12-31 [원문] @DeepDive_KR ②·⑦)."""
+    cuts = _multishot_cuts_value(card, opts)
+    states = _carryover_states_value(card, opts)
+    if cuts is None and states is None:
+        return None  # skipped: no multishot_cuts / carryover_states declared
+    out: list[dict] = []
+    if cuts is not None:
+        for idx, cut in enumerate(cuts):
+            cut_id = None
+            if isinstance(cut, dict):
+                for k in ("cut_id", "id", "name", "shot", "cut"):
+                    v = cut.get(k)
+                    if isinstance(v, (str, int)) and str(v).strip():
+                        cut_id = str(v).strip()
+                        break
+            gen, gen_key = _cut_duration_value(cut, _GEN_DURATION_KEYS)
+            edit, edit_key = _cut_duration_value(cut, _EDIT_DURATION_KEYS)
+            generic, generic_key = _cut_duration_value(
+                cut, _GENERIC_DURATION_KEYS)
+            if gen is None and generic is not None:
+                gen, gen_key = generic, generic_key
+            label = f"multishot_cuts[{idx}]" + (f" ({cut_id})" if cut_id else "")
+            if gen is not None and gen < MULTISHOT_MIN_DURATION_S:
+                out.append({
+                    "rule": "clip_multishot_cut_too_short",
+                    "detail": (
+                        f"{label}의 생성 길이 {gen_key}={gen:g}s < "
+                        f"{MULTISHOT_MIN_DURATION_S:g}s — 컷당 1초 안팎으로 "
+                        "적으세요(0.35초 같은 짧은 컷은 비슷한 컷들이 합쳐짐). "
+                        "짧게 자르는 건 편집에서: edit_duration_s로 적으면 "
+                        "'trim in post' [원문] @DeepDive_KR 9원칙 ② (2026-12-31)"),
+                    "cut_index": idx,
+                    "cut_id": cut_id,
+                    "duration_s": gen,
+                    "duration_key": gen_key,
+                    "min_duration_s": MULTISHOT_MIN_DURATION_S,
+                })
+            # conflict breakthrough #4: a short edit_duration_s is allowed —
+            # generation keeps the >= 1.0 s buffer, the trim happens in post.
+            if edit is not None and edit < MULTISHOT_MIN_DURATION_S:
+                out.append({
+                    "info_only": True,
+                    "kind": "conflict_resolution",
+                    "conflict": "multishot_min_duration_vs_fast_cut",
+                    "note": "trim in post",
+                    "note_ko": (
+                        f"{label}의 편집 길이 {edit_key}={edit:g}s < 1s — "
+                        "생성은 gen_duration_s(>=1s)로 넉넉히 뽑고 편집에서 "
+                        "자릅니다 (trim in post)"),
+                    "cut_index": idx,
+                    "cut_id": cut_id,
+                    "edit_duration_s": edit,
+                    "gen_duration_s": gen,
+                })
+    if states is not None:
+        parts = [t for _k, t in _collect_prompt_text(card, text_keys)]
+        for key in ("shot_prompt", "current_prompt", "shot_prompt_text"):
+            if key in card:
+                parts.extend(_flatten_strings(card.get(key)))
+        for cut in cuts or []:
+            if isinstance(cut, dict):
+                for k in ("prompt", "prompt_text", "text", "shot_prompt"):
+                    val = cut.get(k)
+                    if isinstance(val, str) and val.strip():
+                        parts.append(val)
+        text = "\n".join(p for p in parts if isinstance(p, str)
+                        and p.strip())
+        for i, st in enumerate(states or []):
+            label = st
+            if isinstance(st, dict):
+                label = None
+                for k in ("state", "name", "label", "text", "what"):
+                    v = st.get(k)
+                    if isinstance(v, str) and v.strip():
+                        label = v.strip()
+                        break
+            if not isinstance(label, str) or not label.strip():
+                continue
+            if not _carryover_state_present(label, text):
+                out.append({
+                    "rule": "clip_carryover_state_missing",
+                    "detail": (
+                        f"carryover_states[{i}] '{label}'이 현재 샷 프롬프트에 "
+                        "없음 — AI는 앞 컷을 기억하지 못하므로 깨짐·부상·젖음·"
+                        "소품 상태를 다음 컷마다 전부 다시 기재하세요 "
+                        "[원문] @DeepDive_KR 9원칙 ⑦ (2026-12-31)"),
+                    "state": label,
+                    "state_index": i,
+                    "rewrite_hint": (
+                        f"Carry over from the previous cut: {label} (repeat "
+                        "it verbatim in this shot prompt)."),
+                })
+    return out
+
+
+def _shot_scale_value(card: dict, opts: dict):
+    for holder in (card, opts):
+        if not isinstance(holder, dict):
+            continue
+        for key in ("shot_size", "shot_scale"):
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip(), key
+    return None, None
+
+
+def _shot_scale_marker_cap(shot_scale) -> int | None:
+    """Identity marker floor cap for a declared shot scale (conflict #5):
+    INSERT/DETAIL -> 0, ECU/SILHOUETTE -> 1, CU/MCU/MS/WS -> 2 (default),
+    unknown -> None (keep the default)."""
+    if isinstance(shot_scale, (tuple, list)):
+        shot_scale = shot_scale[0] if shot_scale else None
+    if not isinstance(shot_scale, str) or not shot_scale.strip():
+        return None
+    s = shot_scale.strip().lower().replace("_", " ").replace("-", " ")
+    s = re.sub(r"\s+", " ", s)
+    if "insert" in s or "detail" in s or "디테일" in s:
+        return SHOT_SCALE_MARKER_CAPS["insert"]
+    if re.search(r"\becu\b", s) or "extreme close" in s or "익스트림" in s \
+            or "극접" in s:
+        return SHOT_SCALE_MARKER_CAPS["ecu"]
+    if "silhouette" in s or "실루엣" in s:
+        return SHOT_SCALE_MARKER_CAPS["silhouette"]
+    if re.search(r"\b(?:cu|mcu|ms|ws|mws|close ?up|medium|wide|full shot)\b",
+                 s):
+        return 2
+    return None
+
+
+def _check_rule_conflict_resolution(card: dict, opts: dict):
+    """Lightweight deterministic cross-rule conflict detector/resolver
+    (2026-12-31).  Returns None when no conflict pair is present."""
+    out: list[dict] = []
+
+    # --- #1 reference_sheet_leak_guard vs frame_chain / end_frame_guard ---
+    sheet_src = None
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _FIRST_FRAME_SHEET_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                sheet_src = f"{holder_name}.{key}"
+                break
+        if sheet_src:
+            break
+    chain_src = None
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _FRAME_CHAIN_CONFLICT_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                chain_src = f"{holder_name}.{key}"
+                break
+        if chain_src:
+            break
+        for key in ("start_frame_ref", "start_frame_source"):
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip() \
+                    and _source_kind(val) == "prev_end_frame":
+                chain_src = f"{holder_name}.{key}"
+                break
+        if chain_src:
+            break
+    if sheet_src and chain_src:
+        out.append({
+            "rule": FIRST_FRAME_MODE_CONFLICT_RULE,
+            "detail": (
+                "규칙 충돌: 설정화 첫 프레임(first_frame_is_reference_sheet="
+                f"{sheet_src})과 프레임 체이닝({chain_src})이 동시에 켜짐 — "
+                "프레임1은 하나뿐입니다. previous_last_frame을 프레임1로 두고 "
+                "설정화는 @ImageN 디자인 레퍼런스 슬롯으로 옮기거나(권장), "
+                "체이닝을 끄세요 [규칙 충돌 해소] (2026-12-31)"),
+            "conflict": "reference_sheet_vs_frame_chain",
+            "conflict_sources": {"reference_sheet": sheet_src,
+                                 "frame_chain": chain_src},
+            "resolution": {
+                "preferred": ("keep_previous_last_frame_as_frame1_and_move_"
+                              "reference_sheet_to_imageN_slot"),
+                "preferred_ko": (
+                    "previous_last_frame을 프레임1로 유지하고 설정화는 "
+                    "@ImageN 디자인 레퍼런스 슬롯으로 이동"),
+                "alternative": "disable_frame_chaining",
+                "alternative_ko": (
+                    "frame_chain/start_frame_is_previous_last를 끄기"),
+                "keep_as_frame1": "previous_last_frame",
+                "move_reference_sheet_to": "@ImageN design-reference slot",
+            },
+            "advice": (
+                "Keep previous_last_frame as frame 1 and move the reference "
+                "sheet to an @ImageN design-reference slot (or disable "
+                "chaining)."),
+        })
+
+    # --- #2 light bleed guard vs natural sky/sea gradient ---
+    light_on, light_src = _opt_in_source(card, opts, LIGHT_BLEED_RULE_KEYS)
+    sky_on, sky_src = _style_rule_requested(card, opts, "sky")
+    if light_on and sky_on:
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "light_bleed_vs_natural_gradient",
+            "note": ("natural atmospheric gradients are exempt from "
+                     "single_color_light_bleed_guard"),
+            "note_ko": (
+                "자연 대기 그라데이션(하늘·바다·그라데이션/sky·sea·ocean·"
+                "gradient)은 single_color_light_bleed_guard에서 제외 — "
+                "인공/국소 조명 표현(조명·전등·네온·램프·lighting·lamp·neon)만 "
+                "검사"),
+            "sources": {"light_bleed": light_src, "sky_cloud_sea": sky_src},
+        })
+
+    # --- #3 camera-facing gaze guard vs Mucha closed-loop / symbolic loop ---
+    gaze_on, gaze_src = _opt_in_source(card, opts,
+                                       CAMERA_FACING_GAZE_RULE_KEYS)
+    mucha_on, mucha_src = _style_rule_requested(card, opts, "mucha")
+    symbolic_src = None
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in ("is_symbolic_loop", "symbolic_loop"):
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                symbolic_src = f"{holder_name}.{key}"
+                break
+        if symbolic_src:
+            break
+    if gaze_on and (mucha_on or symbolic_src):
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "camera_facing_gaze_vs_symbolic_loop",
+            "note": ("fourth-wall gaze auto-allowed for a symbolic / "
+                     "closed-loop composition"),
+            "note_ko": (
+                "상징적 폐루프 구도(mucha_closed_loop_gaze/is_symbolic_loop)는 "
+                "4의 벽 시선을 자동 허용 — 서사 상호작용 컷의 의도치 않은 "
+                "렌즈 응시만 경고"),
+            "sources": {"gaze_guard": gaze_src,
+                        "symbolic_loop": mucha_src or symbolic_src},
+        })
+
+    # --- #5 identity marker floor vs shot scale (ECU/INSERT/DETAIL/SIL) ---
+    identity_declared = False
+    for label, spec in _identity_marker_specs(card):
+        markers, rigid, soft = _identity_spec_collect(spec)
+        if markers or rigid or soft:
+            identity_declared = True
+            break
+    shot_scale, scale_key = _shot_scale_value(card, opts)
+    cap = _shot_scale_marker_cap(shot_scale)
+    if identity_declared and cap is not None and cap != 2:
+        explicit_min = None
+        for holder in (card, opts):
+            if isinstance(holder, dict) and "min_visible_markers" in holder:
+                explicit_min = _as_int(holder.get("min_visible_markers"),
+                                       IDENTITY_MARKER_FLOOR_DEFAULT)
+                break
+        if explicit_min is None:
+            out.append({
+                "info_only": True,
+                "kind": "conflict_resolution",
+                "conflict": "identity_marker_floor_vs_shot_scale",
+                "note": (f"min_visible_markers auto-relaxed to {cap} for "
+                         f"shot scale '{shot_scale}'"),
+                "note_ko": (
+                    f"샷 스케일({scale_key}={shot_scale})에 맞게 식별점 하한을 "
+                    f"{IDENTITY_MARKER_FLOOR_DEFAULT}→{cap}로 자동 완화"),
+                "shot_scale": shot_scale,
+                "shot_scale_key": scale_key,
+                "min_visible_markers": cap,
+                "default_min_visible_markers": IDENTITY_MARKER_FLOOR_DEFAULT,
+            })
+    return out or None  # skipped when no conflict pair is present
+
+
 # ---- sequence gate ---------------------------------------------------
 
 def _emit_into(cand: dict, card: dict, options: dict, label, idx,
@@ -6428,12 +7442,18 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     errors: list[dict] = []
     warnings: list[dict] = []
     overrides: list[dict] = []
+    notes: list[dict] = []
 
     def emit(candidates, check_name: str) -> None:
         if candidates is None:
             _add_state(states, check_name, "skipped")
             return
         for cand in candidates:
+            if cand.get("info_only"):
+                note = {k: v for k, v in cand.items() if k != "info_only"}
+                note.setdefault("check", check_name)
+                notes.append(note)
+                continue
             rule = cand["rule"]
             severity = _rule_severity(rule, policy)
             if severity == "off":
@@ -6547,6 +7567,21 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     emit(_check_identity_marker_floor(card, text_keys, opts),
          "identity_marker_floor")
     emit(_check_repair_3line_contract(card, opts), "repair_3line_contract")
+    # --- 2026-12-31 opt-in @DeepDive_KR 9원칙 5 rules + the cross-rule
+    #     conflict resolution layer — each stays "skipped" (None) unless the
+    #     card/options declare the opt-in fields.  Info-only conflict notes
+    #     land in out["notes"], never as warnings ---
+    emit(_check_end_frame_guard(card, opts), "end_frame_guard")
+    emit(_check_camera_facing_gaze_guard(card, text_keys, opts),
+         "camera_facing_gaze_guard")
+    emit(_check_single_color_light_bleed_guard(card, text_keys, opts),
+         "single_color_light_bleed_guard")
+    emit(_check_handoff_and_obstacle_side_guard(card, text_keys, opts),
+         "handoff_and_obstacle_side_guard")
+    emit(_check_multishot_min_duration_and_carryover(card, text_keys, opts),
+         "multishot_min_duration_and_carryover")
+    emit(_check_rule_conflict_resolution(card, opts),
+         "rule_conflict_resolution")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
@@ -6591,6 +7626,8 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
         out["warnings"] = warnings
     if overrides:
         out["overrides"] = overrides
+    if notes:
+        out["notes"] = notes
     out["limit"] = _LIMIT
     return out
 
@@ -6622,6 +7659,7 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
     errors: list[dict] = []
     warnings: list[dict] = []
     overrides: list[dict] = []
+    notes: list[dict] = []
     for idx, card in enumerate(cards):
         if not isinstance(card, dict):
             raise TypeError(f"cards[{idx}] must be a dict")
@@ -6657,7 +7695,7 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
         prev_ramped = any(_truthy(card.get(k)) for k in
                          _SPEED_RAMP_KEYS + _INTENTIONAL_SPEED_CONTRAST_KEYS)
         for key, bucket in (("errors", errors), ("warnings", warnings),
-                            ("overrides", overrides)):
+                            ("overrides", overrides), ("notes", notes)):
             for item in res.get(key) or []:
                 item = dict(item)
                 item.setdefault("card_index", idx)
@@ -6696,6 +7734,8 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
         out["warnings"] = warnings
     if overrides:
         out["overrides"] = overrides
+    if notes:
+        out["notes"] = notes
     out["limit"] = _LIMIT
     return out
 
@@ -6740,6 +7780,21 @@ def main(argv: list[str] | None = None) -> int:
     p_card.add_argument("--repair-contract", action="store_true",
                         dest="repair_contract",
                         help="opt-in: 3-line repair contract (keep/fix/pass_criterion)")
+    p_card.add_argument("--end-frame-guard", action="store_true",
+                        dest="end_frame_guard",
+                        help="opt-in: end-frame 4-condition guard")
+    p_card.add_argument("--gaze-guard", action="store_true",
+                        dest="gaze_guard",
+                        help="opt-in: non-camera (no lens-facing) gaze guard")
+    p_card.add_argument("--light-falloff", action="store_true",
+                        dest="light_falloff",
+                        help="opt-in: colored-light falloff / base-color guard")
+    p_card.add_argument("--handoff-guard", action="store_true",
+                        dest="handoff_guard",
+                        help="opt-in: handoff hand / obstacle side / two-hand roles guard")
+    p_card.add_argument("--multishot-guard", action="store_true",
+                        dest="multishot_guard",
+                        help="opt-in: multishot min duration + carryover state guard")
 
     p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
     p_cards.add_argument("path")
@@ -6755,6 +7810,16 @@ def main(argv: list[str] | None = None) -> int:
                          dest="reference_sheet")
     p_cards.add_argument("--repair-contract", action="store_true",
                          dest="repair_contract")
+    p_cards.add_argument("--end-frame-guard", action="store_true",
+                         dest="end_frame_guard")
+    p_cards.add_argument("--gaze-guard", action="store_true",
+                         dest="gaze_guard")
+    p_cards.add_argument("--light-falloff", action="store_true",
+                         dest="light_falloff")
+    p_cards.add_argument("--handoff-guard", action="store_true",
+                         dest="handoff_guard")
+    p_cards.add_argument("--multishot-guard", action="store_true",
+                         dest="multishot_guard")
 
     p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
     p_seq.add_argument("path")
@@ -6798,7 +7863,12 @@ def main(argv: list[str] | None = None) -> int:
                      or getattr(args, "sky_cloud_sea", False)
                      or getattr(args, "mucha_gaze", False)
                      or getattr(args, "reference_sheet", False)
-                     or getattr(args, "repair_contract", False)) else None
+                     or getattr(args, "repair_contract", False)
+                     or getattr(args, "end_frame_guard", False)
+                     or getattr(args, "gaze_guard", False)
+                     or getattr(args, "light_falloff", False)
+                     or getattr(args, "handoff_guard", False)
+                     or getattr(args, "multishot_guard", False)) else None
     if getattr(args, "directing", False):
         options["directing_gates"] = True
     if getattr(args, "pregen", False):
@@ -6815,6 +7885,16 @@ def main(argv: list[str] | None = None) -> int:
         options["reference_sheet_leak_guard"] = True
     if getattr(args, "repair_contract", False):
         options["repair_3line_contract"] = True
+    if getattr(args, "end_frame_guard", False):
+        options["end_frame_guard"] = True
+    if getattr(args, "gaze_guard", False):
+        options["camera_facing_gaze_guard"] = True
+    if getattr(args, "light_falloff", False):
+        options["enforce_light_falloff"] = True
+    if getattr(args, "handoff_guard", False):
+        options["handoff_and_obstacle_side_guard"] = True
+    if getattr(args, "multishot_guard", False):
+        options["multishot_min_duration_and_carryover"] = True
     if args.cmd == "card":
         res = check_clip_card(data, options=options)
     elif args.cmd == "cards":

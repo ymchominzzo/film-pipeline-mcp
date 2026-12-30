@@ -825,6 +825,35 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **상수 export**: `REFERENCE_SHEET_HEADER`, `REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE`, `MOB_DESATURATION_NOTE`, `REFERENCE_SHEET_RULE_KEYS`, `IDENTITY_MARKER_FLOOR_DEFAULT`, `REPAIR_CONTRACT_FIELDS`, `REPAIR_3LINE_HINT`, `FRAME_DRIFT_ACTIONS`.
 - **테스트**: `tests/test_ref_identity_repair_optin.py` — 헤더 컴파일·통과, 선언/배제 누락, 식별점 하한·강성 변형(부정형 예외, 한글/영문), 3줄 계약·합격 눈표 가시성, 드리프트 라우팅 조합, 스코프·override/off/strict, CLI, MCP 55툴.
 
+## 옵트인 @DeepDive_KR 9원칙 5종 + 규칙 충돌 해소 레이어 (2026-12-31)
+
+`@DeepDive_KR` 「AI 영상 크레딧 절약 9원칙」(2026-12-31, 드라마 *Money Problem EP01* 제작기·실패 로그 150건+)에서 결정적으로 기계 검사할 수 있는 5가지만 옵트인·경고 전용으로 흡수했다. 새 MCP 도구 없음(55개 유지), 선언이 없으면 `checks[name] == "skipped"`다. 모두 프롬프트 텍스트 프록시 판정이며 생성기가 실제로 그린 그림을 판정하지 않는다(`[원문]` 기반 — 생성기 강제 아님). 정보성 해소 결과는 `notes[]`로 나가고 경고로 세지 않는다.
+
+| 체크 | 옵트인(카드/옵션) | 규칙(warning) | 잡는 것 |
+|---|---|---|---|
+| `end_frame_guard` | `has_end_frame: true` · `end_frame` · `end_frame_spec` (옵션 `end_frame_guard`) | `clip_end_frame_checklist_missing` / `clip_end_frame_spec_incomplete` | 끝 프레임은 기본 OFF. 넣으려면 `end_frame_spec`의 4조건 `is_exact_end_moment`·`reachable_in_duration`·`result_state_not_pose`·`same_headcount_and_positions` 모두 참. **앞 컷 마지막→다음 컷 시작 체이닝(`start_frame_ref`·`prev_end_frame_ref`·`start_frame_is_previous_last`)은 트리거 아님** |
+| `camera_facing_gaze_guard` | `enforce_non_camera_gaze: true`/`camera_facing_gaze_guard` | `clip_camera_facing_gaze` | 가슴·얼굴·눈이 렌즈를 향하는 한/영 지시(`가슴을 렌즈`·`카메라를 향해`·`chest toward camera`·`facing the camera`·`looking directly at camera`… 부정형 예외) |
+| `single_color_light_bleed_guard` | `enforce_light_falloff: true`/`single_color_light_bleed_guard` | `clip_single_color_light_bleed` | 인공/국소 색 조명 표현(`붉은 조명`·`파란 빛`·`red lighting`·`neon blue light`)이 국소 falloff(`1m`·`이내`·`within 1m`·`localized`·`falloff`·`around the lamp`)나 표면 원래 색(`회색`·`흰색`·`gray concrete`·`neutral`)을 빠뜨림. **자연 대기 그라데이션(하늘·바다·그라데이션·sky·sea·ocean·gradient)은 제외** |
+| `handoff_and_obstacle_side_guard` | `handoff_action` / `obstacle_side_required` / `two_hand_action` 또는 `handoff_recipient_hand`·`obstacle_side` | `clip_handoff_recipient_hand_missing` / `clip_obstacle_side_missing` / `clip_two_hand_roles_missing` | 건네는 물건을 받는 손 / 난간·기둥·railing·pillar에서 사람이 어느 쪽(앞·뒤·안쪽·바깥쪽·left·right·behind·in front of)인지 / 양손 각각의 역할 |
+| `multishot_min_duration_and_carryover` | `multishot_cuts` · `carryover_states` 리스트 | `clip_multishot_cut_too_short` / `clip_carryover_state_missing` | 컷 생성 길이 `< 1.0s`(0.35초 합쳐짐 방지) · 앞 컷 누적 상태(깨진 창·부상·젖은 옷·소품 상태…)가 현재 샷 프롬프트에 없음 |
+
+- **CLI**: `clip_gate.py card <json> --end-frame-guard --gaze-guard --light-falloff --handoff-guard --multishot-guard`.
+- **내보내는 상수**: `END_FRAME_CONDITIONS`, `END_FRAME_CHECKLIST_HINT`, `CAMERA_FACING_GAZE_RULE_KEYS`, `LIGHT_BLEED_RULE_KEYS`, `HANDOFF_OBSTACLE_RULE_KEYS`, `MULTISHOT_MIN_DURATION_S`, `MULTISHOT_RULE_KEYS`, `FIRST_FRAME_MODE_CONFLICT_RULE`, `SHOT_SCALE_MARKER_CAPS`.
+
+### 규칙 충돌 해소 매트릭스 (2026-12-31 신규 규칙 vs 기존 규칙)
+
+같은 날 흡수한 규칙(`2393ca0`·`c2bf73d`·DeepDive 5종)이 서로 어긋나는 5곳을 결정적으로 감지·해소한다(`rule_conflict_resolution` 체크, 미해당 시 `skipped`; 정보성 해소는 `notes[]`, 경고는 충돌 1번뿐).
+
+| # | 충돌 | 해소(돌파구) | 결과 |
+|---|---|---|---|
+| 1 | `reference_sheet_leak_guard`(프레임1=설정화) vs `frame_chain`/`start_frame_is_previous_last`/`end_frame_guard`(프레임1=실제 첫 컷) | 둘 다 켜지면 `clip_conflict_first_frame_mode`(warning) + `resolution` 필드 — **`previous_last_frame`을 프레임1로 두고 설정화는 `@ImageN` 디자인 레퍼런스 슬롯으로 이동**(권장) 또는 체이닝 끄기 | warning + 구조화 `resolution` |
+| 2 | `single_color_light_bleed_guard` vs `sky_cloud_sea_gradient`(청록 바다·채도 높은 하늘) | 가드를 인공/국소 조명 표현으로만 한정, 자연 대기 그라데이션 문구는 절 단위로 제외 | warning 없음 + `notes[]` |
+| 3 | `camera_facing_gaze_guard` vs `mucha_closed_loop_gaze`(상징 구도) | `mucha_closed_loop_gaze`/`is_symbolic_loop: true`/`allow_fourth_wall: true`면 4의 벽 시선 자동 허용. 서사 상호작용 컷의 렌즈 응시는 그대로 경고 | 자동 허용 + `notes[]` |
+| 4 | `multishot_min_duration`(≥1.0s) vs 빠른 컷 리듬(0.35s 임팩트 컷) | 컷에 `gen_duration_s`(생성, ≥1.0s 강제)와 `edit_duration_s`(편집, 0.2~0.9s 허용)를 분리 — 짧은 편집 컷은 `notes[]`에 `"trim in post"` | 생성만 강제, 편집은 통과 + note |
+| 5 | `identity_marker_floor`(최소 2개) vs 샷 스케일(ECU/INSERT/DETAIL/SILHOUETTE) | `shot_size`/`shot_scale` 선언 시 하한 자동 완화 — `INSERT`/`DETAIL` → 0, `ECU`/`SILHOUETTE` → 1, `CU`/`MCU`/`MS`/`WS` → 2 유지. 명시 `min_visible_markers`가 우선 | 완화 + `notes[]` |
+
+- **테스트**: `tests/test_deepdive_9tips_optin.py` — 5체크 통과·경고(한/영)·미선언 skipped·엣지(체이닝 비트리거, `allow_fourth_wall`, 자연 그라데이션 제외, 양손·받는 손·장애물 방향, `gen_duration_s`/`edit_duration_s` 분리, 캐리오버), 충돌 5종 해소, override/off/strict, CLI, MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -895,10 +924,11 @@ python3 tests/test_model_profiles.py     # ALL PASS (36 tests; 5개 프로파일
 python3 tests/test_action_physics.py    # ALL PASS (68 tests; 체중·반작용·전이 빈칸·무기×공간·스텝 + 손 접촉/기계 상태 가드·옵트인 호환·CLI·MCP)
 python3 tests/test_transition_keyframe_split.py # ALL PASS (44 tests; #0.7 A→B→C 분할·드리프트 경고·6면 턴어라운드·옵트인 skipped·오버라이드·CLI·MCP)
 python3 tests/test_ref_identity_repair_optin.py # ALL PASS (49 tests; 2026-12-31 옵트인 3종 — reference_sheet_leak_guard·identity_marker_floor·repair_3line_contract + diagnose_frame_drift)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 16 files · 773 tests
+python3 tests/test_deepdive_9tips_optin.py # ALL PASS (70 tests; 2026-12-31 옵트인 @DeepDive_KR 9원칙 5종 + 규칙 충돌 해소 5종)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 17 files · 843 tests
 # mcp 설치 환경에서는 서버 도구 55개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 16개·773 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 17개·843 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -976,5 +1006,6 @@ work/film-pipeline-mcp/
     ├── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
     ├── test_style_rules_optin.py # 2026-12-31 옵트인 레퍼런스 2종: sky_cloud_sea_gradient(하늘·구름·바다 3원칙)·mucha_closed_loop_gaze(무하 순환 시선 구도)·원문 통과·누락/상충/시선 이탈 warning·부정형 예외·CLI·MCP 55툴 (32 tests)
     ├── test_ref_identity_repair_optin.py # 2026-12-31 옵트인 레퍼런스 누출·식별점·수리 3줄 3종: reference_sheet_leak_guard(설정화 누출 차단+hdr 헬퍼)·identity_marker_floor(식별점 하한+강성 변형)·repair_3line_contract(keep/fix/pass_criterion)·diagnose_frame_drift 라우팅·미선언 skipped·CLI·MCP 55툴 (49 tests)
+    ├── test_deepdive_9tips_optin.py # 2026-12-31 옵트인 @DeepDive_KR 9원칙 5종: end_frame_guard·camera_facing_gaze_guard·single_color_light_bleed_guard·handoff_and_obstacle_side_guard·multishot_min_duration_and_carryover + 규칙 충돌 해소 5종(rule_conflict_resolution·notes[])·미선언 skipped·CLI·MCP 55툴 (70 tests)
     └── test_stitch_previz_optin.py # 2026-12-29 옵트인 경고 2종: stitch_frame_stability(동작 이음 발 뜬 프레임)·previz_proxies(유체·입자 도형 프록시)·[가설/힌트] 출처·미선언 skipped·CLI·MCP 55툴
 ```
