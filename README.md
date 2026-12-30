@@ -716,6 +716,55 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **상수 export**: `STITCH_FRAME_SUGGESTED_OFFSET_S`(0.25), `STITCH_MID_ACTION_MODES`, `STITCH_UNSTABLE_STATES`, `PREVIZ_PROXY_KEYS`.
 - **테스트**: `tests/test_stitch_previz_optin.py` — 이음매 모드·발 뜬 상태별 warning, 안정 프레임/비동작 이음/미선언 skipped, 프록시 유체·제거 표시·중첩 필드, 오버라이드, CLI, MCP 55툴.
 
+## 옵트인 시각 스타일·구도 레퍼런스 규칙 2종 — 하늘·구름·바다 3원칙 · 무하 순환 시선 구도 (2026-12-31)
+
+영민 님 제공 레퍼런스 2건(2026-12-31: 영상 레퍼런스 + 무하 이미지 레퍼런스)에서 정리한 시각 연출 규칙을 **옵트인·경고 전용 참고 규칙**으로 추가했다. 새 MCP 도구 없음(55개 유지). 카드(또는 options)에 해당 규칙을 선언한 경우에만 돌고, 없으면 `checks[name] == "skipped"`로 남는다. 모든 씬이 바다 풍경이나 무하 구도가 아니므로 하드 게이트·생성기 강제가 아니다.
+
+> **출처**: 사용자 제공 레퍼런스(2026-12-31) 원문 기반 규칙(`[원문]`). 프롬프트 텍스트 키워드 프록시 판정이며, 생성기가 실제로 그린 그림을 판정하지 않는다.
+
+### 1. `sky_cloud_sea_gradient` — 하늘·구름·바다 3원칙 (사용자 원문)
+
+1. 하늘은 세로 방향으로 뚜렷한 변화가 있고, 채도는 높음에서 낮음으로, 명도는 낮음에서 높음으로 변한다.
+2. 구름의 외곽선은 선명하고, 내부는 부드러우며, 배경은 매끄럽다.
+3. 청록색 그라데이션의 바다 표면에는 가느다란 은빛 반짝임이 일렁인다.
+
+| 규칙 | 언제 | 내용 |
+|---|---|---|
+| `clip_sky_cloud_sea_gradient_missing` | 옵트인 카드의 prompt(+`style`·`background`·`sky` 노트)에 세 원칙 중 하나라도 빠짐 (`missing_elements`) | warning — `rewrite_hint` = `SKY_CLOUD_SEA_CLAUSE`(영문 조항) |
+| `clip_sky_cloud_sea_gradient_conflict` | `flat/uniform/solid blue sky`·`cloudless sky`·`no clouds`·`단색 하늘` 같은 상충 표현 (`conflict_phrase`) | warning — 같은 `rewrite_hint` |
+
+- 옵트인: 카드 `sky_cloud_sea_gradient: true`(또는 `sky_cloud_sea`·`sky_sea_gradient`, 문자열/불리언/`{enabled: true}`), `style_rules: ["sky_cloud_sea_gradient"]`·`style_rule`·`style_preset` 이름, 또는 `options={"sky_cloud_sea_gradient": true}` / CLI `--sky-cloud-sea`.
+- 헬퍼: `compile_sky_cloud_sea_clause()` → `SKY_CLOUD_SEA_CLAUSE`(하늘 세로 그라데이션·구름 선명한 외곽선/부드러운 내부/매끄러운 하늘·청록 그라데이션 바다+은빛 반짝임).
+
+### 2. `mucha_closed_loop_gaze` — 무하 순환 시선 구도 (사용자 레퍼런스)
+
+무하(Alphonse Mucha) 구도처럼 **꽃·줄기·곡선 요소로 인물/얼굴을 한 바퀴 감싸**, 시선이 `①→②→③→④(얼굴)→⑤→①` **폐루프**를 돌아 프레임 밖으로 새지 않게 하는 구도.
+
+| 규칙 | 언제 | 내용 |
+|---|---|---|
+| `clip_mucha_closed_loop_missing` | 옵트인 카드의 prompt·`loop_steps`·`composition`에 감싸는 꽃·줄기·곡선(`enclosing_flowers_curves`) 또는 폐루프 시선 경로(`closed_loop_gaze_path`)가 빠짐 | warning — `rewrite_hint` = `compile_mucha_closed_loop_clause(...)` |
+| `clip_mucha_gaze_leak` | `looks off-frame`·`out of frame`·`화면 밖` 같은 시선 이탈 표현 (`conflict_phrase`) — `never`·`not`·`않` 등 부정형은 무시 | warning — 같은 `rewrite_hint` |
+
+- 옵트인: 카드 `mucha_closed_loop_gaze: true`(또는 `mucha_gaze_loop`·`closed_loop_gaze`), `composition_rules: ["mucha_closed_loop_gaze"]`·`composition` 이름, 또는 `options={"mucha_closed_loop_gaze": true}` / CLI `--mucha-gaze`.
+- 헬퍼: `compile_mucha_closed_loop_clause(loop_steps=None)` — 기본은 `① → ② → ③ → ④ (face) → ⑤ → ①`, 3개 이상 라벨 시퀀스·화살표 문자열·카드 dict를 주면 그 경로로 조항을 빌드.
+
+### 선언 예
+
+```json
+{
+  "clip_id": "c08",
+  "prompt": "girl on a coastal road, ... Sky: a clear vertical gradient — saturation high at the top and low at the horizon ...",
+  "sky_cloud_sea_gradient": true,
+  "mucha_closed_loop_gaze": true,
+  "loop_steps": ["①", "②", "③", "④ (face)", "⑤"]
+}
+```
+
+- **옵트인·호환**: 두 규칙 필드가 없는 기존 카드는 `checks["sky_cloud_sea_gradient"] == "skipped"`, `checks["mucha_closed_loop_gaze"] == "skipped"`로 남고 경고 수·통과 결과는 그대로다. `overrides`/`waivers`·`checks`/`severity`·`strict: true`(경고→error 승격)를 다른 규칙과 동일하게 따른다.
+- **상수 export**: `SKY_CLOUD_SEA_CLAUSE`, `MUCHA_CLOSED_LOOP_CLAUSE`, `SKY_CLOUD_SEA_ELEMENTS`, `MUCHA_LOOP_ELEMENTS`, `SKY_CLOUD_SEA_RULE_KEYS`, `MUCHA_LOOP_RULE_KEYS`.
+- **참고 규칙 문서**: `templates/style_rules_sky_sea_mucha.md`.
+- **테스트**: `tests/test_style_rules_optin.py` — 사용자 원문 3줄·무하 원문 통과, 누락/상충/시선 이탈 경고, 부정형 예외, 옵트인 경로·옵트아웃, 커스텀 loop_steps, override/off/strict, 카드별 스코프, CLI 플래그, MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -848,7 +897,8 @@ work/film-pipeline-mcp/
 │   ├── anime_action_skeleton.md         # 참고용 액션 프롬프트 뼈대 — Style→image_N 잠금→CAMERA LAW→SPEED RAMP→[0–Xs] 샷리스트→마무리 규칙 + 수율 경고(25× 버림, #0.5와 짝)
 │   ├── reset_5shot_sequence.json        # 2027-01-21 23:22 Flow 리셋용 5컷 스타터 (Gate 2~5 PASS)
 │   ├── reset_5shot_cast_manifest.json   # 그 템플릿의 cast-manifest/1 (cast_1·cast_4)
-│   └── take_ledger.json                 # 컷·테이크별 검수 원장 예시 스키마 take-ledger/1 (KEEP|CHECK|revise + note, 같은 review 블록을 카드에 부착)
+│   ├── take_ledger.json                 # 컷·테이크별 검수 원장 예시 스키마 take-ledger/1 (KEEP|CHECK|revise + note, 같은 review 블록을 카드에 부착)
+│   └── style_rules_sky_sea_mucha.md     # 2026-12-31 옵트인 시각 스타일·구도 레퍼런스 규칙 2종 — 하늘·구름·바다 3원칙 + 무하 순환 시선 구도(원문·영문 조항·선언 예)
 └── tests/
     ├── test_pipeline.py  # 87 tests (mcp 설치 시 서버 스모크 포함)
     ├── test_clip_gate.py # 129 tests — 카드 린트 + 지시 하드 게이트(Gates 2/3/4) (표준 라이브러리만, python3 -S 동작)
@@ -863,5 +913,6 @@ work/film-pipeline-mcp/
     ├── test_action_physics.py # #0.4 물리 5차원·손 접촉/기계 상태 가드·옵트인 호환·strict·CLI·clip_gate subcommand·MCP (68 tests)
     ├── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
     ├── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
+    ├── test_style_rules_optin.py # 2026-12-31 옵트인 레퍼런스 2종: sky_cloud_sea_gradient(하늘·구름·바다 3원칙)·mucha_closed_loop_gaze(무하 순환 시선 구도)·원문 통과·누락/상충/시선 이탈 warning·부정형 예외·CLI·MCP 55툴 (32 tests)
     └── test_stitch_previz_optin.py # 2026-12-29 옵트인 경고 2종: stitch_frame_stability(동작 이음 발 뜬 프레임)·previz_proxies(유체·입자 도형 프록시)·[가설/힌트] 출처·미선언 skipped·CLI·MCP 55툴
 ```

@@ -2238,6 +2238,21 @@ def clip_gate_check(card: dict | list | str | None = None,
     -> clip_previz_fluid_shape_proxy warning (단순 도형 프록시를 참조 영상에
     넣으면 '실제 물보라'를 글로 써도 구슬/도형으로 렌더될 수 있음 — 유체·
     입자는 프리비즈에서 제거 권장).
+
+    Opt-in visual style / composition reference rules (2026-12-31, warning
+    only, 'skipped' unless the card/options declare them):
+    sky_cloud_sea_gradient — 하늘·구름·바다 3원칙(하늘은 세로 방향 변화:
+    채도 높음→낮음·명도 낮음→높음; 구름은 외곽선 선명·내부 부드러움·배경
+    매끄러움; 청록 그라데이션 바다 표면에 가느다란 은빛 반짝임). The chosen
+    prompt text is a proxy: a missing principle ->
+    clip_sky_cloud_sea_gradient_missing, flat/uniform/cloudless sky wording
+    -> clip_sky_cloud_sea_gradient_conflict; both carry rewrite_hint =
+    compile_sky_cloud_sea_clause(). mucha_closed_loop_gaze — 무하 순환 시선
+    구도(꽃·줄기·곡선으로 얼굴을 한 바퀴 감싸 시선이 ①→②→③→④ 얼굴→⑤→①
+    폐루프): missing enclosing flowers/curves or the loop path ->
+    clip_mucha_closed_loop_missing; gaze-out-of-frame wording ->
+    clip_mucha_gaze_leak (negated forms ignored); rewrite_hint =
+    compile_mucha_closed_loop_clause().
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "

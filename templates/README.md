@@ -5,6 +5,7 @@
 | `reset_5shot_sequence.json` | **2027-01-21 23:22 KST Flow 리셋 직후 바로 쏘는 5컷(50cr) 스타터 시퀀스** — Gate 2~5 PASS 검증본 |
 | `reset_5shot_cast_manifest.json` | 위 시퀀스의 `cast-manifest/1` (`cast_1`·`cast_4`, 실제 v5 앵커 파일은 `anchors/`에 복사하거나 `anchor_path`를 바꾼다) |
 | `take_ledger.json` | 컷·테이크별 검수 원장 예시 스키마 `take-ledger/1` — `{cut_id, take, trace_id, verdict(KEEP\|CHECK\|revise), note}`. 같은 `review` 블록을 컷 카드에 붙이면 `clip_gate`의 옵트인 `take_review` 검사가 돈다 |
+| `style_rules_sky_sea_mucha.md` | 2026-12-31 옵트인 시각 연출 레퍼런스 규칙 2종 — `sky_cloud_sea_gradient`(하늘·구름·바다 3원칙) · `mucha_closed_loop_gaze`(무하 순환 시선 구도 ①→②→③→④(얼굴)→⑤→①). 원문·영문 조항·옵트인 선언 예 |
 
 ## 쓰는 법
 

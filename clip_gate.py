@@ -200,6 +200,35 @@ and returns a structured ``clip-gate/1`` verdict:
    marked removed / disabled / proxy none are ignored.
    [가설/힌트] 2026-12-29 3편(손오공 vs 메두사, 시댄스 실사풍 74초) 실전
    메모 기반 힌트; A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님.
+29. ``sky_cloud_sea_gradient`` — opt-in visual style reference rule
+   (2026-12-31, 영민 님 제공 레퍼런스 영상 + 사용자 원문 3줄: 하늘은 세로
+   방향으로 뚜렷한 변화 — 채도 높음→낮음, 명도 낮음→높음 / 구름은 외곽선이
+   선명하고 내부는 부드러우며 배경은 매끄러움 / 청록색 그라데이션 바다
+   표면에 가느다란 은빛 반짝임이 일렁임).  Opt-in: the card declares
+   ``sky_cloud_sea_gradient`` (or ``sky_cloud_sea`` / a ``style_rules``
+   entry / options flag).  Warning only — a prompt text proxy: when the
+   chosen prompt lacks one of the three principles
+   (``clip_sky_cloud_sea_gradient_missing``) it carries
+   ``rewrite_hint`` = ``SKY_CLOUD_SEA_CLAUSE``; wording that contradicts
+   them (flat/uniform sky, cloudless sky, 단색 하늘 ...) raises
+   ``clip_sky_cloud_sea_gradient_conflict``.  Pure helper
+   ``compile_sky_cloud_sea_clause()`` returns the clause; no new MCP tool.
+   [원문] 사용자 제공 레퍼런스(2026-12-31) 기반 규칙 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
+30. ``mucha_closed_loop_gaze`` — opt-in composition reference rule
+   (2026-12-31, 영민 님 제공 이미지 레퍼런스(무하 구도 번호 주석 ①~⑤) —
+   꽃과 줄기로 얼굴을 한 바퀴 감싸 시선이 ①→②→③→④(얼굴)→⑤→① 폐루프를
+   돌아 프레임 밖으로 새지 않음).  Opt-in: the card declares
+   ``mucha_closed_loop_gaze`` (or ``mucha_gaze_loop`` /
+   ``closed_loop_gaze`` / a ``composition_rules`` entry / options flag).
+   When the prompt (or ``loop_steps``) lacks enclosing flowers/curves or the
+   closed-loop gaze path -> ``clip_mucha_closed_loop_missing`` (with
+   ``rewrite_hint`` = ``compile_mucha_closed_loop_clause()``); wording that
+   sends the gaze out of the frame -> ``clip_mucha_gaze_leak`` (negated
+   forms like 'never out of the frame' are ignored).  Pure helper
+   ``compile_mucha_closed_loop_clause()``; no new MCP tool.
+   [원문] 사용자 제공 레퍼런스(2026-12-31) 기반 규칙 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -254,7 +283,13 @@ Input card keys (aliases accepted where noted)::
     #   stitch_frame_state, airborne / takeoff / jump_start / feet_off_ground;
     #   previz_proxies (list | dict), previz_proxy, previs_proxies,
     #   proxy_objects, previz.proxies, blocking.previz_proxies
-    # options: mid_transition_split, turnaround_separation
+    # 2026-12-31 opt-in visual style / composition reference rules:
+    #   sky_cloud_sea_gradient (bool | str | dict), sky_cloud_sea;
+    #   mucha_closed_loop_gaze (bool | str | dict), mucha_gaze_loop,
+    #   closed_loop_gaze; style_rules / visual_style_rules /
+    #   composition_rules / style_rule / style_preset / composition (names)
+    # options: mid_transition_split, turnaround_separation,
+    #          sky_cloud_sea_gradient, mucha_closed_loop_gaze, style_rules
 
 Result (``clip-gate/1``)::
 
@@ -277,9 +312,13 @@ __all__ = [
     "check_sequence_directing_gates", "check_pregen_declaration",
     "PREGEN_DECLARATION_FIELDS",
     "compile_motion_text", "compile_language_clause",
+    "compile_sky_cloud_sea_clause", "compile_mucha_closed_loop_clause",
     "MOTION_SLOT_FIELDS", "TAKE_REVIEW_VERDICTS",
     "STITCH_FRAME_SUGGESTED_OFFSET_S", "STITCH_MID_ACTION_MODES",
     "STITCH_UNSTABLE_STATES", "PREVIZ_PROXY_KEYS",
+    "SKY_CLOUD_SEA_CLAUSE", "MUCHA_CLOSED_LOOP_CLAUSE",
+    "SKY_CLOUD_SEA_ELEMENTS", "MUCHA_LOOP_ELEMENTS",
+    "SKY_CLOUD_SEA_RULE_KEYS", "MUCHA_LOOP_RULE_KEYS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -332,7 +371,10 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "motion_breakdown", "take_review", "language_declaration",
                 # --- 2026-12-29 opt-in warnings (3편 실전 메모, [가설/힌트]):
                 #     mid-action stitch frame stability + previz fluid proxy ---
-                "stitch_frame_stability", "previz_proxies")
+                "stitch_frame_stability", "previz_proxies",
+                # --- 2026-12-31 opt-in visual style / composition reference
+                #     rules: sky/cloud/sea 3 principles + Mucha closed-loop gaze ---
+                "sky_cloud_sea_gradient", "mucha_closed_loop_gaze")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -668,6 +710,41 @@ RULES: dict[str, tuple[str, str, str]] = {
         "beads/shapes even when the prompt says 'real water splash'; remove "
         "fluids/particles from the previz). [가설/힌트] 2026-12-29 3편 실전 "
         "메모 기반, A/B 대조군 없음·중간 업데이트 혼재 → 인과 확정 아님",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-31 — opt-in visual style / composition reference rules
+    # (영민 님 제공 레퍼런스: 하늘·구름·바다 3원칙 영상 + 무하 순환 시선 구도
+    # 이미지).  Warning only, 'skipped' unless the card declares the rule.
+    # [원문] 사용자 제공 레퍼런스(2026-12-31) 기반 — 생성기 강제 아님.
+    # ------------------------------------------------------------------
+    "clip_sky_cloud_sea_gradient_missing": (
+        "sky_cloud_sea_gradient", "warning",
+        "하늘·구름·바다 3원칙: prompt에 하늘 세로 그라데이션(채도 높음→낮음·"
+        "명도 낮음→높음), 구름(선명한 외곽선·부드러운 내부·매끄러운 하늘 "
+        "배경), 바다(청록 그라데이션 표면·가느다란 은빛 반짝임) 세 원칙을 "
+        "넣거나 "
+        "rewrite_hint(compile_sky_cloud_sea_clause())를 덧붙이세요 "
+        "[원문] 사용자 제공 레퍼런스(2026-12-31)",
+    ),
+    "clip_sky_cloud_sea_gradient_conflict": (
+        "sky_cloud_sea_gradient", "warning",
+        "하늘·구름·바다 3원칙을 켠 카드에 '단색/평평한 하늘'·'구름 없는 "
+        "하늘' 같은 상충 표현이 있음 — rewrite_hint(compile_sky_cloud_sea_"
+        "clause()) 조항으로 교체하세요 [원문] 사용자 제공 레퍼런스"
+        "(2026-12-31)",
+    ),
+    "clip_mucha_closed_loop_missing": (
+        "mucha_closed_loop_gaze", "warning",
+        "꽃·줄기·곡선으로 얼굴을 한 바퀴 감싸고 시선을 ①→②→③→④(얼굴)→"
+        "⑤→① 폐루프로 돌리는 구도를 prompt·loop_steps에 선언하거나 "
+        "rewrite_hint(compile_mucha_closed_loop_clause())를 덧붙이세요 "
+        "[원문] 사용자 제공 레퍼런스(2026-12-31)",
+    ),
+    "clip_mucha_gaze_leak": (
+        "mucha_closed_loop_gaze", "warning",
+        "무하 순환 시선 구도를 켠 카드에 '화면 밖 응시' 같은 표현이 있음 — "
+        "시선이 프레임 안 폐루프(①→②→③→④ 얼굴→⑤→①)를 돌게 고치세요 "
+        "[원문] 사용자 제공 레퍼런스(2026-12-31)",
     ),
 }
 
@@ -5008,6 +5085,294 @@ def compile_language_clause(voice_lang=None, sub_lang=None) -> str:
     return clause[0].upper() + clause[1:] + "."
 
 
+# ---------------------------------------------------------------------
+# 2026-12-31 — opt-in visual style / composition reference rules
+# (영민 님 제공 레퍼런스 2건: 하늘·구름·바다 3원칙 영상 + 무하 순환 시선 구도
+#  이미지).  Warning only; 'skipped' unless the card opts in.
+# [원문] 사용자 제공 레퍼런스(2026-12-31) 기반 — 생성기 강제 아님.
+# ---------------------------------------------------------------------
+
+SKY_CLOUD_SEA_RULE_KEYS = ("sky_cloud_sea_gradient", "sky_cloud_sea",
+                           "sky_sea_gradient")
+MUCHA_LOOP_RULE_KEYS = ("mucha_closed_loop_gaze", "mucha_gaze_loop",
+                        "closed_loop_gaze")
+_STYLE_RULE_HOLDER_KEYS = ("style_rules", "visual_style_rules",
+                           "composition_rules", "style_rule",
+                           "style_preset", "composition")
+_STYLE_RULE_NAMES = {
+    "sky": ("sky_cloud_sea_gradient", "sky_cloud_sea", "sky_sea_gradient",
+            "하늘·구름·바다", "하늘구름바다"),
+    "mucha": ("mucha_closed_loop_gaze", "mucha_gaze_loop",
+              "closed_loop_gaze", "mucha", "무하"),
+}
+_STYLE_RULE_OFF_VALUES = ("off", "no", "none", "false", "0",
+                          "disabled")
+
+# English prompt clause, faithful to the user's 3 lines (2026-12-31 [원문]):
+#   1. 하늘은 세로 방향으로 뚜렷한 변화 — 채도 높음→낮음, 명도 낮음→높음
+#   2. 구름은 외곽선이 선명, 내부는 부드러움, 배경(하늘)은 매끄러움
+#   3. 청록색 그라데이션 바다 표면에 가느다란 은빛 반짝임이 일렁임
+SKY_CLOUD_SEA_CLAUSE = (
+    "Sky: a clear vertical gradient — saturation high at the top and low "
+    "at the horizon, brightness dark at the top and brightening toward "
+    "the horizon. Clouds: crisp, defined outer outlines with soft "
+    "interiors against a smooth sky background. Sea: a teal gradient "
+    "surface with thin silver sparkles shimmering across it."
+)
+
+# Mucha closed-loop gaze (2026-12-31 [원문]): 꽃·줄기·곡선으로 얼굴을 한 바퀴
+# 감싸 시선이 ①→②→③→④(얼굴)→⑤→① 폐루프로 돌게 해 프레임 밖으로 새지 않게.
+MUCHA_CLOSED_LOOP_CLAUSE = (
+    "Composition (Mucha closed-loop gaze): flowers, stems and curved "
+    "elements wrap one full turn around the figure so the face sits inside "
+    "the loop; the gaze travels in a closed loop ① → ② → ③ → ④ (face) → "
+    "⑤ → ① and never leaks out of the frame."
+)
+
+# (element name, subject pattern, property pattern) — prompt-text proxy only.
+SKY_CLOUD_SEA_ELEMENTS = (
+    ("sky_vertical_gradient",
+     r"(?:sky|하늘)",
+     r"(?:gradient|gradation|그라데이션|vertical|세로|top|upper|상단|위쪽|"
+     r"horizon|지평선|채도|saturation|brightness|명도)"),
+    ("cloud_outline_soft_interior",
+     r"(?:clouds?|구름)",
+     r"(?:outline|outlines|윤곽|외곽선|테두리|crisp|선명|soft|부드러|"
+     r"smooth|매끄러)"),
+    ("sea_teal_silver_sparkle",
+     r"(?:sea|ocean|water\s+surface|바다|수면|해수)",
+     r"(?:teal|청록|turquoise|silver|은빛|은색|sparkle|sparkles|glint|"
+     r"shimmer|glitter|반짝|일렁)"),
+)
+
+# (element name, subject pattern, property pattern) — property "" = subject only.
+MUCHA_LOOP_ELEMENTS = (
+    ("enclosing_flowers_curves",
+     r"(?:flowers?|petals?|blooms?|blossoms?|stems?|vines?|leaves|floral|"
+     r"garland|wreath|꽃|줄기|잎|덩굴|화환|곡선)",
+     r"(?:wrap|wraps|wrapping|surround|surrounds|encircle|encircles|"
+     r"enclose|encloses|around|frames?|framed|cradle|cradles|감싸|에워|"
+     r"둘러|두르|한\s*바퀴|한바퀴)"),
+    ("closed_loop_gaze_path",
+     r"(?:closed[\s-]?loop|gaze\s+(?:loop|cycle|path)|"
+     r"loop\s+of\s+(?:the\s+)?gaze|폐루프|순환\s*시선|시선\s*순환|"
+     r"시선[^.\n]{0,16}돌|한\s*바퀴[^.\n]{0,8}돌|번호\s*순서|"
+     r"①[^①]{0,40}②[^②]{0,40}③|1\s*(?:→|->)\s*2\s*(?:→|->)\s*3|"
+     r"\b1\b[^0-9]{0,12}\b2\b[^0-9]{0,12}\b3\b[^0-9]{0,12}\b4\b|"
+     r"맴돌)",
+     r""),
+)
+
+_SKY_FLAT_CONFLICT_RE = re.compile(
+    r"\b(?:flat|uniform|solid|plain|single[\s-]?colou?r)\s+(?:blue\s+)?"
+    r"sky\b|\bcloudless\s+sky\b|\b(?:no|without)\s+clouds?\b|"
+    r"\bflat[\s-]?colou?red\s+clouds?\b|"
+    r"단색\s*하늘|균일한\s*하늘|평평한\s*하늘|구름\s*없는\s*하늘|구름\s*없이",
+    re.IGNORECASE)
+
+_MUCHA_GAZE_LEAK_RE = re.compile(
+    r"\b(?:look(?:s|ing)?|gaz(?:e|es|ing)|glanc(?:e|es|ing))\s+"
+    r"(?:out|off)\b[^.\n]{0,24}?\b(?:frame|picture|image|canvas)\b|"
+    r"\boff[\s-]?frame\b|\bout\s+of\s+(?:the\s+)?frame\b|"
+    r"화면\s*밖|프레임\s*밖|그림\s*밖|시선이\s*밖|밖으로\s*새",
+    re.IGNORECASE)
+
+_MUCHA_NEGATION_RE = re.compile(
+    r"\b(?:never|not|no|without|avoid|avoids|avoiding|prevent|prevents|"
+    r"don'?t|doesn'?t|does\s+not|do\s+not|won'?t|stays?\s+inside)\b|"
+    r"않|말|금지",
+    re.IGNORECASE)
+
+
+def _style_rule_value_on(value) -> bool:
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return False
+        return s.lower() not in _STYLE_RULE_OFF_VALUES
+    if isinstance(value, dict):
+        if value.get("enabled") is False:
+            return False
+        if "enabled" in value and _truthy(value.get("enabled")):
+            return True
+        return any(v is not False and v is not None for v in value.values())
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return True
+
+
+def _style_rule_requested(card: dict, opts: dict, kind: str):
+    """(requested, source) — did the card/options opt in to this rule?"""
+    keys = SKY_CLOUD_SEA_RULE_KEYS if kind == "sky" else MUCHA_LOOP_RULE_KEYS
+    names = _STYLE_RULE_NAMES[kind]
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in keys:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return True, f"{holder_name}.{key}"
+        for key in _STYLE_RULE_HOLDER_KEYS:
+            if key not in holder:
+                continue
+            for text in _flatten_strings(holder.get(key)):
+                low = text.lower()
+                if any(n in low for n in names):
+                    return True, f"{holder_name}.{key}"
+    return False, None
+
+
+def _style_rule_text(card: dict, text_keys, extra_keys) -> str:
+    parts = [t for _k, t in _collect_prompt_text(card, text_keys)]
+    for key in extra_keys:
+        if key in card:
+            parts.extend(_flatten_strings(card.get(key)))
+    return "\n".join(p for p in parts if p.strip())
+
+
+def compile_sky_cloud_sea_clause() -> str:
+    """Canonical English clause for the sky/cloud/sea 3-principle rule
+    (pure helper, no MCP tool; 2026-12-31 [원문] 사용자 제공 레퍼런스)."""
+    return SKY_CLOUD_SEA_CLAUSE
+
+
+def compile_mucha_closed_loop_clause(loop_steps=None) -> str:
+    """Canonical English clause for the Mucha closed-loop gaze rule (pure
+    helper, no MCP tool).  ``loop_steps`` may be an ordered sequence of 3+
+    labels (e.g. ``['①', '②', '③', '④ (face)', '⑤']``), an arrow-joined string,
+    or a card dict carrying ``loop_steps`` / ``gaze_loop`` /
+    ``mucha_closed_loop_gaze``; omitted -> the default ①→②→③→④(face)→⑤→① path.
+    """
+    if isinstance(loop_steps, dict):
+        card = loop_steps
+        loop_steps = None
+        for key in ("loop_steps", "gaze_loop", "mucha_closed_loop_gaze",
+                    "closed_loop_gaze"):
+            val = card.get(key)
+            if isinstance(val, (list, tuple)) and val:
+                loop_steps = val
+                break
+    if loop_steps is None:
+        return MUCHA_CLOSED_LOOP_CLAUSE
+    if isinstance(loop_steps, str):
+        loop_steps = re.split(r"\s*(?:→|->|>)\s*", loop_steps.strip())
+    if not isinstance(loop_steps, (list, tuple)):
+        raise ValueError("loop_steps must be a sequence of 3+ labels")
+    steps = [str(s).strip() for s in loop_steps if str(s).strip()]
+    if len(steps) < 3:
+        raise ValueError("loop_steps needs at least 3 non-empty labels "
+                         "(e.g. ['①', '②', '③', '④ (face)', '⑤'])")
+    path = " → ".join(steps + [steps[0]])
+    return (
+        "Composition (Mucha closed-loop gaze): flowers, stems and curved "
+        "elements wrap one full turn around the figure so the face sits "
+        f"inside the loop; the gaze travels in a closed loop {path} and "
+        "never leaks out of the frame."
+    )
+
+
+def _check_sky_cloud_sea_gradient(card: dict, text_keys, opts: dict):
+    """Opt-in sky/cloud/sea 3-principle reference rule (2026-12-31 [원문])."""
+    requested, source = _style_rule_requested(card, opts, "sky")
+    if not requested:
+        return None  # skipped: the card did not opt in
+    text = _style_rule_text(
+        card, text_keys,
+        ("sky_cloud_sea_gradient", "sky_cloud_sea", "sky_sea_gradient",
+         "style", "style_note", "background", "sky"))
+    has_text = bool(text.strip())
+    missing = [name for name, subj, prop in SKY_CLOUD_SEA_ELEMENTS
+               if not has_text
+               or not (re.search(subj, text, re.IGNORECASE)
+                       and re.search(prop, text, re.IGNORECASE))]
+    out: list[dict] = []
+    conflict = _SKY_FLAT_CONFLICT_RE.search(text) if has_text else None
+    if conflict:
+        phrase = conflict.group(0).strip()
+        out.append({
+            "rule": "clip_sky_cloud_sea_gradient_conflict",
+            "detail": (
+                f"sky/cloud/sea 3원칙을 켠 카드({source})에 상충 표현 "
+                f"'{phrase}' — 하늘은 세로 그라데이션(채도 높음→낮음·명도 "
+                "낮음→높음), 구름은 선명한 외곽선·부드러운 내부, 바다 "
+                "표면은 청록 그라데이션·가느다란 은빛 반짝임으로 표현하세요 "
+                "[원문] 사용자 제공 레퍼런스(2026-12-31)"),
+            "style_rule_source": source,
+            "conflict_phrase": phrase,
+            "rewrite_hint": SKY_CLOUD_SEA_CLAUSE,
+        })
+    if missing:
+        out.append({
+            "rule": "clip_sky_cloud_sea_gradient_missing",
+            "detail": (
+                f"sky/cloud/sea 3원칙을 켠 카드({source})의 프롬프트에 빠진 "
+                f"원칙: {', '.join(missing)} — 하늘 세로 그라데이션(채도 "
+                "높음→낮음·명도 낮음→높음) / 구름 선명한 외곽선·부드러운 "
+                "내부·매끄러운 하늘 배경 / 바다 청록 그라데이션·가느다란 "
+                "은빛 반짝임을 넣거나 rewrite_hint를 덧붙이세요 "
+                "[원문] 사용자 제공 레퍼런스(2026-12-31)"),
+            "style_rule_source": source,
+            "missing_elements": missing,
+            "rewrite_hint": SKY_CLOUD_SEA_CLAUSE,
+        })
+    return out
+
+
+def _negated_before(text: str, pos: int, window: int = 32) -> bool:
+    return bool(_MUCHA_NEGATION_RE.search(text[max(0, pos - window):pos]))
+
+
+def _check_mucha_closed_loop_gaze(card: dict, text_keys, opts: dict):
+    """Opt-in Mucha closed-loop gaze composition rule (2026-12-31 [원문])."""
+    requested, source = _style_rule_requested(card, opts, "mucha")
+    if not requested:
+        return None  # skipped: the card did not opt in
+    text = _style_rule_text(
+        card, text_keys,
+        ("mucha_closed_loop_gaze", "mucha_gaze_loop", "closed_loop_gaze",
+         "loop_steps", "gaze_loop", "composition", "composition_note",
+         "gaze"))
+    missing: list[str] = []
+    for name, subj, prop in MUCHA_LOOP_ELEMENTS:
+        if not re.search(subj, text, re.IGNORECASE) or (
+                prop and not re.search(prop, text, re.IGNORECASE)):
+            missing.append(name)
+    out: list[dict] = []
+    for m in _MUCHA_GAZE_LEAK_RE.finditer(text):
+        if _negated_before(text, m.start()):
+            continue
+        phrase = m.group(0).strip()
+        out.append({
+            "rule": "clip_mucha_gaze_leak",
+            "detail": (
+                f"mucha_closed_loop_gaze를 켠 카드({source})에 시선을 프레임 "
+                f"밖으로 보내는 표현 '{phrase}' — 꽃·줄기·곡선으로 얼굴을 "
+                "한 바퀴 감싸 시선이 ①→②→③→④(얼굴)→⑤→① 폐루프를 돌게 "
+                "고치세요 [원문] 사용자 제공 레퍼런스(2026-12-31)"),
+            "style_rule_source": source,
+            "conflict_phrase": phrase,
+            "rewrite_hint": compile_mucha_closed_loop_clause(card),
+        })
+        break
+    if missing:
+        out.append({
+            "rule": "clip_mucha_closed_loop_missing",
+            "detail": (
+                f"mucha_closed_loop_gaze를 켠 카드({source})의 프롬프트·"
+                f"loop_steps에 빠진 요소: {', '.join(missing)} — 꽃·줄기·"
+                "곡선으로 얼굴을 한 바퀴 감싸고(①→②→③→④ 얼굴→⑤→①) 시선이 "
+                "그림 안 폐루프를 돌게 선언하거나 rewrite_hint를 덧붙이세요 "
+                "[원문] 사용자 제공 레퍼런스(2026-12-31)"),
+            "style_rule_source": source,
+            "missing_elements": missing,
+            "rewrite_hint": compile_mucha_closed_loop_clause(card),
+        })
+    return out
+
+
 # ---- sequence gate ---------------------------------------------------
 
 def _emit_into(cand: dict, card: dict, options: dict, label, idx,
@@ -5362,6 +5727,13 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     #     "skipped" (None) when the card does not declare the block ---
     emit(_check_stitch_frame_stability(card, opts), "stitch_frame_stability")
     emit(_check_previz_proxies(card, opts), "previz_proxies")
+    # --- 2026-12-31 opt-in visual style / composition reference rules
+    #     (하늘·구름·바다 3원칙 + 무하 순환 시선 구도) — each stays "skipped"
+    #     (None) unless the card/options opt in ---
+    emit(_check_sky_cloud_sea_gradient(card, text_keys, opts),
+         "sky_cloud_sea_gradient")
+    emit(_check_mucha_closed_loop_gaze(card, text_keys, opts),
+         "mucha_closed_loop_gaze")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
@@ -5543,6 +5915,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="#0.7: also scan prompt text for 2+ state transitions (A->B->C split)")
     p_card.add_argument("--turnaround", action="store_true",
                         help="#0.7: also scan prompt text for a six-face turnaround listing")
+    p_card.add_argument("--sky-cloud-sea", action="store_true",
+                        dest="sky_cloud_sea",
+                        help="opt-in: sky/cloud/sea 3-principle reference rule check")
+    p_card.add_argument("--mucha-gaze", action="store_true",
+                        dest="mucha_gaze",
+                        help="opt-in: Mucha closed-loop gaze composition rule check")
 
     p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
     p_cards.add_argument("path")
@@ -5550,6 +5928,10 @@ def main(argv: list[str] | None = None) -> int:
     p_cards.add_argument("--pregen", action="store_true")
     p_cards.add_argument("--mid-transition", action="store_true")
     p_cards.add_argument("--turnaround", action="store_true")
+    p_cards.add_argument("--sky-cloud-sea", action="store_true",
+                         dest="sky_cloud_sea")
+    p_cards.add_argument("--mucha-gaze", action="store_true",
+                         dest="mucha_gaze")
 
     p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
     p_seq.add_argument("path")
@@ -5589,7 +5971,9 @@ def main(argv: list[str] | None = None) -> int:
     options = {} if (getattr(args, "directing", False)
                      or getattr(args, "pregen", False)
                      or getattr(args, "mid_transition", False)
-                     or getattr(args, "turnaround", False)) else None
+                     or getattr(args, "turnaround", False)
+                     or getattr(args, "sky_cloud_sea", False)
+                     or getattr(args, "mucha_gaze", False)) else None
     if getattr(args, "directing", False):
         options["directing_gates"] = True
     if getattr(args, "pregen", False):
@@ -5598,6 +5982,10 @@ def main(argv: list[str] | None = None) -> int:
         options["mid_transition_split"] = True
     if getattr(args, "turnaround", False):
         options["turnaround_separation"] = True
+    if getattr(args, "sky_cloud_sea", False):
+        options["sky_cloud_sea_gradient"] = True
+    if getattr(args, "mucha_gaze", False):
+        options["mucha_closed_loop_gaze"] = True
     if args.cmd == "card":
         res = check_clip_card(data, options=options)
     elif args.cmd == "cards":

@@ -21,7 +21,7 @@
 
 | 도구 | 감싸는 곳 | 실제로 잡는 것 |
 |---|---|---|
-| `clip_gate_check` | `clip_gate.py` | 컷 카드/컷 플랜 사전 린트 `clip-gate/1`: freeze-end 문구·단일 규칙 초과·피격 반동 누락·시작 그림 앵커·이음매 연속성·대사 립싱크 리마인더 · WORLD_LOCK(`entity_lock_missing`) · 선언 배속 `playback_speed_x`(1.0–1.35×)·`speed_jump_cliff`(인접 ≤0.25×)·VFX 표면 결속·강체 인과. 옵트인: directing gates(Gates 2/3/4 — 반복 정면 앵글·`shot_purpose` 누락·무목적 VFX·날 한글·이름 라벨·균등 비짐), `pregen_declaration`(Gate 5), #0.7 전환 분할/체이닝 드리프트/턴어라운드, `motion` 3슬롯, `take_review`, `language_declaration`, 경고 2종(`stitch_frame_stability`·`previz_proxies`). 전 규칙 override 가능 |
+| `clip_gate_check` | `clip_gate.py` | 컷 카드/컷 플랜 사전 린트 `clip-gate/1`: freeze-end 문구·단일 규칙 초과·피격 반동 누락·시작 그림 앵커·이음매 연속성·대사 립싱크 리마인더 · WORLD_LOCK(`entity_lock_missing`) · 선언 배속 `playback_speed_x`(1.0–1.35×)·`speed_jump_cliff`(인접 ≤0.25×)·VFX 표면 결속·강체 인과. 옵트인: directing gates(Gates 2/3/4 — 반복 정면 앵글·`shot_purpose` 누락·무목적 VFX·날 한글·이름 라벨·균등 비짐), `pregen_declaration`(Gate 5), #0.7 전환 분할/체이닝 드리프트/턴어라운드, `motion` 3슬롯, `take_review`, `language_declaration`, 경고 2종(`stitch_frame_stability`·`previz_proxies`), 2026-12-31 옵트인 시각 레퍼런스 2종(`sky_cloud_sea_gradient`·`mucha_closed_loop_gaze` — warning 전용, 미선언 시 skipped). 전 규칙 override 가능 |
 | `pregen_declaration_check` | `clip_gate.py` | **Gate 5**: 컷마다 `shot_purpose`·`entity_lock`·`appearance_prop_flow`·`playback_speed_x`·`handle_overlap` 5필드 누락/모호/범위 위반 → fail-closed error |
 | `model_fit_check` | `model_profiles.py` + `model_profiles.json` | 모델 5종 프로파일 대조: 길이·해상도·독립 피사체·빠른 동작·소품 수 보존·프롬프트 단어 cap·컷 간 동일인물 + `recommended_model` |
 | `action_physics_check` | `action_physics.py` | 전투 5차원(`weight_transfer`·`recoil_reaction`·`transition_gap`·`weapon_space_fit`·`footwork_pivot`) + `hand_contact` end_frame 가드·`mechanism_state` 가드. 옵트인, `strict=True`면 fail-closed |
