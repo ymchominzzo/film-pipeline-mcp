@@ -765,6 +765,66 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 - **참고 규칙 문서**: `templates/style_rules_sky_sea_mucha.md`.
 - **테스트**: `tests/test_style_rules_optin.py` — 사용자 원문 3줄·무하 원문 통과, 누락/상충/시선 이탈 경고, 부정형 예외, 옵트인 경로·옵트아웃, 커스텀 loop_steps, override/off/strict, 카드별 스코프, CLI 플래그, MCP 55툴.
 
+## 옵트인 레퍼런스 누출·식별점·수리 3줄 규칙 3종 — `reference_sheet_leak_guard` · `identity_marker_floor` · `repair_3line_contract` (2026-12-31)
+
+2026-12-31 영상 레퍼런스 요약(`guides/video-ref-digest-2026-12-31.md`)의 `#39` うきよ(설정화 본편 누출 방지·식별점 4개+강성 분리)와 `#28` PENGUINJA(3장 나란히 비교·수정 요청 3줄 포맷)에서 **결정적으로 기계 검사할 수 있는 규칙만** 옵트인·경고 전용으로 흡수했다. 새 MCP 도구 없음(55개 유지), 선언이 없으면 `checks[name] == "skipped"`다. 모두 프롬프트 텍스트 프록시 판정이며 생성기가 실제로 그린 그림을 판정하지 않는다(`[원문]` 기반 — 생성기 강제 아님).
+
+### 1. `reference_sheet_leak_guard` — 첫 프레임 설정화 누출 방지 (#39 うきよ ①·②)
+
+옵트인: 카드 `first_frame_is_reference_sheet: true`(문자열/딕셔너리 허용, 별칭 `first_frame_reference_sheet`·`reference_sheet_first_frame`), 또는 `options={"reference_sheet_leak_guard": true}` / CLI `--reference-sheet`.
+
+| 규칙 | 언제 | 내용 |
+|---|---|---|
+| `clip_reference_sheet_declaration_missing` | 옵트인 카드의 prompt(+`reference_sheet_header`·`first_frame`·`opening` 등)에 (a) 첫 프레임이 설정화이며 본편이 아님 선언 · hard cut to shot 1 · never shown again 중 빠진 것 (`missing_parts`) | warning — `rewrite_hint` = `compile_reference_sheet_header(...)` |
+| `clip_reference_sheet_panel_exclusion_missing` | 흰 배경·패널 구분선·panel grid를 화면에 노출하지 말라는 배제 조항이 없음 | warning — `rewrite_hint` = `REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE` |
+
+- **헬퍼** `compile_reference_sheet_header(panels=None, mob_desaturation=True, *, include_exclusion=True)` → 영문 3문장 `REFERENCE SHEET.` 헤더 + 선택적 패널 역할 줄(`{위치: 역할}` dict·목록·문자열, 카드 dict도 읽음) + 배경 모브 채도 저하 노트(`MOB_DESATURATION_NOTE`) + 배제 조항. 이 출력을 그대로 프롬프트에 붙이면 두 규칙을 모두 통과한다.
+
+### 2. `identity_marker_floor` — 식별점 하한 + 강성 부위 변형 금지 (#39 うきよ ③)
+
+옵트인: 카드(또는 `character`·`character_spec`·`identity`·`character_specs` 스펙)에 `identity_markers`(문자열 목록/콤마열) 그리고/또는 `rigid_parts`·`soft_parts`를 선언.
+
+| 규칙 | 언제 | 내용 |
+|---|---|---|
+| `clip_identity_marker_floor_unmet` | 선언한 식별점 중 컷 프롬프트에 언급된 것이 `min_visible_markers`(기본 2)개 미만 (`matched_markers`·`missing_markers`) | warning — 대소문자 무시 부분/토큰 매칭(영문은 단어 경계+복수형 허용, 한글은 부분 문자열). `rewrite_hint`에 모든 컷에서 보일 식별점 목록 |
+| `clip_rigid_part_deform` | `rigid_parts`(금속 장식·안경·뿔 등)가 같은 절에서 bend/stretch/squash/deform/warp/휘어/구부/늘어나/변형 같은 변형 동사와 직접 묶임 (`rigid_part`·`deform_verb`·`clause`) | warning — `never bends`·`bend하지 않` 같은 부정형은 무시. 흔들림은 `soft_parts`로 분리 |
+
+### 3. `repair_3line_contract` — 수정 요청 3줄 포맷 (#28 PENGUINJA ③)
+
+옵트인: 카드 `repair_mode: true` 또는 `repair_contract` dict/list 공급(옵션 `repair_mode`·`repair_3line_contract` / CLI `--repair-contract`).
+
+| 규칙 | 언제 | 내용 |
+|---|---|---|
+| `clip_repair_contract_incomplete` | `keep`(남길 것) · `fix`(고칠 것) · `pass_criterion`(합격 눈표) 중 빈 줄이 있음 (`missing_lines`) | warning — `rewrite_hint` = `REPAIR_3LINE_HINT` |
+| `clip_repair_pass_criterion_not_visible` | `pass_criterion`에 화면에 보이는 결과(틈·배경·간격·visible·gap·background·보일·틈 …)가 없음 | warning — “무엇이 보이면 성공인가”를 눈에 보이는 문장으로 |
+
+- `repair_contract`는 `{"keep": ..., "fix": ..., "pass_criterion": ...}`(한글 키 `남길것`·`고칠것`·`합격눈표` 포함) 또는 `[keep, fix, pass_criterion]` 3원소 목록. `repair_mode: true`만 있으면 `repair_keep`·`repair_fix`·`repair_pass_criterion`(또는 `keep`·`fix`·`pass_criterion`)를 읽는다.
+- **헬퍼** `diagnose_frame_drift(shape_mismatch=False, position_mismatch=False, repeated_action=False)` — 3장 나란히 비교 라우팅(순수 함수, MCP 도구 아님):
+  - `shape_mismatch` → `"reference_sheet"`(형태·비율은 설정화·첫 등장으로 복귀)
+  - `position_mismatch` → `"previous_cut_last_frame"`(위치·진행 방향은 직전 컷 마지막 프레임으로 복귀)
+  - `repeated_action`(형태·위치가 맞을 때) → `"trim_edit_point"`(재생성 말고 프레임 트림)
+  - 겹치면 `actions`에 우선순위(`order` 1,2,3)대로 필요한 단계를 빠뜨리지 않고 담는다(형태→위치→트림, 트림은 조건부 `conditional: true`로 표시). 반환: `{flags, diagnosis, primary, actions, action_names, regenerate, trim_only, compare}`. 플래그 dict를 첫 인자로 넘길 수도 있다.
+
+### 선언 예
+
+```json
+{
+  "clip_id": "c09",
+  "prompt": "REFERENCE SHEET. The first frame is not part of the film: it is a reference sheet. ... Exclusion: no white background, no white divider lines between panels and no panel grid — only the film frame fills the screen.",
+  "first_frame_is_reference_sheet": true,
+  "reference_sheet_panels": {"left": "full-body three-view", "top right": "face close-up", "bottom right": "background"},
+  "identity_markers": ["silver hairpin", "gold ring", "torn ear", "red sash"],
+  "rigid_parts": ["gold ring", "metal glasses"],
+  "soft_parts": ["hair", "ribbon"],
+  "repair_mode": true,
+  "repair_contract": {"keep": "background, blocking", "fix": "the merged outlines", "pass_criterion": "a visible gap of background between the two outlines"}
+}
+```
+
+- **옵트인·호환**: 새 필드가 없는 기존 카드는 세 체크 모두 `skipped`로 남고 경고 수·통과 결과는 그대로다. `overrides`/`waivers`·`checks`/`severity`·`strict: true`(경고→error 승격)를 다른 규칙과 동일하게 따른다.
+- **상수 export**: `REFERENCE_SHEET_HEADER`, `REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE`, `MOB_DESATURATION_NOTE`, `REFERENCE_SHEET_RULE_KEYS`, `IDENTITY_MARKER_FLOOR_DEFAULT`, `REPAIR_CONTRACT_FIELDS`, `REPAIR_3LINE_HINT`, `FRAME_DRIFT_ACTIONS`.
+- **테스트**: `tests/test_ref_identity_repair_optin.py` — 헤더 컴파일·통과, 선언/배제 누락, 식별점 하한·강성 변형(부정형 예외, 한글/영문), 3줄 계약·합격 눈표 가시성, 드리프트 라우팅 조합, 스코프·override/off/strict, CLI, MCP 55툴.
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -834,10 +894,11 @@ python3 tests/test_reset_5shot_template.py # ALL PASS (15 tests; templates/reset
 python3 tests/test_model_profiles.py     # ALL PASS (36 tests; 5개 프로파일·위반 트리거·미지 모델·reset 템플릿 lite PASS·CLI·MCP enum)
 python3 tests/test_action_physics.py    # ALL PASS (68 tests; 체중·반작용·전이 빈칸·무기×공간·스텝 + 손 접촉/기계 상태 가드·옵트인 호환·CLI·MCP)
 python3 tests/test_transition_keyframe_split.py # ALL PASS (44 tests; #0.7 A→B→C 분할·드리프트 경고·6면 턴어라운드·옵트인 skipped·오버라이드·CLI·MCP)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 12 files · 603 tests
+python3 tests/test_ref_identity_repair_optin.py # ALL PASS (49 tests; 2026-12-31 옵트인 3종 — reference_sheet_leak_guard·identity_marker_floor·repair_3line_contract + diagnose_frame_drift)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 16 files · 773 tests
 # mcp 설치 환경에서는 서버 도구 55개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 12개·603 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 16개·773 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -914,5 +975,6 @@ work/film-pipeline-mcp/
     ├── test_transition_keyframe_split.py # #0.7 A→B→C 중간 키프레임 분할·frame_chaining_drift_risk·turnaround_in_video_prompt·옵트인 skipped·오버라이드·CLI·MCP (44 tests)
     ├── test_motion_review_lang_optin.py # 2026-12-29 옵트인 3종: motion_breakdown·take_review·language_declaration·컴파일 헬퍼·미선언 skipped·CLI·MCP 55툴
     ├── test_style_rules_optin.py # 2026-12-31 옵트인 레퍼런스 2종: sky_cloud_sea_gradient(하늘·구름·바다 3원칙)·mucha_closed_loop_gaze(무하 순환 시선 구도)·원문 통과·누락/상충/시선 이탈 warning·부정형 예외·CLI·MCP 55툴 (32 tests)
+    ├── test_ref_identity_repair_optin.py # 2026-12-31 옵트인 레퍼런스 누출·식별점·수리 3줄 3종: reference_sheet_leak_guard(설정화 누출 차단+hdr 헬퍼)·identity_marker_floor(식별점 하한+강성 변형)·repair_3line_contract(keep/fix/pass_criterion)·diagnose_frame_drift 라우팅·미선언 skipped·CLI·MCP 55툴 (49 tests)
     └── test_stitch_previz_optin.py # 2026-12-29 옵트인 경고 2종: stitch_frame_stability(동작 이음 발 뜬 프레임)·previz_proxies(유체·입자 도형 프록시)·[가설/힌트] 출처·미선언 skipped·CLI·MCP 55툴
 ```

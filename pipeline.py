@@ -2253,6 +2253,27 @@ def clip_gate_check(card: dict | list | str | None = None,
     clip_mucha_closed_loop_missing; gaze-out-of-frame wording ->
     clip_mucha_gaze_leak (negated forms ignored); rewrite_hint =
     compile_mucha_closed_loop_clause().
+
+    Opt-in reference leak / identity / repair rules (2026-12-31, warning
+    only, 'skipped' unless the card/options declare them):
+    reference_sheet_leak_guard — first_frame_is_reference_sheet: true ->
+    a missing declaration (first frame is a reference sheet & not part of
+    the film / hard cut to shot 1 / never shown again) ->
+    clip_reference_sheet_declaration_missing; a missing white-background /
+    divider-line / panel-grid exclusion clause ->
+    clip_reference_sheet_panel_exclusion_missing; rewrite_hint =
+    compile_reference_sheet_header(panels, mob_desaturation).
+    identity_marker_floor — declared identity_markers (and/or rigid_parts /
+    soft_parts) -> fewer than min_visible_markers (default 2) mentioned in
+    the shot prompt -> clip_identity_marker_floor_unmet; a rigid part paired
+    with a bend/stretch/deform verb in the same clause ->
+    clip_rigid_part_deform. repair_3line_contract — repair_mode: true or
+    repair_contract {keep, fix, pass_criterion} -> empty line ->
+    clip_repair_contract_incomplete; pass_criterion without a visible
+    outcome -> clip_repair_pass_criterion_not_visible. Pure helper
+    diagnose_frame_drift(shape_mismatch, position_mismatch,
+    repeated_action) -> reference_sheet | previous_cut_last_frame |
+    trim_edit_point.
     """
     if card is None:
         raise ValueError("clip_gate_check needs a clip card dict or a list "

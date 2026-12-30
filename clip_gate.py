@@ -229,6 +229,48 @@ and returns a structured ``clip-gate/1`` verdict:
    ``compile_mucha_closed_loop_clause()``; no new MCP tool.
    [원문] 사용자 제공 레퍼런스(2026-12-31) 기반 규칙 — 생성기 강제 아님,
    opt-in 카드에만 돈다.
+31. ``reference_sheet_leak_guard`` — opt-in check for a card whose first
+   frame is a reference sheet (``first_frame_is_reference_sheet: true``;
+   aliases ``first_frame_reference_sheet`` /
+   ``reference_sheet_first_frame`` / options ``reference_sheet_leak_guard``).
+   Tallies a prompt-text proxy against the 2026-12-31 reference digest
+   (#39 うきよ): (a) declaration that the first frame is a reference sheet
+   and not part of the film, a hard cut to shot 1 and never shown again ->
+   ``clip_reference_sheet_declaration_missing``; (b) a panel/grid white-
+   background / divider-line exclusion clause ->
+   ``clip_reference_sheet_panel_exclusion_missing`` (both warning, strict
+   promotes).  Pure helper ``compile_reference_sheet_header(panels,
+   mob_desaturation)`` returns the canonical 3-sentence English
+   ``REFERENCE SHEET.`` header + optional panel-role lines + mob
+   desaturation note + exclusion clause; no new MCP tool.
+   [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
+32. ``identity_marker_floor`` — opt-in when ``identity_markers`` (list of
+   marker strings) and/or ``rigid_parts`` / ``soft_parts`` are declared on
+   the card or a character spec (``character`` / ``character_spec`` /
+   ``identity`` / ``identity_spec`` / ``character_specs`` …).  Every shot
+   must mention at least ``min_visible_markers`` (default 2) declared
+   markers in its prompt (case-insensitive substring/token match) ->
+   ``clip_identity_marker_floor_unmet``.  A declared rigid part directly
+   paired with a bend/stretch/deform verb in the same clause ->
+   ``clip_rigid_part_deform`` (negated verbs like 'never bends' ignored).
+   Both warning; no new MCP tool.
+   [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
+33. ``repair_3line_contract`` — opt-in when ``repair_mode: true`` or a
+   ``repair_contract`` dict/list is supplied (options ``repair_mode`` /
+   ``repair_3line_contract`` too).  All 3 lines must be non-empty:
+   ``keep`` (남길 것) · ``fix`` (고칠 것) · ``pass_criterion`` (합격 눈표) ->
+   ``clip_repair_contract_incomplete``; a ``pass_criterion`` without a
+   visible outcome (gap/background/between/보일/틈 …) ->
+   ``clip_repair_pass_criterion_not_visible`` (both warning).  No new MCP
+   tool.  Pure helper ``diagnose_frame_drift(shape_mismatch,
+   position_mismatch, repeated_action)`` routes a bad frame: shape ->
+   ``"reference_sheet"``, position -> ``"previous_cut_last_frame"``,
+   repeated action with shape & position matching -> ``"trim_edit_point"``
+   (combined flags keep every needed step in priority order).
+   [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 — 생성기 강제 아님,
+   opt-in 카드에만 돈다.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -288,8 +330,20 @@ Input card keys (aliases accepted where noted)::
     #   mucha_closed_loop_gaze (bool | str | dict), mucha_gaze_loop,
     #   closed_loop_gaze; style_rules / visual_style_rules /
     #   composition_rules / style_rule / style_preset / composition (names)
+    # 2026-12-31 opt-in reference rules (#39 うきよ / #28 PENGUINJA):
+    #   first_frame_is_reference_sheet (bool | str | dict),
+    #   first_frame_reference_sheet, reference_sheet_first_frame,
+    #   reference_sheet_panels / panel_roles / panels, mob_desaturation;
+    #   identity_markers (list | str), rigid_parts, soft_parts,
+    #   min_visible_markers (default 2), character / character_spec /
+    #   identity / character_specs specs;
+    #   repair_mode (bool), repair_contract ({keep, fix, pass_criterion} |
+    #   [keep, fix, pass_criterion]), repair_keep / repair_fix /
+    #   repair_pass_criterion
     # options: mid_transition_split, turnaround_separation,
-    #          sky_cloud_sea_gradient, mucha_closed_loop_gaze, style_rules
+    #          sky_cloud_sea_gradient, mucha_closed_loop_gaze, style_rules,
+    #          reference_sheet_leak_guard, repair_3line_contract,
+    #          repair_mode, min_visible_markers
 
 Result (``clip-gate/1``)::
 
@@ -319,6 +373,11 @@ __all__ = [
     "SKY_CLOUD_SEA_CLAUSE", "MUCHA_CLOSED_LOOP_CLAUSE",
     "SKY_CLOUD_SEA_ELEMENTS", "MUCHA_LOOP_ELEMENTS",
     "SKY_CLOUD_SEA_RULE_KEYS", "MUCHA_LOOP_RULE_KEYS",
+    "compile_reference_sheet_header", "REFERENCE_SHEET_HEADER",
+    "REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE", "MOB_DESATURATION_NOTE",
+    "REFERENCE_SHEET_RULE_KEYS", "IDENTITY_MARKER_FLOOR_DEFAULT",
+    "REPAIR_CONTRACT_FIELDS", "REPAIR_3LINE_HINT",
+    "diagnose_frame_drift", "FRAME_DRIFT_ACTIONS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -374,7 +433,12 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "stitch_frame_stability", "previz_proxies",
                 # --- 2026-12-31 opt-in visual style / composition reference
                 #     rules: sky/cloud/sea 3 principles + Mucha closed-loop gaze ---
-                "sky_cloud_sea_gradient", "mucha_closed_loop_gaze")
+                "sky_cloud_sea_gradient", "mucha_closed_loop_gaze",
+                # --- 2026-12-31 opt-in reference leak / identity / repair rules
+                #     (#39 うきよ reference-sheet leak guard + identity marker
+                #     floor; #28 PENGUINJA 3-line repair contract) ---
+                "reference_sheet_leak_guard", "identity_marker_floor",
+                "repair_3line_contract")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -745,6 +809,52 @@ RULES: dict[str, tuple[str, str, str]] = {
         "무하 순환 시선 구도를 켠 카드에 '화면 밖 응시' 같은 표현이 있음 — "
         "시선이 프레임 안 폐루프(①→②→③→④ 얼굴→⑤→①)를 돌게 고치세요 "
         "[원문] 사용자 제공 레퍼런스(2026-12-31)",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-31 — opt-in reference-sheet leak guard, identity marker floor,
+    # 3-line repair contract (#39 うきよ · #28 PENGUINJA).  Warning only,
+    # 'skipped' unless the card declares the opt-in fields.
+    # [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 — 생성기 강제 아님.
+    # ------------------------------------------------------------------
+    "clip_reference_sheet_declaration_missing": (
+        "reference_sheet_leak_guard", "warning",
+        "첫 프레임이 설정화(reference sheet)이며 본편이 아님을 선언하고(바로 다음 "
+        "프레임에서 shot 1로 하드 컷, 설정화·패널은 다시 보이지 않음), "
+        "rewrite_hint(compile_reference_sheet_header())의 3문장 헤더를 "
+        "프롬프트에 넣으세요 [원문] #39 うきよ (2026-12-31 레퍼런스 요약)",
+    ),
+    "clip_reference_sheet_panel_exclusion_missing": (
+        "reference_sheet_leak_guard", "warning",
+        "설정화의 흰 배경·패널 구분선·격자(panel grid)를 화면에 노출하지 "
+        "말라는 배제 조항을 넣으세요 — rewrite_hint(REFERENCE_SHEET_PANEL_"
+        "EXCLUSION_CLAUSE) [원문] #39 うきよ (2026-12-31 레퍼런스 요약)",
+    ),
+    "clip_identity_marker_floor_unmet": (
+        "identity_marker_floor", "warning",
+        "선언한 identity_markers 중 최소 min_visible_markers(기본 2)개가 모든 "
+        "컷의 프롬프트에 보이게 하세요 — 빠진 식별점을 rewrite_hint로 "
+        "덧붙이세요 [원문] #39 うきよ (2026-12-31 레퍼런스 요약)",
+    ),
+    "clip_rigid_part_deform": (
+        "identity_marker_floor", "warning",
+        "절대 변형 안 되는 rigid_parts(금속 장식·안경·뿔 등)를 bend/stretch/"
+        "deform 같은 변형 동사와 같은 절에서 묶지 말고, 흔들림은 soft_parts"
+        "(머리·리본·꼬리)로 분리해 서술하세요 [원문] #39 うきよ "
+        "(2026-12-31 레퍼런스 요약)",
+    ),
+    "clip_repair_contract_incomplete": (
+        "repair_3line_contract", "warning",
+        "수정·재생성 요청은 3줄 포맷으로: keep(남길 것) / fix(고칠 것) / "
+        "pass_criterion(합격 눈표) 세 줄을 모두 채우세요 — "
+        "rewrite_hint(REPAIR_3LINE_HINT) [원문] #28 PENGUINJA "
+        "(2026-12-31 레퍼런스 요약)",
+    ),
+    "clip_repair_pass_criterion_not_visible": (
+        "repair_3line_contract", "warning",
+        "pass_criterion(합격 눈표)은 '무엇이 보이면 성공인가'를 눈에 보이는 "
+        "문장으로 쓰세요(예: 두 윤곽 사이에 배경 틈이 보일 것) — "
+        "rewrite_hint(REPAIR_3LINE_HINT) [원문] #28 PENGUINJA "
+        "(2026-12-31 레퍼런스 요약)",
     ),
 }
 
@@ -5373,6 +5483,700 @@ def _check_mucha_closed_loop_gaze(card: dict, text_keys, opts: dict):
     return out
 
 
+# ---------------------------------------------------------------------
+# 2026-12-31 — opt-in reference-sheet leak guard, identity marker floor,
+# 3-line repair contract (#39 うきよ · #28 PENGUINJA).
+# Warning only; 'skipped' unless the card declares the opt-in fields.
+# [원문] 사용자 제공 레퍼런스 요약(2026-12-31) 기반 참고 규칙 — 생성기 강제
+# 아님, opt-in 카드에만 돈다.  텍스트 프록시 판정이며 생성기가 실제로 그린
+# 그림(픽셀)을 판정하지 않는다.
+# ---------------------------------------------------------------------
+
+REFERENCE_SHEET_RULE_KEYS = ("first_frame_is_reference_sheet",
+                             "first_frame_reference_sheet",
+                             "reference_sheet_first_frame",
+                             "reference_sheet_leak_guard")
+_REF_SHEET_RULE_KEYS = REFERENCE_SHEET_RULE_KEYS
+_REF_SHEET_TEXT_KEYS = ("reference_sheet_header", "reference_sheet_clause",
+                        "reference_sheet", "first_frame", "first_frame_note",
+                        "sheet_note", "opening", "prompt_prefix")
+_REF_SHEET_CARD_KEYS = ("clip_id", "prompt", "prompt_text",
+                        "first_frame_is_reference_sheet",
+                        "reference_sheet_panels", "panel_roles", "panels",
+                        "sheet_panels")
+
+# Canonical English header, faithful to the 2026-12-31 reference digest
+# (#39 うきよ — 3 numbered sentences [원문]):
+#   1. The first frame is not part of the film: it is a reference sheet.
+#   2. The sheet is silent and is not shown: ... hard cut to shot 1, full
+#      frame, and never shows the sheet or its panels again.
+#   3. The panels are design reference only. People and places look exactly
+#      like their panels. Poses, framing and action come only from the text.
+#      All timings count from the cut.
+REFERENCE_SHEET_HEADER = (
+    "REFERENCE SHEET. "
+    "The first frame is not part of the film: it is a reference sheet. "
+    "The sheet is silent and is not shown: the film begins on the very next "
+    "frame with a hard cut to shot 1, full frame, and never shows the sheet "
+    "or its panels again. "
+    "The panels are design reference only. People and places look exactly "
+    "like their panels. Poses, framing and action come only from the text. "
+    "All timings count from the cut."
+)
+REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE = (
+    "Exclusion: no white background, no white divider lines between panels "
+    "and no panel grid — only the film frame fills the screen."
+)
+MOB_DESATURATION_NOTE = (
+    "Background mobs: desaturate the costumes of background extras and "
+    "supporting characters so the protagonist stands out."
+)
+
+_REF_SHEET_IDENTITY_RE = re.compile(
+    r"reference\s+sheet|character\s+(?:reference\s+)?sheet|model\s+sheet|"
+    r"turnaround\s+sheet|설정화|캐릭터\s*시트|레퍼런스\s*시트",
+    re.IGNORECASE)
+_REF_SHEET_NOT_PART_RE = re.compile(
+    r"\bnot\s+part\s+of\s+(?:the\s+)?(?:film|movie|video|clip|scene|story)\b|"
+    r"\bnot\s+(?:in|inside)\s+(?:the\s+)?(?:film|movie|video|clip)\b|"
+    r"\boutside\s+(?:the\s+)?(?:film|movie|video|clip)\b|"
+    r"(?:본편|영상|영화|필름)(?:의|은|이|에는)?\s*(?:일부가\s*)?"
+    r"(?:아님|아니다|아니|밖|빠짐|제외)|본편\s*아님",
+    re.IGNORECASE)
+_REF_SHEET_HARD_CUT_RE = re.compile(r"hard\s+cut|하드\s*컷|하드컷",
+                                    re.IGNORECASE)
+_REF_SHEET_SHOT1_RE = re.compile(
+    r"\b(?:shot|cut)\s*(?:#|no\.?\s*)?1\b|\bshot\s+one\b|"
+    r"\bfirst\s+(?:shot|cut)\b|1\s*번\s*(?:컷|숏|샷)|첫\s*(?:컷|숏|샷|장면)",
+    re.IGNORECASE)
+_REF_SHEET_NEVER_AGAIN_RE = re.compile(
+    r"\bnever\s+(?:be\s+)?(?:shows?|shown|appears?|returns?|seen|again|"
+    r"reappears?|re-?appears?)\b|\bnot\s+(?:shown|seen|displayed|"
+    r"appearing)\s+again\b|"
+    r"(?:다시|이후|뒤에)[^.。\n]{0,12}(?:나오지|등장하지|보이지|나타나지)\s*않|"
+    r"다시\s*(?:나오지|등장하지|보이지|나타나지)\s*않",
+    re.IGNORECASE)
+_REF_SHEET_WHITE_OR_DIVIDER_RE = re.compile(
+    r"\bwhite\s+back\s*ground\b|\bwhite\s+(?:dividers?|lines?|panel\s+"
+    r"dividers?|panel\s+grid|gutter|gutters|margins?|borders?)\b|"
+    r"\bdivider\s+lines?\b|\bpanel\s+(?:dividers?|separators?|borders?|grid|"
+    r"lines?|frames?)\b|\bgrid\s+lines?\b|"
+    r"흰\s*배경|하얀\s*배경|흰\s*구분선|패널\s*(?:구분선|경계선|테두리|격자)|"
+    r"구분선|격자\s*선",
+    re.IGNORECASE)
+_EXCLUSION_NEG_RE = re.compile(
+    r"\b(?:no|not|never|without|none|excludes?|excluded|excluding|omits?|"
+    r"omitted|hidden|hides?|hide|removed?|disabled?|invisible|suppressed?|"
+    r"avoid)\b|없|금지|않|빼고|제외|감춰|숨겨|보이지\s*않|나타나지\s*않",
+    re.IGNORECASE)
+
+
+def _reference_sheet_panel_lines(panels) -> list[str]:
+    entries: list[str] = []
+    if panels is None or panels is False:
+        return entries
+    if isinstance(panels, str):
+        raw = re.split(r"[\n;]+", panels)
+        return [r.strip().rstrip(".") for r in raw if r.strip()]
+    if isinstance(panels, dict):
+        for pos, role in panels.items():
+            if isinstance(role, dict):
+                role = (role.get("role") or role.get("content")
+                        or role.get("description") or role.get("what") or "")
+            if isinstance(role, (list, tuple)):
+                role = ", ".join(str(x).strip() for x in role
+                                 if str(x).strip())
+            text = str(role).strip().rstrip(".") if role is not None else ""
+            if text:
+                entries.append(f"{str(pos).strip()}: {text}")
+        return entries
+    if isinstance(panels, (list, tuple)):
+        for item in panels:
+            if isinstance(item, str) and item.strip():
+                entries.append(item.strip().rstrip("."))
+            elif isinstance(item, dict):
+                pos = None
+                role = None
+                for k in ("panel", "position", "region", "where", "slot",
+                          "side"):
+                    v = item.get(k)
+                    if isinstance(v, str) and v.strip():
+                        pos = v.strip()
+                        break
+                for k in ("role", "content", "description", "what", "look"):
+                    v = item.get(k)
+                    if isinstance(v, str) and v.strip():
+                        role = v.strip().rstrip(".")
+                        break
+                if pos and role:
+                    entries.append(f"{pos}: {role}")
+                elif role:
+                    entries.append(role)
+        return entries
+    return entries
+
+
+def compile_reference_sheet_header(panels=None, mob_desaturation=True, *,
+                                   include_exclusion: bool = True) -> str:
+    """Canonical English ``REFERENCE SHEET.`` header (pure helper, no MCP
+    tool; 2026-12-31 [원문] #39 うきよ — 설정화 본편 누출 방지).
+
+    Returns the 3-sentence declaration (first frame is not part of the film
+    ... hard cut to shot 1 ... never shown again ...), optional panel-role
+    assignment lines, the background-mob desaturation note and the white-
+    background / divider-line exclusion clause.
+
+    ``panels`` may be a ``{position: role}`` dict, a list of strings /
+    ``{"panel": ..., "role": ...}`` dicts, or one string; a clip-card dict
+    is also accepted (reads ``reference_sheet_panels`` / ``panel_roles`` /
+    ``panels`` and ``mob_desaturation``).  ``mob_desaturation=False`` omits
+    the note and a string replaces it.  ``include_exclusion=False`` omits
+    the exclusion clause.
+    """
+    if isinstance(panels, dict) and any(
+            k in panels for k in _REF_SHEET_CARD_KEYS):
+        card = panels
+        panels = None
+        for key in ("reference_sheet_panels", "panel_roles", "panels",
+                    "sheet_panels"):
+            val = card.get(key)
+            if val is not None and not isinstance(val, bool):
+                panels = val
+                break
+        if mob_desaturation is True and "mob_desaturation" in card:
+            mob_desaturation = card.get("mob_desaturation")
+    parts = [REFERENCE_SHEET_HEADER]
+    role_entries = _reference_sheet_panel_lines(panels)
+    if role_entries:
+        parts.append("Panel roles: " + "; ".join(role_entries) + ".")
+    if mob_desaturation:
+        note = (mob_desaturation.strip()
+                if isinstance(mob_desaturation, str)
+                and mob_desaturation.strip() else MOB_DESATURATION_NOTE)
+        parts.append(note)
+    if include_exclusion:
+        parts.append(REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE)
+    return "\n".join(parts)
+
+
+def _reference_sheet_requested(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _REF_SHEET_RULE_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return True, f"{holder_name}.{key}"
+    return False, None
+
+
+def _check_reference_sheet_leak_guard(card: dict, text_keys, opts: dict):
+    """Opt-in reference-sheet leak guard (2026-12-31 [원문] #39 うきよ)."""
+    requested, source = _reference_sheet_requested(card, opts)
+    if not requested:
+        return None  # skipped: the card did not opt in
+    text = _style_rule_text(card, text_keys, _REF_SHEET_TEXT_KEYS)
+    has_text = bool(text.strip())
+    missing_parts: list[str] = []
+    if not has_text or not (
+            _REF_SHEET_IDENTITY_RE.search(text)
+            and _REF_SHEET_NOT_PART_RE.search(text)):
+        missing_parts.append("first_frame_is_reference_sheet_not_part_of_film")
+    if not has_text or not (
+            _REF_SHEET_HARD_CUT_RE.search(text)
+            and _REF_SHEET_SHOT1_RE.search(text)):
+        missing_parts.append("hard_cut_to_shot_1")
+    if not has_text or not _REF_SHEET_NEVER_AGAIN_RE.search(text):
+        missing_parts.append("never_shown_again")
+    exclusion_ok = False
+    if has_text:
+        for clause in re.split(r"[.!?;\n]+|—|–|--|\s-\s", text):
+            if _REF_SHEET_WHITE_OR_DIVIDER_RE.search(clause) \
+                    and _EXCLUSION_NEG_RE.search(clause):
+                exclusion_ok = True
+                break
+    out: list[dict] = []
+    if missing_parts:
+        out.append({
+            "rule": "clip_reference_sheet_declaration_missing",
+            "detail": (
+                f"first_frame_is_reference_sheet를 켠 카드({source})에 설정화 "
+                f"누출 차단 선언이 빠짐: {', '.join(missing_parts)} — 첫 "
+                "프레임은 본편이 아닌 설정화임을 선언하고, 바로 다음 프레임에서 "
+                "shot 1로 하드 컷(full frame), 설정화·패널은 다시 보이지 "
+                "않는다는 3문장 헤더를 rewrite_hint로 넣으세요 "
+                "[원문] #39 うきよ (2026-12-31 레퍼런스 요약)"),
+            "reference_sheet_source": source,
+            "missing_parts": missing_parts,
+            "rewrite_hint": compile_reference_sheet_header(card),
+        })
+    if not exclusion_ok:
+        out.append({
+            "rule": "clip_reference_sheet_panel_exclusion_missing",
+            "detail": (
+                f"first_frame_is_reference_sheet를 켠 카드({source})에 흰 배경·"
+                "패널 구분선·격자(panel grid)를 화면에 노출하지 말라는 배제 "
+                "조항이 없음 — rewrite_hint(REFERENCE_SHEET_PANEL_EXCLUSION_"
+                "CLAUSE)를 덧붙이세요 "
+                "[원문] #39 うきよ (2026-12-31 레퍼런스 요약)"),
+            "reference_sheet_source": source,
+            "rewrite_hint": REFERENCE_SHEET_PANEL_EXCLUSION_CLAUSE,
+        })
+    return out
+
+
+# ---- identity marker floor (#39 うきよ ③ — 식별점 4개 + 강성/연성 분리) ----
+
+IDENTITY_MARKER_FLOOR_DEFAULT = 2
+_IDENTITY_MARKER_KEYS = ("identity_markers", "identity_marker", "id_markers",
+                         "character_markers")
+_RIGID_PART_KEYS = ("rigid_parts", "rigid_part", "rigid_features",
+                    "fixed_parts", "rigid")
+_SOFT_PART_KEYS = ("soft_parts", "soft_part", "soft_features",
+                   "flexible_parts", "soft")
+_IDENTITY_SPEC_HOLDER_KEYS = ("character", "character_spec", "identity",
+                              "identity_spec")
+_IDENTITY_SPEC_LIST_KEYS = ("character_specs", "characters", "cast_specs")
+_IDENTITY_TEXT_KEYS = ("appearance_note", "character_note", "identity_note")
+# bend / stretch / deform verbs that must not be paired with a rigid part
+_RIGID_DEFORM_VERB_RE = re.compile(
+    r"\b(?:bend(?:s|ing|ed)?|bent|stretch(?:es|ing|ed)?|squash(?:es|ing|ed)?|"
+    r"deform(?:s|ing|ed)?|warp(?:s|ing|ed)?|flex(?:es|ing|ed)?|"
+    r"melt(?:s|ing|ed)?|crumpl(?:es|ing|ed)?|twist(?:s|ing|ed)?|"
+    r"distort(?:s|ing|ed)?|elongat(?:es|ing|ed)?|compress(?:es|ing|ed)?|"
+    r"shrink(?:s|ing|ed)?|flatten(?:s|ing|ed)?)\b|"
+    r"휘어|휘지|구부|늘어나|늘어남|찌그러|변형되|변형된|변형시|일그러|"
+    r"비틀어|비틀리|눌려|수축|신축",
+    re.IGNORECASE)
+_RIGID_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|doesn'?t|does\s+not|don'?t|do\s+not|won'?t|"
+    r"will\s+not|without|avoid|avoids|prevent|prevents)\b|않|없|금지|말",
+    re.IGNORECASE)
+# Korean negation trails the verb stem ("휘어지지 않는다") — look just after it
+_RIGID_NEGATION_AFTER_RE = re.compile(r"않|없|금지|말")
+
+
+def _dedupe_strings(items) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        key = str(item).strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(str(item).strip())
+    return out
+
+
+def _string_list(value) -> list[str]:
+    if value is None or value is False:
+        return []
+    if isinstance(value, str):
+        parts = re.split(r"[,;/·|\n]+", value)
+        return [p.strip() for p in parts if p.strip()]
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                out.append(item.strip())
+            elif isinstance(item, dict):
+                for k in ("name", "part", "marker", "feature", "label",
+                          "text"):
+                    v = item.get(k)
+                    if isinstance(v, str) and v.strip():
+                        out.append(v.strip())
+                        break
+        return out
+    return []
+
+
+def _marker_regex(marker: str) -> re.Pattern[str]:
+    marker = marker.strip()
+    esc = re.escape(marker)
+    pre = (r"(?<![A-Za-z0-9])"
+           if marker[0].isascii() and marker[0].isalnum() else "")
+    plural = (r"(?:s|es)?"
+              if marker[-1].isascii() and marker[-1].isalpha() else "")
+    post = (r"(?![A-Za-z0-9])"
+            if marker[-1].isascii() and marker[-1].isalnum() else "")
+    return re.compile(pre + esc + plural + post, re.IGNORECASE)
+
+
+def _marker_in_text(marker: str, text: str) -> bool:
+    if not isinstance(marker, str) or not marker.strip():
+        return False
+    return bool(_marker_regex(marker).search(text))
+
+
+def _identity_marker_hint(markers, min_visible: int) -> str:
+    listed = ", ".join(str(m) for m in markers)
+    return (f"Show at least {min_visible} identity markers in every shot: "
+            f"{listed}.")
+
+
+def _identity_marker_specs(card: dict) -> list[tuple[str, dict]]:
+    specs: list[tuple[str, dict]] = [("card", card)]
+    for key in _IDENTITY_SPEC_HOLDER_KEYS:
+        val = card.get(key)
+        if isinstance(val, dict):
+            specs.append((f"card.{key}", val))
+    for key in _IDENTITY_SPEC_LIST_KEYS:
+        val = card.get(key)
+        if isinstance(val, (list, tuple)):
+            for i, item in enumerate(val):
+                if isinstance(item, dict):
+                    specs.append((f"card.{key}[{i}]", item))
+    return specs
+
+
+def _identity_spec_collect(spec: dict):
+    markers: list[str] = []
+    for k in _IDENTITY_MARKER_KEYS:
+        markers.extend(_string_list(spec.get(k)))
+    rigid: list[str] = []
+    for k in _RIGID_PART_KEYS:
+        rigid.extend(_string_list(spec.get(k)))
+    soft: list[str] = []
+    for k in _SOFT_PART_KEYS:
+        soft.extend(_string_list(spec.get(k)))
+    return (_dedupe_strings(markers), _dedupe_strings(rigid),
+            _dedupe_strings(soft))
+
+
+def _as_int(value, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _check_identity_marker_floor(card: dict, text_keys, opts: dict):
+    """Opt-in identity marker floor + rigid-part deform guard
+    (2026-12-31 [원문] #39 うきよ ③)."""
+    specs = []
+    for label, spec in _identity_marker_specs(card):
+        markers, rigid, soft = _identity_spec_collect(spec)
+        if markers or rigid or soft:
+            specs.append((label, spec, markers, rigid, soft))
+    if not specs:
+        return None  # skipped: no identity_markers / rigid_parts / soft_parts
+    text = _style_rule_text(card, text_keys, _IDENTITY_TEXT_KEYS)
+    has_text = bool(text.strip())
+    out: list[dict] = []
+    for label, spec, markers, rigid, soft in specs:
+        if markers:
+            min_visible = _as_int(
+                spec.get("min_visible_markers",
+                         card.get("min_visible_markers",
+                                  opts.get("min_visible_markers",
+                                           IDENTITY_MARKER_FLOOR_DEFAULT))),
+                IDENTITY_MARKER_FLOOR_DEFAULT)
+            matched = [m for m in markers
+                       if has_text and _marker_in_text(m, text)]
+            if len(matched) < min_visible:
+                missing = [m for m in markers if m not in matched]
+                out.append({
+                    "rule": "clip_identity_marker_floor_unmet",
+                    "detail": (
+                        f"{label}의 identity_markers {len(markers)}개 중 "
+                        f"{len(matched)}개만 컷 프롬프트에 노출 (최소 "
+                        f"{min_visible}개 필요) — 빠진 식별점: "
+                        f"{', '.join(missing)}. 모든 컷에서 최소 {min_visible}개가 "
+                        "보이게 프롬프트에 명시하세요 "
+                        "[원문] #39 うきよ (2026-12-31 레퍼런스 요약)"),
+                    "identity_source": label,
+                    "min_visible_markers": min_visible,
+                    "matched_markers": matched,
+                    "missing_markers": missing,
+                    "declared_markers": markers,
+                    "rewrite_hint": _identity_marker_hint(markers, min_visible),
+                })
+        if rigid and has_text:
+            seen_pairs: set[tuple[str, str]] = set()
+            for clause in re.split(
+                    r"[.,;!?\n]+|\b(?:but|while|whereas|as|when)\b|그리고|"
+                    r"하지만|그런데|반면", text, flags=re.IGNORECASE):
+                clause = clause.strip()
+                if not clause:
+                    continue
+                for part in rigid:
+                    if not _marker_regex(part).search(clause):
+                        continue
+                    for vm in _RIGID_DEFORM_VERB_RE.finditer(clause):
+                        before = clause[max(0, vm.start() - 32):vm.start()]
+                        after = clause[vm.end():vm.end() + 12]
+                        if _RIGID_NEGATION_RE.search(before) \
+                                or _RIGID_NEGATION_AFTER_RE.search(after):
+                            continue
+                        key = (part, clause[:120])
+                        if key in seen_pairs:
+                            break
+                        seen_pairs.add(key)
+                        out.append({
+                            "rule": "clip_rigid_part_deform",
+                            "detail": (
+                                f"{label}의 강성 부위(rigid_parts) '{part}'가 "
+                                f"같은 절에서 변형 동사 '{vm.group(0)}'와 "
+                                f"직접 묶임 — \"{clause[:160]}\". 절대 변형 "
+                                "안 되는 부위는 고정 서술하고 흔들림은 "
+                                "soft_parts(머리·리본·꼬리 등)로 분리하세요 "
+                                "[원문] #39 うきよ (2026-12-31 레퍼런스 요약)"),
+                            "identity_source": label,
+                            "rigid_part": part,
+                            "deform_verb": vm.group(0),
+                            "clause": clause[:200],
+                            "soft_parts": soft or None,
+                        })
+                        break
+    return out
+
+
+# ---- 3-line repair contract (#28 PENGUINJA ③ 수정 요청 3줄 포맷) ----
+
+REPAIR_CONTRACT_FIELDS = ("keep", "fix", "pass_criterion")
+REPAIR_3LINE_HINT = (
+    "Repair 3-line format — keep (남길 것: background, blocking, locked pose) / "
+    "fix (고칠 것: the merged outlines) / pass_criterion (합격 눈표: what must "
+    "be visible when fixed, e.g. background visible between the two "
+    "outlines)."
+)
+_REPAIR_KEEP_KEYS = ("keep", "keep_lines", "keep_this", "남길것", "남길_것",
+                     "유지")
+_REPAIR_FIX_KEYS = ("fix", "fix_lines", "to_fix", "고칠것", "고칠_것",
+                    "수정")
+_REPAIR_PASS_KEYS = ("pass_criterion", "pass_criteria", "pass",
+                     "acceptance", "acceptance_criterion", "success_criterion",
+                     "visible_check", "합격눈표", "합격_눈표", "합격기준")
+_REPAIR_VISIBLE_RE = re.compile(
+    r"\b(?:visible|visibly|see|seen|seeing|shown|show|appears?|clear|"
+    r"clearly|gap|gaps|between|background|space|reveals?|revealed|"
+    r"exposed)\b|보이|보일|보여|보임|틈|간격|배경|드러나|나뉘|분리",
+    re.IGNORECASE)
+
+
+def _repair_requested(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in ("repair_3line_contract", "repair_mode"):
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return True, f"{holder_name}.{key}"
+        if holder.get("repair_contract") is not None:
+            return True, f"{holder_name}.repair_contract"
+    return False, None
+
+
+def _repair_line_value(value) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (list, tuple)):
+        parts = [str(x).strip() for x in value
+                 if isinstance(x, (str, int, float)) and str(x).strip()]
+        return " ".join(parts).strip()
+    return ""
+
+
+def _repair_pick(mapping, keys) -> str:
+    if not isinstance(mapping, dict):
+        return ""
+    for k in keys:
+        if k in mapping:
+            val = _repair_line_value(mapping.get(k))
+            if val:
+                return val
+    return ""
+
+
+def _repair_contract_lines(card: dict, opts: dict) -> dict[str, str]:
+    """Extract the keep / fix / pass_criterion lines ('' when missing)."""
+    contract = None
+    for holder in (card, opts):
+        if isinstance(holder, dict) and holder.get("repair_contract") is not None:
+            contract = holder.get("repair_contract")
+            break
+    lines = {"keep": "", "fix": "", "pass_criterion": ""}
+    if isinstance(contract, dict):
+        lines["keep"] = _repair_pick(contract, _REPAIR_KEEP_KEYS)
+        lines["fix"] = _repair_pick(contract, _REPAIR_FIX_KEYS)
+        lines["pass_criterion"] = _repair_pick(contract, _REPAIR_PASS_KEYS)
+    elif isinstance(contract, (list, tuple)):
+        vals = [_repair_line_value(v) for v in contract]
+        for field, val in zip(REPAIR_CONTRACT_FIELDS, vals):
+            lines[field] = val
+    for src in (card, opts):
+        if not isinstance(src, dict):
+            continue
+        if not lines["keep"]:
+            lines["keep"] = _repair_line_value(src.get("repair_keep"))
+        if not lines["fix"]:
+            lines["fix"] = _repair_line_value(src.get("repair_fix"))
+        if not lines["pass_criterion"]:
+            lines["pass_criterion"] = _repair_line_value(
+                src.get("repair_pass_criterion",
+                        src.get("repair_pass_criteria")))
+    if isinstance(card, dict) and card.get("repair_contract") is None:
+        # repair_mode opted in without a contract block: bare card fields
+        if not lines["keep"]:
+            lines["keep"] = _repair_pick(card, _REPAIR_KEEP_KEYS)
+        if not lines["fix"]:
+            lines["fix"] = _repair_pick(card, _REPAIR_FIX_KEYS)
+        if not lines["pass_criterion"]:
+            lines["pass_criterion"] = _repair_pick(card, _REPAIR_PASS_KEYS)
+    return lines
+
+
+def _check_repair_3line_contract(card: dict, opts: dict):
+    """Opt-in 3-line repair contract (2026-12-31 [원문] #28 PENGUINJA ③)."""
+    requested, source = _repair_requested(card, opts)
+    if not requested:
+        return None  # skipped: not in repair mode / no repair_contract
+    lines = _repair_contract_lines(card, opts)
+    missing = [f for f in REPAIR_CONTRACT_FIELDS if not lines.get(f)]
+    out: list[dict] = []
+    if missing:
+        out.append({
+            "rule": "clip_repair_contract_incomplete",
+            "detail": (
+                f"repair_3line_contract({source})에 빠진 줄: "
+                f"{', '.join(missing)} — 수정·재생성 요청은 3줄 포맷으로: "
+                "keep(남길 것: 배경·인물 배치·확정 포즈) / fix(고칠 것: 한 "
+                "덩어리로 보이는 두 윤곽) / pass_criterion(합격 눈표: 무엇이 "
+                "보이면 성공인지 — 예: 두 윤곽 사이에 배경이 보일 것) "
+                "[원문] #28 PENGUINJA (2026-12-31 레퍼런스 요약)"),
+            "repair_source": source,
+            "missing_lines": missing,
+            "rewrite_hint": REPAIR_3LINE_HINT,
+        })
+    pass_line = lines.get("pass_criterion") or ""
+    if pass_line and not _REPAIR_VISIBLE_RE.search(pass_line):
+        out.append({
+            "rule": "clip_repair_pass_criterion_not_visible",
+            "detail": (
+                f"repair_3line_contract({source})의 pass_criterion(합격 눈표) "
+                f"'{pass_line[:120]}'에 화면에 보이는 결과(틈·배경·간격 등)가 "
+                "없음 — '무엇이 보이면 성공인가'를 눈에 보이는 문장으로 "
+                "쓰세요(예: '두 윤곽 사이에 배경(흰 눈 틈)이 보일 것') "
+                "[원문] #28 PENGUINJA (2026-12-31 레퍼런스 요약)"),
+            "repair_source": source,
+            "pass_criterion": pass_line,
+            "rewrite_hint": REPAIR_3LINE_HINT,
+        })
+    return out
+
+
+# ---- frame drift routing (#28 PENGUINJA ① 3장 나란히 비교) ----
+
+FRAME_DRIFT_ACTIONS = ("reference_sheet", "previous_cut_last_frame",
+                       "trim_edit_point")
+_FRAME_DRIFT_ACTION_INFO = {
+    "reference_sheet": {
+        "return_to": "first appearance reference sheet (설정화·첫 등장)",
+        "reason": ("체형·비율이 다름 — 이상 프레임을 첫 등장 설정화와 나란히 "
+                   "놓고 설정화·첫 등장으로 복귀"),
+        "regenerate": True,
+    },
+    "previous_cut_last_frame": {
+        "return_to": "previous cut's last frame (직전 컷 마지막 프레임)",
+        "reason": ("위치·진행 방향이 다름 — 직전 컷 마지막 프레임과 나란히 "
+                   "놓고 그 컷으로 복귀"),
+        "regenerate": True,
+    },
+    "trim_edit_point": {
+        "return_to": "trim edit point (프레임 트림)",
+        "reason": ("형태·위치가 맞는데 동작이 두 번 반복됨 — 재생성하지 말고 "
+                   "쓸 구간만 프레임 단위로 잘라 이음"),
+        "regenerate": False,
+    },
+}
+_FRAME_DRIFT_COMPARE = ("reference_sheet_first_appearance",
+                        "previous_cut_last_frame", "current_bad_frame")
+
+
+def diagnose_frame_drift(shape_mismatch: bool = False,
+                         position_mismatch: bool = False,
+                         repeated_action: bool = False) -> dict:
+    """Route an off frame to its recovery source (2026-12-31 [원문] #28
+    PENGUINJA ① — pure helper, no MCP tool).
+
+    Put the first appearance reference sheet, the previous cut's last frame
+    and the bad frame side by side:
+
+    * ``shape_mismatch`` (체형·비율이 다름) -> ``"reference_sheet"``
+    * ``position_mismatch`` (위치·진행 방향이 다름) ->
+      ``"previous_cut_last_frame"``
+    * ``repeated_action`` with shape & position matching ->
+      ``"trim_edit_point"`` (do not regenerate — search the frame trim point)
+
+    Combined flags return a prioritized ``actions`` list that keeps every
+    needed step (shape first, then position, then the trim as a follow-up).
+    A dict of flags may be passed as the first argument.  Returns
+    ``{flags, diagnosis, primary, actions, action_names, regenerate,
+    trim_only, compare}``.
+    """
+    if isinstance(shape_mismatch, dict) and position_mismatch is False \
+            and repeated_action is False:
+        spec = shape_mismatch
+        shape_mismatch = _truthy(spec.get("shape_mismatch")
+                                 or spec.get("shape")
+                                 or spec.get("proportion_mismatch")
+                                 or spec.get("shape_drift"))
+        position_mismatch = _truthy(spec.get("position_mismatch")
+                                    or spec.get("position")
+                                    or spec.get("direction_mismatch")
+                                    or spec.get("position_drift"))
+        repeated_action = _truthy(spec.get("repeated_action")
+                                  or spec.get("repeat_action")
+                                  or spec.get("action_repeated")
+                                  or spec.get("repeated"))
+    shape = bool(shape_mismatch)
+    position = bool(position_mismatch)
+    repeated = bool(repeated_action)
+    flags = {"shape_mismatch": shape, "position_mismatch": position,
+             "repeated_action": repeated}
+    actions: list[dict] = []
+
+    def add(action: str, conditional: bool = False) -> None:
+        info = _FRAME_DRIFT_ACTION_INFO[action]
+        actions.append({
+            "order": len(actions) + 1,
+            "action": action,
+            "return_to": info["return_to"],
+            "reason": info["reason"],
+            "regenerate": info["regenerate"],
+            "conditional": conditional,
+        })
+
+    if shape:
+        add("reference_sheet")
+    if position:
+        add("previous_cut_last_frame")
+    if repeated:
+        # trim only when shape & position match; otherwise it is a follow-up
+        # step after the anchor is restored (kept, not dropped)
+        add("trim_edit_point", conditional=bool(shape or position))
+    if shape and position:
+        diagnosis = "shape_and_position_mismatch"
+    elif shape:
+        diagnosis = "shape_mismatch"
+    elif position:
+        diagnosis = "position_mismatch"
+    elif repeated:
+        diagnosis = "repeated_action"
+    else:
+        diagnosis = "no_drift_detected"
+    action_names = [a["action"] for a in actions]
+    return {
+        "flags": flags,
+        "diagnosis": diagnosis,
+        "primary": action_names[0] if action_names else None,
+        "actions": actions,
+        "action_names": action_names,
+        "regenerate": any(a["regenerate"] for a in actions),
+        "trim_only": action_names == ["trim_edit_point"],
+        "compare": list(_FRAME_DRIFT_COMPARE),
+    }
+
+
 # ---- sequence gate ---------------------------------------------------
 
 def _emit_into(cand: dict, card: dict, options: dict, label, idx,
@@ -5734,6 +6538,15 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
          "sky_cloud_sea_gradient")
     emit(_check_mucha_closed_loop_gaze(card, text_keys, opts),
          "mucha_closed_loop_gaze")
+    # --- 2026-12-31 opt-in reference leak / identity / repair rules
+    #     (#39 うきよ reference-sheet leak guard + identity marker floor;
+    #     #28 PENGUINJA 3-line repair contract) — each stays "skipped" (None)
+    #     unless the card/options declare the opt-in fields ---
+    emit(_check_reference_sheet_leak_guard(card, text_keys, opts),
+         "reference_sheet_leak_guard")
+    emit(_check_identity_marker_floor(card, text_keys, opts),
+         "identity_marker_floor")
+    emit(_check_repair_3line_contract(card, opts), "repair_3line_contract")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
@@ -5921,6 +6734,12 @@ def main(argv: list[str] | None = None) -> int:
     p_card.add_argument("--mucha-gaze", action="store_true",
                         dest="mucha_gaze",
                         help="opt-in: Mucha closed-loop gaze composition rule check")
+    p_card.add_argument("--reference-sheet", action="store_true",
+                        dest="reference_sheet",
+                        help="opt-in: first-frame reference-sheet leak guard")
+    p_card.add_argument("--repair-contract", action="store_true",
+                        dest="repair_contract",
+                        help="opt-in: 3-line repair contract (keep/fix/pass_criterion)")
 
     p_cards = sub.add_parser("cards", help="lint an ordered card list (JSON)")
     p_cards.add_argument("path")
@@ -5932,6 +6751,10 @@ def main(argv: list[str] | None = None) -> int:
                          dest="sky_cloud_sea")
     p_cards.add_argument("--mucha-gaze", action="store_true",
                          dest="mucha_gaze")
+    p_cards.add_argument("--reference-sheet", action="store_true",
+                         dest="reference_sheet")
+    p_cards.add_argument("--repair-contract", action="store_true",
+                         dest="repair_contract")
 
     p_seq = sub.add_parser("sequence", help="run the directing hard gates on a cut plan / card list")
     p_seq.add_argument("path")
@@ -5973,7 +6796,9 @@ def main(argv: list[str] | None = None) -> int:
                      or getattr(args, "mid_transition", False)
                      or getattr(args, "turnaround", False)
                      or getattr(args, "sky_cloud_sea", False)
-                     or getattr(args, "mucha_gaze", False)) else None
+                     or getattr(args, "mucha_gaze", False)
+                     or getattr(args, "reference_sheet", False)
+                     or getattr(args, "repair_contract", False)) else None
     if getattr(args, "directing", False):
         options["directing_gates"] = True
     if getattr(args, "pregen", False):
@@ -5986,6 +6811,10 @@ def main(argv: list[str] | None = None) -> int:
         options["sky_cloud_sea_gradient"] = True
     if getattr(args, "mucha_gaze", False):
         options["mucha_closed_loop_gaze"] = True
+    if getattr(args, "reference_sheet", False):
+        options["reference_sheet_leak_guard"] = True
+    if getattr(args, "repair_contract", False):
+        options["repair_3line_contract"] = True
     if args.cmd == "card":
         res = check_clip_card(data, options=options)
     elif args.cmd == "cards":

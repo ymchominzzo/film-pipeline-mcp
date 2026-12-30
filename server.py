@@ -395,6 +395,21 @@ def clip_gate_check(card: dict | list | str | None = None,
     무하 순환 시선 구도 (꽃·줄기·곡선으로 얼굴을 한 바퀴 감싸 시선이
     ①→②→③→④(얼굴)→⑤→① 폐루프) -> clip_mucha_closed_loop_missing /
     clip_mucha_gaze_leak, rewrite_hint = compile_mucha_closed_loop_clause().
+    Opt-in reference leak / identity / repair rules (2026-12-31, warning
+    only, 'skipped' unless declared): reference_sheet_leak_guard —
+    first_frame_is_reference_sheet: true ->
+    clip_reference_sheet_declaration_missing /
+    clip_reference_sheet_panel_exclusion_missing, rewrite_hint =
+    compile_reference_sheet_header(panels, mob_desaturation);
+    identity_marker_floor — identity_markers / rigid_parts / soft_parts ->
+    clip_identity_marker_floor_unmet (min_visible_markers, default 2) /
+    clip_rigid_part_deform; repair_3line_contract — repair_mode: true or
+    repair_contract {keep, fix, pass_criterion} ->
+    clip_repair_contract_incomplete /
+    clip_repair_pass_criterion_not_visible. Pure helper
+    diagnose_frame_drift(shape_mismatch, position_mismatch,
+    repeated_action) -> reference_sheet | previous_cut_last_frame |
+    trim_edit_point.
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)
