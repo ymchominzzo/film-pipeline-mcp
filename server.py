@@ -437,6 +437,40 @@ def clip_gate_check(card: dict | list | str | None = None,
     gaze / is_symbolic_loop auto-allow fourth-wall gaze; shot_size ECU /
     SILHOUETTE relaxes the identity marker floor to 1, INSERT / DETAIL to 0.
     Info-only resolutions appear in notes[].
+    Opt-in kolbo failure-catalog rules (2026-12-31, MIT License —
+    Zoharvan12/kolbo-skills failure-catalog.md + blocking-continuity.md,
+    pushed 2026-12-29; warning only, deterministic, 0 new tools): every skip
+    records {check, status: "skipped", unexecuted_reason} in unexecuted[].
+    no_prior_take_frame_ref — model_mode (seedance_multi_dna |
+    flow_i2v_chain) -> storyboard still / prior-take frame ref ->
+    clip_prior_take_frame_ref (missing mode -> skipped
+    model_mode_undeclared; flow_i2v_chain -> skipped
+    conflict_resolved_flow_i2v_chain). camera_axis_side_and_geography —
+    camera.axis_side / geography_block / multi_shot_single_dialogue ->
+    clip_camera_axis_side_flip / clip_camera_axis_geography_missing (else
+    skipped camera_axis_undeclared). realtime_no_slowmo_and_jump_beats —
+    jump beat / realtime_policy / slow_motion -> clip_jump_beat_incomplete /
+    clip_realtime_policy_unstated (else skipped motion_policy_undeclared).
+    negative_two_cast_tag_guard — negation + >= 2 @Name cast tags ->
+    clip_negative_two_cast_tag (0/1 tag -> skipped
+    fewer_than_two_cast_tags). no_music_extended_guard — audio_policy
+    music/bgm -> skipped conflict_resolved_music_mode; no_music /
+    "no music" without riser/stinger/drone/bass hit ->
+    clip_no_music_underspecified (else skipped no_music_policy_undeclared).
+    unnamed_standin_guard — cast_tags / dna_tags -> untagged stand-in ->
+    clip_unnamed_standin (else skipped cast_tags_undeclared).
+    call_budget_and_start_state_guard — call_shots / call_duration_s ->
+    marked shots (dialogue/props/contact) gen_duration_s over <= 7 shots /
+    <= 20 s (call_kind repair <= 5 / <= 14 s) -> clip_call_budget_exceeded;
+    call_index >= 2 without [START STATE] / start_state ->
+    clip_start_state_missing (no metadata -> skipped
+    call_metadata_undeclared; no call_index -> skipped
+    call_index_undeclared). rule_conflict_resolution extended: (6)
+    no_prior_take_frame_ref vs frame_chain / end_frame_guard, (7)
+    no_music_extended_guard vs MV/BGM track, (8) call budget vs fast MV
+    montage (edit_duration_s vs gen_duration_s, trim in post), (9)
+    realtime guard vs intentional slow motion, (10) axis flip vs explicit
+    transition.
     A cut-plan dict {'cuts': [...]} is accepted as an ordered card list.
     """
     return P.clip_gate_check(card=card, options=options)

@@ -335,6 +335,84 @@ and returns a structured ``clip-gate/1`` verdict:
    split (trim in post note); (5) ``shot_size`` ECU/SILHOUETTE relaxes the
    identity marker floor to 1 and INSERT/DETAIL to 0.  Stays ``skipped``
    when no conflict pair is present.
+   [원문] Zoharvan12/kolbo-skills (MIT License, Copyright (c) 2026 Kolbo.AI)
+   ``kolbo-creative-director/references/failure-catalog.md`` +
+   ``blocking-continuity.md`` (pushed 2026-12-29) 기반 — 생성기 강제 아님,
+   opt-in·warning 전용, 미실행 시 ``unexecuted[]``에 ``status: "skipped"`` +
+   ``unexecuted_reason`` 명시.
+40. ``no_prior_take_frame_ref`` — opt-in when ``model_mode`` is declared.
+   ``model_mode`` missing/unrecognized -> ``skipped``
+   (``model_mode_undeclared``).  ``model_mode == "flow_i2v_chain"`` (Flow
+   single-I2V chaining) -> ``skipped``
+   (``conflict_resolved_flow_i2v_chain``, recorded in
+   ``rule_conflict_resolution``).  Only ``model_mode ==
+   "seedance_multi_dna"`` plus a storyboard still / prior-take frame
+   reference (``storyboard_still`` · ``reference_kind`` · ``refs`` ·
+   ``frame_chain`` · prev-end ``start_frame_ref`` · prompt wording) ->
+   ``clip_prior_take_frame_ref`` (unless ``user_requested_reference`` /
+   ``allow_prior_take_frame``: true).
+41. ``camera_axis_side_and_geography`` — opt-in when ``camera.axis_side`` /
+   ``geography_block`` / multi-shot single-dialogue context
+   (``multi_shot_single_dialogue`` · ``single_dialogue_shots`` ...) is
+   declared; otherwise ``skipped`` (``camera_axis_undeclared``).
+   ``camera.axis_side`` flipping across consecutive shots without an
+   explicit transition (field or prompt wording) ->
+   ``clip_camera_axis_side_flip`` (an explicit transition passes and is
+   recorded in ``rule_conflict_resolution``).  Multi-shot singles /
+   geography block missing screen-left/screen-right + camera side + main
+   light -> ``clip_camera_axis_geography_missing``.
+42. ``realtime_no_slowmo_and_jump_beats`` — opt-in when an action/jump shot
+   or ``realtime_policy`` / ``slow_motion`` is declared; otherwise
+   ``skipped`` (``motion_policy_undeclared``).  A jump beat that names
+   airborne height/peak without crouch · push · ~1 s duration · bent-knee
+   landing -> ``clip_jump_beat_incomplete``; ``slow_motion: false`` (or a
+   real-time policy) whose prompt lacks "real time" / "no slow motion" ->
+   ``clip_realtime_policy_unstated``.  Intentional slow motion
+   (``slow_motion: true`` / ``intentional_slowmo``) passes and is recorded
+   in ``rule_conflict_resolution``.
+43. ``negative_two_cast_tag_guard`` — warns ``clip_negative_two_cast_tag``
+   ONLY when one sentence/clause carries a negation (no · never · don't ·
+   without · 금지 · 말고) AND >= 2 ``@Name`` cast tags (attachment tags
+   @Image1/@Audio1 do not count).  0 or 1 cast tag in negative clauses
+   ("no text, no watermark") -> ``skipped``
+   (``fewer_than_two_cast_tags``).
+44. ``no_music_extended_guard`` — ``audio_policy: "music"`` / ``"bgm"``
+   -> ``skipped`` (``conflict_resolved_music_mode``, recorded in
+   ``rule_conflict_resolution``).  Neither ``audio_policy: "no_music"``
+   nor "no music" in the prompt -> ``skipped``
+   (``no_music_policy_undeclared``).  "no music" requested without
+   excluding riser · stinger · drone · bass hit ->
+   ``clip_no_music_underspecified``.
+45. ``unnamed_standin_guard`` — opt-in when ``cast_tags`` / ``dna_tags``
+   are declared; otherwise ``skipped`` (``cast_tags_undeclared``).  An
+   untagged stand-in ("a third man", "another woman", "a stranger",
+   "another guy", "someone else" ...) -> ``clip_unnamed_standin``
+   (negated forms and clauses that tag the stand-in with an @Name are
+   ignored).
+46. ``call_budget_and_start_state_guard`` — call budget: shots marked
+   dialogue/props/contact count their ``gen_duration_s`` only against
+   <= 7 shots / <= 20 s (``call_kind == "repair"``: <= 5 shots / <= 14 s)
+   -> ``clip_call_budget_exceeded`` (a fast-MV edit_duration_s split is
+   recorded in ``rule_conflict_resolution``).  No call metadata ->
+   ``skipped`` (``call_metadata_undeclared``, sub_check call_budget).
+   ``call_index >= 2`` without ``[START STATE]`` / ``start_state`` ->
+   ``clip_start_state_missing``; ``call_index`` undeclared -> ``skipped``
+   (``call_index_undeclared``, sub_check start_state).
+
+   The 2026-12-31 kolbo addition also extends ``rule_conflict_resolution``:
+   (6) ``no_prior_take_frame_ref`` vs frame_chain / end_frame_guard (Flow
+   single-I2V chaining) — ``model_mode`` gate (flow_i2v_chain skips the
+   guard: ``conflict_resolved_flow_i2v_chain``; seedance_multi_dna with
+   chaining keeps DNA references); (7) ``no_music_extended_guard`` vs
+   MV/BGM tracks (``audio_policy`` music/bgm skips the guard:
+   ``conflict_resolved_music_mode``); (8) ``call_budget_and_start_state_guard``
+   vs fast MV montage (``edit_duration_s`` vs ``gen_duration_s`` — only
+   ``gen_duration_s`` and dialogue/props/contact shots count, trim in
+   post); (9) ``realtime_no_slowmo_and_jump_beats`` vs intentional slow
+   motion (``slow_motion: true`` / ``intentional_slowmo`` passes);
+   (10) ``camera_axis_side_and_geography`` flip vs an explicit transition
+   (named camera-side change passes).  Info-only resolutions land in
+   ``notes[]``.
 
 Every rule is configurable and overridable — no dead ends for stylised
 direction (``"물리제약은 필요에따라 없어져야할것"``):
@@ -414,6 +492,19 @@ Input card keys (aliases accepted where noted)::
     #   handoff_recipient_hand, obstacle_side; multishot_cuts (list of
     #   {cut_id, gen_duration_s, edit_duration_s, duration_s, prompt}),
     #   carryover_states (list | str), shot_size / shot_scale
+    # 2026-12-31 opt-in kolbo failure-catalog rules (7 checks, MIT
+    # Zoharvan12/kolbo-skills — every skip carries an explicit
+    # unexecuted_reason in out["unexecuted"]):
+    #   model_mode ("seedance_multi_dna" | "flow_i2v_chain"), storyboard_still,
+    #   reference_kind, refs, user_requested_reference / allow_prior_take_frame;
+    #   camera ({axis_side, ...} | axis_side), camera_axis_side / axis_side,
+    #   prev_camera_axis_side, geography_block, multi_shot_single_dialogue,
+    #   single_dialogue_shots, axis_cross / camera_crosses_line;
+    #   realtime_policy, slow_motion, jump_beat / is_jump, action_shot,
+    #   beat / shot_type (jump ...); cast_tags / dna_tags;
+    #   audio_policy ("no_music" | "music" | "bgm"); call_shots (list of
+    #   {gen_duration_s, edit_duration_s, dialogue, props, contact}),
+    #   call_duration_s, call_kind ("repair" | ...), call_index, start_state
     # options: mid_transition_split, turnaround_separation,
     #          sky_cloud_sea_gradient, mucha_closed_loop_gaze, style_rules,
     #          reference_sheet_leak_guard, repair_3line_contract,
@@ -429,6 +520,10 @@ Result (``clip-gate/1``)::
      overrides:[{rule,clip_id,reason}], checks:{check:state},
      notes?:[{kind,conflict,note,...}]   # info-only (conflict resolutions,
                                           # "trim in post")
+     unexecuted?:[{check,status:"skipped",unexecuted_reason,sub_check?}]
+                                          # explicit non-execution records
+                                          # (kolbo 7 checks, never a silent
+                                          #  fake pass)
 
 
 ``passed`` is ``errors == 0``.  Warnings do not fail the gate unless a
@@ -463,6 +558,9 @@ __all__ = [
     "HANDOFF_OBSTACLE_RULE_KEYS", "MULTISHOT_MIN_DURATION_S",
     "MULTISHOT_RULE_KEYS", "FIRST_FRAME_MODE_CONFLICT_RULE",
     "SHOT_SCALE_MARKER_CAPS",
+    "MODEL_MODE_SEEDANCE_MULTI_DNA", "MODEL_MODE_FLOW_I2V_CHAIN",
+    "NO_MUSIC_EXCLUSIONS",
+    "CALL_BUDGET_NORMAL", "CALL_BUDGET_REPAIR", "UNEXECUTED_REASONS",
     "FREEZE_PATTERNS", "CHECK_NAMES", "RULES", "DEFAULT_REQUIRED_ANCHORS",
     "DEFAULT_CONTACT_WORDS", "LIP_SYNC_CHECKLIST",
     "CAMERA_MOVE_PATTERNS", "I2V_MODES", "STATIC_APPEARANCE_PATTERNS",
@@ -530,7 +628,17 @@ _CHECK_NAMES = ("freeze_end_phrasing", "single_rule", "victim_reaction",
                 "single_color_light_bleed_guard",
                 "handoff_and_obstacle_side_guard",
                 "multishot_min_duration_and_carryover",
-                "rule_conflict_resolution")
+                "rule_conflict_resolution",
+                # --- 2026-12-31 opt-in kolbo failure-catalog rules (MIT
+                #     Zoharvan12/kolbo-skills) — every skip carries an
+                #     explicit unexecuted_reason in out["unexecuted"] ---
+                "no_prior_take_frame_ref",
+                "camera_axis_side_and_geography",
+                "realtime_no_slowmo_and_jump_beats",
+                "negative_two_cast_tag_guard",
+                "no_music_extended_guard",
+                "unnamed_standin_guard",
+                "call_budget_and_start_state_guard")
 CHECK_NAMES = _CHECK_NAMES
 DIRECTING_GATE_CHECKS = (
     "missing_shot_purpose", "repeated_front_bust_angle",
@@ -1015,6 +1123,85 @@ RULES: dict[str, tuple[str, str, str]] = {
         "@ImageN 디자인 레퍼런스 슬롯으로 옮기거나(권장), 체이닝"
         "(start_frame_is_previous_last/frame_chain)을 끄세요 "
         "[규칙 충돌 해소] (2026-12-31)",
+    ),
+    # ------------------------------------------------------------------
+    # 2026-12-31 — opt-in kolbo failure-catalog 7 checks.  Warning only,
+    # opt-in; every skip carries an explicit unexecuted_reason.  [원문]
+    # Zoharvan12/kolbo-skills (MIT License, Copyright (c) 2026 Kolbo.AI)
+    # kolbo-creative-director/references/failure-catalog.md +
+    # blocking-continuity.md (pushed 2026-12-29) 기반 — 생성기 강제 아님.
+    # ------------------------------------------------------------------
+    "clip_prior_take_frame_ref": (
+        "no_prior_take_frame_ref", "warning",
+        "Seedance 멀티-DNA 영화 컷은 캐릭터·장소 Visual DNA + 프롬프트 + "
+        "@Audio만 넘기세요 — 콘티 스틸(storyboard still)이나 다른 테이크의 "
+        "프레임을 참조로 넣지 마세요(frame_chain → 캐릭터/장소 DNA로 대체). "
+        "사용자가 명시적으로 요청한 경우만 allow_prior_take_frame: true "
+        "[원문] Zoharvan12/kolbo-skills failure-catalog §1.3 (MIT, 2026-12-29)",
+    ),
+    "clip_camera_axis_side_flip": (
+        "camera_axis_side_and_geography", "warning",
+        "인접 컷에서 camera.axis_side가 명시적 전환 없이 뒤집혔습니다 — 같은 "
+        "geography_block을 말 그대로 반복해 같은 쪽에서 찍거나, 의도한 "
+        "라인 크로스면 축 전환을 필드(axis_cross: true / transition)나 문장"
+        "으로 명시하세요 [원문] Zoharvan12/kolbo-skills failure-catalog §4 "
+        "+ blocking-continuity (MIT, 2026-12-29)",
+    ),
+    "clip_camera_axis_geography_missing": (
+        "camera_axis_side_and_geography", "warning",
+        "멀티샷 싱글 대화 / geography_block에는 누가 screen-left·screen-right"
+        "에 서는지, 카메라가 어느 쪽에 머무는지(camera side), 주광(main "
+        "light)이 어디인지가 모두 있어야 합니다 [원문] Zoharvan12/"
+        "kolbo-skills failure-catalog §1.7 (MIT, 2026-12-29)",
+    ),
+    "clip_jump_beat_incomplete": (
+        "realtime_no_slowmo_and_jump_beats", "warning",
+        "점프 비트가 공중 높이/정점만 적고 준비 동작을 빠뜨렸습니다 — "
+        "crouch(웅크림) → push off(발로 박차) → about one second in the air "
+        "→ bent-knee landing(무릎 굽힌 착지)을 모두 적으세요(없으면 점프가 "
+        "둥둥 뜸) [원문] Zoharvan12/kolbo-skills failure-catalog §4 (MIT)",
+    ),
+    "clip_realtime_policy_unstated": (
+        "realtime_no_slowmo_and_jump_beats", "warning",
+        "slow_motion: false(또는 real-time 정책)를 선언했는데 프롬프트에 "
+        "\"Real time, no slow motion\"이 없습니다 — 슬로모션이 그 비트의 "
+        "의도가 아니라면 그 문장을 넣으세요 [원문] Zoharvan12/kolbo-skills "
+        "failure-catalog §1 Read and decide (MIT, 2026-12-29)",
+    ),
+    "clip_negative_two_cast_tag": (
+        "negative_two_cast_tag_guard", "warning",
+        "한 문장에 부정(no/never/don't/without/금지/말고)과 @Name 캐스트 태그 "
+        "2개 이상이 같이 있으면 금지한 바로 그 장면이 나올 수 있습니다 — "
+        "\"no @A and @B\" 대신 '실제로 있는 것'을 긍정문으로 다시 쓰세요 "
+        "[원문] Zoharvan12/kolbo-skills failure-catalog §1 Read and decide (MIT)",
+    ),
+    "clip_no_music_underspecified": (
+        "no_music_extended_guard", "warning",
+        "\"no music\"만으로는 라이저·스팅어·드론·베이스 히트를 막지 못합니다 "
+        "— \"no music, no riser, no stinger, no drone, no bass hit\"를 "
+        "함께 쓰세요 [원문] Zoharvan12/kolbo-skills failure-catalog §1.10 (MIT)",
+    ),
+    "clip_unnamed_standin": (
+        "unnamed_standin_guard", "warning",
+        "이름·태그 없는 대역('a third man'·'another woman'·'a stranger'·"
+        "'another guy'·'someone else')은 DNA 얼굴을 빌려 뭉개집니다 — "
+        "캐스트 태그(@Name)로 고정하거나 장면에서 빼세요 "
+        "[원문] Zoharvan12/kolbo-skills failure-catalog §1.9 (MIT)",
+    ),
+    "clip_call_budget_exceeded": (
+        "call_budget_and_start_state_guard", "warning",
+        "대사·소품·접촉이 있는 컷은 한 콜에 7컷/20초 안팎(repair는 5컷/14초 "
+        "안팎)으로 묶으세요 — 10컷·20~28초를 한 번에 뽑으면 컷이 합쳐지고 "
+        "동작이 빠지며 연기가 급해집니다. edit_duration_s가 아니라 "
+        "gen_duration_s로 세고, 빠른 컷은 편집에서 자르세요 "
+        "[원문] Zoharvan12/kolbo-skills failure-catalog §1.5 (MIT)",
+    ),
+    "clip_start_state_missing": (
+        "call_budget_and_start_state_guard", "warning",
+        "한 장면의 두 번째 콜(call_index >= 2)부터는 [START STATE](또는 "
+        "start_state)로 인물 위치·의상·소품 자리·부상·쓰러진 사람을 "
+        "적어야 합니다 — AI는 앞 콜을 기억하지 못합니다 "
+        "[원문] Zoharvan12/kolbo-skills failure-catalog §1.6 (MIT, 2026-12-29)",
     ),
 }
 
@@ -7188,7 +7375,1191 @@ def _check_rule_conflict_resolution(card: dict, opts: dict):
                 "min_visible_markers": cap,
                 "default_min_visible_markers": IDENTITY_MARKER_FLOOR_DEFAULT,
             })
+
+    # ==================================================================
+    # 2026-12-31 kolbo failure-catalog conflicts (#6-#10) — MIT
+    # Zoharvan12/kolbo-skills (failure-catalog.md + blocking-continuity.md)
+    # ==================================================================
+    text_keys = tuple(opts.get("text_keys") or _TEXT_KEYS)
+    prompt_text = _style_rule_text(card, text_keys, ())
+
+    # --- #6 no_prior_take_frame_ref (Seedance multi-DNA) vs Flow single-I2V
+    #        chaining (frame_chain / end_frame_guard) ------------------
+    mode, mode_src, _mode_raw = _model_mode_value(card, opts)
+    chain_src = _flow_chain_source(card, opts)
+    if mode == MODEL_MODE_FLOW_I2V_CHAIN:
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "no_prior_take_frame_vs_frame_chain",
+            "note": ("model_mode=flow_i2v_chain: Flow single-I2V chaining "
+                     "(previous last frame -> next START frame) is "
+                     "legitimate; no_prior_take_frame_ref is skipped "
+                     "(conflict_resolved_flow_i2v_chain)"),
+            "note_ko": (
+                "규칙 충돌 해소: Flow 단일 I2V 체이닝 모드(model_mode="
+                "flow_i2v_chain)에서는 앞 컷 마지막 프레임→다음 컷 시작 "
+                "체이닝이 정상이라 Seedance 전용 no_prior_take_frame_ref를 "
+                "건너받(unexecuted_reason=conflict_resolved_flow_i2v_chain)"),
+            "guard": "no_prior_take_frame_ref",
+            "guard_status": "skipped",
+            "unexecuted_reason": "conflict_resolved_flow_i2v_chain",
+            "sources": {"model_mode": mode_src,
+                        **({"flow_chain": chain_src} if chain_src else {})},
+        })
+    elif mode == MODEL_MODE_SEEDANCE_MULTI_DNA and chain_src:
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "no_prior_take_frame_vs_frame_chain",
+            "note": ("model_mode=seedance_multi_dna wins: Flow single-I2V "
+                     "chaining (frame_chain / end_frame) conflicts with the "
+                     "Seedance pre-payment rule — drop the prior-take frame "
+                     "reference and pass character/location Visual DNA + "
+                     "prompt + @Audio"),
+            "note_ko": (
+                "규칙 충돌 해소: seedance_multi_dna 모드에서는 Flow식 "
+                "frame_chain/끝 프레임 체이닝 대신 캐릭터·장소 Visual DNA + "
+                "프롬프트 + @Audio 참조를 넘김(우선: 체이닝 제거)"),
+            "guard": "no_prior_take_frame_ref",
+            "resolution": {
+                "preferred": "drop_frame_chain_use_character_location_dna",
+                "preferred_ko": ("frame_chain 제거, 캐릭터·장소 Visual DNA + "
+                                 "프롬프트 + @Audio로 대체"),
+            },
+            "sources": {"model_mode": mode_src, "flow_chain": chain_src},
+        })
+
+    # --- #7 no_music_extended_guard vs MV/BGM track ---------------------
+    audio_policy, audio_src = _audio_policy_value(card, opts)
+    if _is_music_mode_policy(audio_policy):
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "no_music_vs_music_mode",
+            "note": ("audio_policy=music/bgm: the MV/BGM track owns the "
+                     "sound; no_music_extended_guard is skipped "
+                     "(conflict_resolved_music_mode)"),
+            "note_ko": (
+                "규칙 충돌 해소: MV/BGM 트랙(audio_policy=music/bgm)에서는 "
+                "사운드를 트랙이 소유하므로 no_music_extended_guard를 건너받"
+                "(unexecuted_reason=conflict_resolved_music_mode)"),
+            "guard": "no_music_extended_guard",
+            "guard_status": "skipped",
+            "unexecuted_reason": "conflict_resolved_music_mode",
+            "sources": {"audio_policy": audio_src},
+        })
+
+    # --- #8 call_budget_and_start_state_guard vs fast MV montage --------
+    call_shots, call_shots_src = _call_shots_value(card, opts)
+    call_dur, call_dur_src = _call_duration_value(card, opts)
+    edit_src = None
+    if card.get("edit_duration_s") is not None \
+            or card.get("edit_s") is not None:
+        edit_src = "card.edit_duration_s"
+    for idx_cut, cut in enumerate(call_shots or []):
+        if isinstance(cut, dict) and any(k in cut for k in _EDIT_DURATION_KEYS):
+            edit_src = edit_src or (
+                f"{call_shots_src}[{idx_cut}].edit_duration_s")
+    multishot_cuts = _multishot_cuts_value(card, opts)
+    for cut in multishot_cuts or []:
+        if isinstance(cut, dict) and any(k in cut for k in _EDIT_DURATION_KEYS):
+            edit_src = edit_src or "multishot_cuts.edit_duration_s"
+    if multishot_cuts is not None and edit_src is None:
+        edit_src = "card.multishot_cuts"
+    if (call_shots is not None or call_dur is not None) and edit_src:
+        out.append({
+            "info_only": True,
+            "kind": "conflict_resolution",
+            "conflict": "call_budget_vs_fast_mv_montage",
+            "note": ("fast MV montage (edit_duration_s) vs call budget: "
+                     "only gen_duration_s and shots marked dialogue/props/"
+                     "contact count toward <= 7 shots / <= 20 s (repair "
+                     "<= 5 / <= 14 s); a short edit_duration_s is an edit "
+                     "concern (trim in post)"),
+            "note_ko": (
+                "규칙 충돌 해소: 빠른 MV 몽타주(edit_duration_s) vs 콜 예산 — "
+                "예산에는 dialogue/props/contact 표시 컷의 gen_duration_s만 "
+                "셈(일반 ≤7컷/≤20초, repair ≤5컷/≤14초), 짧은 "
+                "edit_duration_s는 편집 몫(trim in post)"),
+            "guard": "call_budget_and_start_state_guard",
+            "resolution": {
+                "counted_duration_field": "gen_duration_s",
+                "counted_shots": "dialogue|props|contact",
+                "edit_duration_policy": "trim in post",
+            },
+            "sources": {"call_metadata": call_shots_src or call_dur_src,
+                        "edit_duration": edit_src},
+        })
+
+    # --- #9 realtime guard vs intentional slow motion -------------------
+    if _slowmo_intended(card, opts):
+        rp, rp_src = _realtime_policy_value(card, opts)
+        sm, sm_src = _slowmo_decl(card, opts)
+        jb, jb_src = _jump_beat_declared(card, opts)
+        ac, ac_src = _action_shot_declared(card, opts)
+        if rp is not None or sm is not None or jb or ac:
+            out.append({
+                "info_only": True,
+                "kind": "conflict_resolution",
+                "conflict": "realtime_vs_intentional_slowmo",
+                "note": ("slow motion is the point of this beat — the "
+                         "real-time policy guard passes for this beat "
+                         "(no real-time wording required)"),
+                "note_ko": (
+                    "규칙 충돌 해소: 이 비트는 슬로모션이 의도된 비트"
+                    "(slow_motion: true / intentional_slowmo) — 실시간·"
+                    "무슬로모션 문구를 요구하지 않고 통과"),
+                "guard": "realtime_no_slowmo_and_jump_beats",
+                "guard_status": "pass",
+                "sources": {k: v for k, v in (
+                    ("realtime_policy", rp_src), ("slow_motion", sm_src),
+                    ("jump_beat", jb_src), ("action_shot", ac_src)) if v},
+            })
+
+    # --- #10 camera axis flip vs explicit transition --------------------
+    axis_side, axis_src = _axis_side_declared(card, opts)
+    prev_side, prev_axis_src = _prev_axis_side(card, opts)
+    if axis_side and prev_side and axis_side != prev_side:
+        geo_text, _geo_src = _geography_block_text(card, opts)
+        combined = "\n".join(p for p in (prompt_text, geo_text)
+                              if p and p.strip())
+        tr_src = _explicit_axis_transition(card, opts, combined)
+        if tr_src:
+            out.append({
+                "info_only": True,
+                "kind": "conflict_resolution",
+                "conflict": "camera_axis_flip_vs_explicit_transition",
+                "note": ("camera.axis_side flips across consecutive shots "
+                         "with an explicit transition — allowed (name the "
+                         "camera-side change in the edit plan)"),
+                "note_ko": (
+                    "규칙 충돌 해소: camera.axis_side가 이웃 컷과 다르지만 "
+                    "명시적 축 전환(axis_cross/transition/문장)이 있어 "
+                    "경고 없이 통과"),
+                "guard": "camera_axis_side_and_geography",
+                "guard_status": "pass",
+                "sources": {"axis_side": axis_src,
+                            "prev_axis_side": prev_axis_src,
+                            "transition": tr_src},
+            })
     return out or None  # skipped when no conflict pair is present
+
+
+# ======================================================================
+# 2026-12-31 — opt-in kolbo failure-catalog rules (7 checks)
+#
+# [원문] Zoharvan12/kolbo-skills (MIT License, Copyright (c) 2026 Kolbo.AI)
+#        kolbo-creative-director/references/failure-catalog.md
+#        kolbo-creative-director/references/blocking-continuity.md
+#        (repository pushed 2026-12-29; failure-catalog.md commit
+#         f7990ae4af38d6416f6acd37a8d560d1c6284028)
+# Deterministic prompt/field lint only — warning only, opt-in (0 LLM calls,
+# 0 new MCP tools -> 55 stay).  A check that cannot run on the card returns a
+# skip sentinel (_skip_result) so the verdict carries checks[name] ==
+# "skipped" AND an explicit out["unexecuted"] record
+# {check, status: "skipped", unexecuted_reason} — never a silent fake pass.
+# ======================================================================
+
+UNEXECUTED_REASONS = (
+    "model_mode_undeclared",
+    "conflict_resolved_flow_i2v_chain",
+    "camera_axis_undeclared",
+    "motion_policy_undeclared",
+    "fewer_than_two_cast_tags",
+    "conflict_resolved_music_mode",
+    "no_music_policy_undeclared",
+    "cast_tags_undeclared",
+    "call_metadata_undeclared",
+    "call_index_undeclared",
+)
+
+MODEL_MODE_SEEDANCE_MULTI_DNA = "seedance_multi_dna"
+MODEL_MODE_FLOW_I2V_CHAIN = "flow_i2v_chain"
+
+
+def _skip_result(unexecuted_reason: str, sub_check: str | None = None,
+                 detail: str | None = None) -> dict:
+    """Skip sentinel: this check did NOT execute on the card and says WHY
+    (``checks[name] == "skipped"`` + an explicit ``unexecuted_reason`` record
+    in ``out["unexecuted"]``)."""
+    out: dict = {"_unexecuted_reason": unexecuted_reason}
+    if sub_check:
+        out["sub_check"] = sub_check
+    if detail:
+        out["unexecuted_detail"] = detail
+    return out
+
+
+# ---- 1. no_prior_take_frame_ref --------------------------------------
+
+_MODEL_MODE_KEYS = ("model_mode", "model_pipeline_mode")
+_PRIOR_TAKE_DECL_KEYS = ("storyboard_still", "storyboard_ref",
+                         "use_storyboard_still", "use_prior_take_frame",
+                         "prior_take_frame", "use_previous_take_frame")
+_PRIOR_TAKE_STRING_KEYS = ("reference_kind", "ref_kind", "reference_type",
+                           "reference_source", "reference_mode")
+_PRIOR_TAKE_LIST_KEYS = ("refs", "references", "reference_images",
+                         "reference_attachments", "reference_inputs")
+_PRIOR_TAKE_USER_KEYS = ("user_requested_reference",
+                         "allow_prior_take_frame",
+                         "user_requested_prior_frame",
+                         "user_requested_storyboard")
+_PRIOR_TAKE_TOKENS = ("storyboard", "conti", "콘티", "스토리보드",
+                      "previous take", "prior take", "earlier take",
+                      "another take", "other take",
+                      "last frame of the previous",
+                      "previous clip's last frame",
+                      "previous clip last frame", "prev_end_frame",
+                      "previous end frame",
+                      "이전 테이크", "앞 테이크", "다른 테이크",
+                      "지난 테이크", "이전 컷의 마지막", "앞 컷의 마지막",
+                      "앞 컷 마지막")
+
+
+def _model_mode_value(card: dict, opts: dict):
+    """(normalized_mode | None, source, raw): 'seedance_multi_dna' or
+    'flow_i2v_chain'.  Missing / unrecognized -> (None, ...)."""
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _MODEL_MODE_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                norm = re.sub(r"[\s\-]+", "_", val.strip().lower())
+                src = f"{holder_name}.{key}"
+                if "flow" in norm:
+                    return MODEL_MODE_FLOW_I2V_CHAIN, src, val
+                if "seedance" in norm:
+                    return MODEL_MODE_SEEDANCE_MULTI_DNA, src, val
+                return None, src, val
+    return None, None, None
+
+
+def _flow_chain_source(card: dict, opts: dict):
+    """Source string when the card declares Flow single-I2V chaining
+    (frame_chain / start-from-previous-last / prev-end start ref /
+    end-frame declaration)."""
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _FRAME_CHAIN_CONFLICT_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return f"{holder_name}.{key}"
+        for key in ("start_frame_ref", "start_frame_source"):
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip() \
+                    and _source_kind(val) == "prev_end_frame":
+                return f"{holder_name}.{key}"
+        if _nonempty_str(holder.get("prev_end_frame_ref")):
+            return f"{holder_name}.prev_end_frame_ref"
+        for key in _END_FRAME_DECL_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                return f"{holder_name}.{key}"
+    return None
+
+
+def _prior_take_frame_cues(card: dict, opts: dict, text: str) -> list[str]:
+    cues: list[str] = []
+
+    def add(value):
+        if value and value not in cues:
+            cues.append(value)
+
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _PRIOR_TAKE_DECL_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                add(f"{holder_name}.{key}")
+        for key in _PRIOR_TAKE_STRING_KEYS:
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                low = val.lower()
+                if any(tok in low for tok in _PRIOR_TAKE_TOKENS):
+                    add(f"{holder_name}.{key}={val.strip()[:60]}")
+        for key in _PRIOR_TAKE_LIST_KEYS:
+            val = holder.get(key)
+            if val is None:
+                continue
+            for item in _flatten_strings(val):
+                low = item.lower()
+                if any(tok in low for tok in _PRIOR_TAKE_TOKENS):
+                    add(f"{holder_name}.{key}={item.strip()[:60]}")
+        for key in _FRAME_CHAIN_CONFLICT_KEYS:
+            if key in holder and _style_rule_value_on(holder.get(key)):
+                add(f"{holder_name}.{key}")
+        for key in ("start_frame_ref", "start_frame_source"):
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                low = val.lower()
+                if _source_kind(val) == "prev_end_frame" \
+                        or any(tok in low for tok in _PRIOR_TAKE_TOKENS):
+                    add(f"{holder_name}.{key}={val.strip()[:60]}")
+        if _nonempty_str(holder.get("prev_end_frame_ref")):
+            add(f"{holder_name}.prev_end_frame_ref")
+    if text:
+        low = text.lower()
+        for tok in _PRIOR_TAKE_TOKENS:
+            if tok in low:
+                add(f"prompt:'{tok}'")
+    return cues
+
+
+def _check_no_prior_take_frame_ref(card: dict, text_keys, opts: dict):
+    """Opt-in Seedance multi-DNA rule: never pass a storyboard still or a
+    frame from another take as a reference (kolbo failure-catalog §1.3).
+    Gated by model_mode; flow_i2v_chain resolves the conflict by skipping."""
+    mode, mode_src, raw = _model_mode_value(card, opts)
+    if mode is None:
+        return _skip_result(
+            "model_mode_undeclared",
+            detail=("model_mode가 없거나 지정된 두 모드(seedance_multi_dna / "
+                    "flow_i2v_chain)가 아니어서 이 규칙을 실행하지 않음"
+                    + (f" (지정값: {raw!r})" if raw else "")))
+    if mode == MODEL_MODE_FLOW_I2V_CHAIN:
+        return _skip_result(
+            "conflict_resolved_flow_i2v_chain",
+            detail=("model_mode=flow_i2v_chain — Flow 단일 I2V 체이닝은 앞 컷 "
+                    "마지막 프레임→다음 컷 시작 체이닝이 정상이라 규칙을 "
+                    "건너뜀 (rule_conflict_resolution에 기록)"))
+    if any(_truthy(holder.get(k))
+           for holder in (card, opts) if isinstance(holder, dict)
+           for k in _PRIOR_TAKE_USER_KEYS):
+        return []  # the user explicitly asked for the frame reference
+    text = _style_rule_text(card, text_keys, ("reference_note", "ref_note"))
+    cues = _prior_take_frame_cues(card, opts, text)
+    if not cues:
+        return []
+    return [{
+        "rule": "clip_prior_take_frame_ref",
+        "detail": (
+            f"seedance_multi_dna 모드인데 콘티 스틸/다른 테이크 프레임 참조가 "
+            f"보임({'; '.join(cues[:4])}) — Seedance 영화 컷은 캐릭터·장소 "
+            "Visual DNA + 프롬프트 + @Audio 참조만 넘기고, 콘티 스틸이나 "
+            "다른 테이크의 프레임은 쓰지 마세요(사용자가 요청했으면 "
+            "allow_prior_take_frame: true) "
+            "[원문] Zoharvan12/kolbo-skills failure-catalog §1.3 (MIT, 2026-12-29)"),
+        "model_mode": mode,
+        "model_mode_source": mode_src,
+        "cues": cues,
+        "rewrite_hint": (
+            "Pass the character and location Visual DNA, a detailed prompt "
+            "and @Audio references only — no storyboard still or frame from "
+            "another take."),
+    }]
+
+
+# ---- 2. camera_axis_side_and_geography --------------------------------
+
+_PREV_AXIS_KEYS = ("prev_camera_axis_side", "prev_axis_side")
+_GEOGRAPHY_BLOCK_KEYS = ("geography_block", "geography", "scene_geography")
+_MS_SINGLE_DIALOGUE_KEYS = ("multi_shot_single_dialogue",
+                            "single_dialogue_shots", "dialogue_singles",
+                            "dialogue_shot_sequence",
+                            "singles_dialogue_scene")
+_AXIS_CROSS_KEYS = ("axis_cross", "camera_crosses_line", "crosses_the_line",
+                    "axis_change_intentional", "camera_axis_crossing",
+                    "cross_line_intentional")
+_AXIS_CROSS_VALUE_TOKENS = ("axis_cross", "cross_line", "cross_the_line",
+                            "line_cross", "axis_change", "axis_break",
+                            "revealed_camera_side", "camera_cross",
+                            "crosses_line", "축", "선 넘", "반대편")
+
+_SCREEN_LEFT_RE = re.compile(
+    r"screen[\s-]?left|화면\s*(?:왼쪽|좌측|좌)|프레임\s*(?:왼쪽|좌측)|"
+    r"스크린\s*레프트", re.IGNORECASE)
+_SCREEN_RIGHT_RE = re.compile(
+    r"screen[\s-]?right|화면\s*(?:오른쪽|우측|우)|프레임\s*(?:오른쪽|우측)|"
+    r"스크린\s*라이트", re.IGNORECASE)
+_CAMERA_SIDE_RE = re.compile(
+    r"\bcamera\s+(?:stays?|remains?|is|sits?|holds?)\s+(?:on\s+)?"
+    r"(?:the\s+)?(?:same\s+)?(?:left|right|same)\b|"
+    r"\bcamera[\s-]?side\b|\bcamera\s+on\s+the\s+(?:left|right)\b|"
+    r"\b(?:stays?|staying|remains?)\s+on\s+(?:the\s+)?(?:same\s+)?"
+    r"(?:left|right)\s+side\b|\baxis[\s-]?side\b|"
+    r"\bsame\s+side\s+of\s+the\s+(?:line|axis)\b|"
+    r"\bsame\s+camera\s+side\b|"
+    r"카메라(?:는|가|를)?\s*(?:왼쪽|오른쪽|같은)\s*(?:쪽|편|측)|"
+    r"카메라\s*(?:사이드|축|측)|같은\s*(?:쪽|편)(?:에서|으로)\s*촬영|"
+    r"카메라가\s*머무", re.IGNORECASE)
+_MAIN_LIGHT_RE = re.compile(
+    r"\b(?:main|key)\s+light(?:ing)?\b|"
+    r"\blight(?:ing)?\s+(?:comes?\s+|is\s+)?from\b|"
+    r"주\s*광원|주광|메인\s*라이트|주\s*조명|"
+    r"(?:빛|조명)(?:은|이)\s*(?:왼쪽|오른쪽|위|뒤|앞|정면|측면|위쪽|뒤쪽)"
+    r"(?:에서|쪽)", re.IGNORECASE)
+_AXIS_CROSS_TEXT_RE = re.compile(
+    r"\bcamera\s+cross(?:es|ed|ing)?\s+(?:over\s+)?(?:the\s+)?"
+    r"(?:180[\s-]?degree\s+)?(?:axis|line)\b|"
+    r"\bcross(?:es|ed|ing)?\s+(?:over\s+)?(?:the\s+)?"
+    r"(?:180[\s-]?degree\s+)?line\b|"
+    r"\baxis\s+(?:cross(?:es|ed|ing)?|break|change|flip|switch)\b|"
+    r"\b(?:deliberate|intentional|revealed|explicit)\s+"
+    r"(?:camera[\s-]?side|axis)\s*(?:change|cross|break)?\b|"
+    r"\bcamera\s+moves?\s+to\s+the\s+other\s+side\b|"
+    r"\breveal(?:s|ed|ing)?\s+the\s+other\s+side\b|"
+    r"선\s*을\s*넘|축\s*을\s*넘|카메라가\s*반대\s*(?:편|쪽)으로|"
+    r"반대\s*(?:편|쪽)에서\s*(?:보여|촬영)|"
+    r"카메라\s*측(?:이|\s*을)?\s*(?:바뀐|바꿔|전환)", re.IGNORECASE)
+
+
+def _normalize_axis_side(value):
+    if isinstance(value, dict):
+        for k in ("axis_side", "camera_axis_side", "side", "camera_side"):
+            if k in value:
+                return _normalize_axis_side(value.get(k))
+        return None
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str) and value.strip():
+        s = value.strip().lower()
+        s_norm = re.sub(r"[\s\-]+", "_", s)
+        if s_norm in ("left", "screen_left", "camera_left", "left_side",
+                      "l", "a", "좌", "왼쪽", "좌측"):
+            return "left"
+        if s_norm in ("right", "screen_right", "camera_right", "right_side",
+                      "r", "b", "우", "오른쪽", "우측"):
+            return "right"
+        if "left" in s_norm or "왼쪽" in s or "좌측" in s:
+            return "left"
+        if "right" in s_norm or "오른쪽" in s or "우측" in s:
+            return "right"
+    return None
+
+
+def _axis_side_declared(card: dict, opts: dict):
+    """(side | None, source | None) — source is set whenever the field is
+    declared, even if the value is not a recognized left/right."""
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        cam = holder.get("camera")
+        if isinstance(cam, dict):
+            for k in ("axis_side", "camera_axis_side", "camera_side"):
+                if k in cam and cam.get(k) not in (None, "", False):
+                    return (_normalize_axis_side(cam.get(k)),
+                            f"{holder_name}.camera.{k}")
+        for k in ("camera_axis_side", "axis_side", "camera_side"):
+            if k in holder and holder.get(k) not in (None, "", False):
+                return (_normalize_axis_side(holder.get(k)),
+                        f"{holder_name}.{k}")
+    return None, None
+
+
+def _prev_axis_side(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for k in _PREV_AXIS_KEYS:
+            if k in holder and holder.get(k) not in (None, "", False):
+                return (_normalize_axis_side(holder.get(k)),
+                        f"{holder_name}.{k}")
+    return None, None
+
+
+def _geography_block_text(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _GEOGRAPHY_BLOCK_KEYS:
+            val = holder.get(key)
+            if val:
+                parts = [t for t in _flatten_strings(val) if t.strip()]
+                if parts:
+                    return "\n".join(parts), f"{holder_name}.{key}"
+    return "", None
+
+
+def _explicit_axis_transition(card: dict, opts: dict, text: str):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for k in _AXIS_CROSS_KEYS:
+            if k in holder and _style_rule_value_on(holder.get(k)):
+                return f"{holder_name}.{k}"
+        tr = holder.get("transition")
+        if tr is not None and tr is not False:
+            for s in _flatten_strings(tr):
+                low = s.lower()
+                if any(tok in low for tok in _AXIS_CROSS_VALUE_TOKENS):
+                    return f"{holder_name}.transition={s.strip()[:60]}"
+    if text:
+        m = _AXIS_CROSS_TEXT_RE.search(text)
+        if m:
+            return f"prompt:'{m.group(0).strip()[:60]}'"
+    return None
+
+
+def _check_camera_axis_side_and_geography(card: dict, text_keys, opts: dict):
+    """Opt-in camera axis / geography guard (kolbo failure-catalog §1.7 +
+    §4 'screen sides flip at a cut', blocking-continuity).  Needs
+    camera.axis_side / geography_block / multi-shot single-dialogue context;
+    otherwise skipped (camera_axis_undeclared)."""
+    side, side_src = _axis_side_declared(card, opts)
+    geo_text, geo_src = _geography_block_text(card, opts)
+    ms_decl, ms_src = _opt_in_source(card, opts, _MS_SINGLE_DIALOGUE_KEYS)
+    if side_src is None and geo_src is None and not ms_decl:
+        return _skip_result(
+            "camera_axis_undeclared",
+            detail=("camera.axis_side · geography_block · 멀티샷 싱글 대화 "
+                    "문맥(multi_shot_single_dialogue) 중 아무것도 선언되지 "
+                    "않아 축/지리 규칙을 실행하지 않음"))
+    text = _style_rule_text(card, text_keys, ())
+    combined = "\n".join(p for p in (text, geo_text) if p and p.strip())
+    out: list[dict] = []
+    prev, prev_src = _prev_axis_side(card, opts)
+    if side and prev and side != prev:
+        tr = _explicit_axis_transition(card, opts, combined)
+        if tr is None:
+            out.append({
+                "rule": "clip_camera_axis_side_flip",
+                "detail": (
+                    f"camera.axis_side가 인접 컷 사이에서 {prev}({prev_src}) → "
+                    f"{side}({side_src})로 명시적 전환 없이 뒤집힘 — 같은 "
+                    "geography_block을 말 그대로 반복해 같은 쪽에서 찍거나, "
+                    "의도한 라인 크로스면 axis_cross: true / transition 또는 "
+                    "문장으로 명시하세요 [원문] Zoharvan12/kolbo-skills "
+                    "failure-catalog §4 (MIT, 2026-12-29)"),
+                "axis_side": side,
+                "axis_side_source": side_src,
+                "prev_axis_side": prev,
+                "prev_axis_side_source": prev_src,
+                "rewrite_hint": (
+                    "Keep the same camera side and geography block word for "
+                    "word; name the crossing (\"the camera crosses the "
+                    "line\") when the flip is intended."),
+            })
+    if ms_decl or geo_src is not None:
+        missing: list[str] = []
+        if not _SCREEN_LEFT_RE.search(combined):
+            missing.append("screen_left")
+        if not _SCREEN_RIGHT_RE.search(combined):
+            missing.append("screen_right")
+        if not (side or _CAMERA_SIDE_RE.search(combined)):
+            missing.append("camera_side")
+        if not _MAIN_LIGHT_RE.search(combined):
+            missing.append("main_light")
+        if missing:
+            out.append({
+                "rule": "clip_camera_axis_geography_missing",
+                "detail": (
+                    f"멀티샷 싱글 대화/지리 블록에 빠진 항목: "
+                    f"{', '.join(missing)} — 누가 screen-left·screen-right에 "
+                    "서는지, 카메라가 어느 쪽에 머무는지, 주광(main light)이 "
+                    "어디인지 모두 적으세요 [원문] Zoharvan12/kolbo-skills "
+                    "failure-catalog §1.7 (MIT, 2026-12-29)"),
+                "missing": missing,
+                "geography_source": geo_src,
+                "multi_shot_context": ms_src,
+                "rewrite_hint": (
+                    "State who is screen-left and screen-right, which side "
+                    "the camera stays on, and where the main light comes "
+                    "from."),
+            })
+    return out
+
+
+# ---- 3. realtime_no_slowmo_and_jump_beats -----------------------------
+
+_REALTIME_POLICY_KEYS = ("realtime_policy", "real_time_policy",
+                         "motion_realtime_policy")
+_SLOWMO_FIELD_KEYS = ("slow_motion", "slowmo")
+_JUMP_DECL_KEYS = ("jump_beat", "is_jump", "jump_shot")
+_ACTION_DECL_KEYS = ("action_shot", "is_action_shot")
+_BEAT_KIND_KEYS = ("beat", "beat_type", "beat_role", "shot_type",
+                   "action_type")
+_JUMP_KIND_RE = re.compile(
+    r"\b(?:jumps?|leaps?|vaults?|hops?)\b|도약|점프|뛰어오르|뛰어넘", re.IGNORECASE)
+_ACTION_KIND_RE = re.compile(
+    r"\b(?:action|fight|combat|stunt|chase|run)\b|액션|전투|격투",
+    re.IGNORECASE)
+_REALTIME_PHRASE_RE = re.compile(
+    r"real[\s-]?time|\bno\s+slow[\s-]?mo(?:tion)?\b|\bno\s+slowmo\b|"
+    r"without\s+slow[\s-]?mo(?:tion)?|"
+    r"실시간|슬로\s*모션\s*없|슬로우\s*모션\s*없", re.IGNORECASE)
+_AIRBORNE_RE = re.compile(
+    r"\bairborne\b|\b(?:in|into|through)\s+the\s+air\b|\bmid[\s-]?air\b|"
+    r"\bapex\b|\bpeak\s+of\s+the\s+jump\b|\btop\s+of\s+the\s+jump\b|"
+    r"\bhigh\s+in\s+the\s+air\b|\bair\s+time\b|"
+    r"\b(?:jumps?|leaps?)\s+(?:high|(?:up\s+)?into\s+the\s+air)\b|"
+    r"공중|허공|정점|최고점|높이\s*뛰어|뛰어올라\s*공중|공중에\s*뜬",
+    re.IGNORECASE)
+_JUMP_CROUCH_RE = re.compile(
+    r"\bcrouch(?:es|ed|ing)?\b|\bsquat(?:s|ted|ting)?\b|"
+    r"\bknees?\s+bend\s+before\b|"
+    r"\bbends?\s+(?:his|her|their)?\s*knees?\s+before\b|"
+    r"웅크|무릎\s*굽힌\s*준비|앉은\s*자세에서", re.IGNORECASE)
+_JUMP_PUSH_RE = re.compile(
+    r"\bpush(?:es|ed|ing)?\s+off\b|\bkick(?:s|ed|ing)?\s+off\b|"
+    r"\bkicks?\s+off\s+the\s+(?:ground|floor|earth)\b|"
+    r"발로\s*(?:차|박차|밀어)|박차|지면을\s*밀어", re.IGNORECASE)
+_JUMP_DURATION_RE = re.compile(
+    r"\b(?:about|around|roughly|some|~|≈)?\s*(?:one|a|1(?:\.0)?)\s*"
+    r"(?:seconds?|secs?|s)\b|"
+    r"(?:약\s*)?(?:1|한)\s*초(?:\s*(?:남짓|정도|가량|동안|여))?", re.IGNORECASE)
+_JUMP_LANDING_RE = re.compile(
+    r"\bbent[\s-]?knee(?:d)?\s+landing\b|"
+    r"\blands?\s+with\s+(?:his|her|their)?\s*knees?\s+bent\b|"
+    r"\bknees?\s+bend\s+(?:on|as|when)\s+(?:he|she|they)\s+lands?|"
+    r"\blanding\s+with\s+(?:his|her|their)?\s*knees?\s+bent\b|"
+    r"\bbent[\s-]?knee(?:d)?\s+land\b|"
+    r"무릎\s*굽(?:힌|히며|혀)\s*착지|착지\s*(?:하며|시)\s*무릎|"
+    r"무릎을\s*굽히며\s*내려|굽힌\s*무릎으로\s*착지|무릎\s*굽히며\s*착지",
+    re.IGNORECASE)
+
+
+def _realtime_policy_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _REALTIME_POLICY_KEYS:
+            val = holder.get(key)
+            if val is None or val is False:
+                continue
+            if isinstance(val, bool):
+                return ("real_time" if val else None), f"{holder_name}.{key}"
+            if isinstance(val, str) and val.strip():
+                norm = re.sub(r"[\s\-]+", "_", val.strip().lower())
+                if norm in _STYLE_RULE_OFF_VALUES:
+                    continue
+                return norm, f"{holder_name}.{key}"
+    return None, None
+
+
+def _slowmo_decl(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _SLOWMO_FIELD_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            src = f"{holder_name}.{key}"
+            if isinstance(val, bool):
+                return val, src
+            if isinstance(val, str) and val.strip():
+                s = val.strip().lower()
+                if s in ("false", "no", "off", "none", "0"):
+                    return False, src
+                if s in ("true", "yes", "on", "1", "slow", "slowmo",
+                         "slow_motion"):
+                    return True, src
+                return None, src
+            return None, src
+    return None, None
+
+
+def _beat_kind_declared(card: dict, opts: dict, pattern):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _BEAT_KIND_KEYS:
+            val = holder.get(key)
+            if isinstance(val, str) and pattern.search(val):
+                return True, f"{holder_name}.{key}={val.strip()[:40]}"
+    return False, None
+
+
+def _jump_beat_declared(card: dict, opts: dict):
+    ok, src = _opt_in_source(card, opts, _JUMP_DECL_KEYS)
+    if ok:
+        return True, src
+    return _beat_kind_declared(card, opts, _JUMP_KIND_RE)
+
+
+def _action_shot_declared(card: dict, opts: dict):
+    ok, src = _opt_in_source(card, opts, _ACTION_DECL_KEYS)
+    if ok:
+        return True, src
+    return _beat_kind_declared(card, opts, _ACTION_KIND_RE)
+
+
+def _slowmo_intended(card: dict, opts: dict) -> bool:
+    slowmo, _ = _slowmo_decl(card, opts)
+    if slowmo is True:
+        return True
+    policy, _ = _realtime_policy_value(card, opts)
+    if policy and "slow" in policy and "no_slow" not in policy \
+            and "without" not in policy:
+        return True
+    for holder in (card, opts):
+        if isinstance(holder, dict):
+            for key in ("intentional_slowmo", "slowmo_intended",
+                        "slow_motion_intended"):
+                if key in holder and _truthy(holder.get(key)):
+                    return True
+    return False
+
+
+def _check_realtime_no_slowmo_and_jump_beats(card: dict, text_keys,
+                                             opts: dict):
+    """Opt-in real-time policy + jump-beat guard (kolbo failure-catalog
+    §1 'Real time, no slow motion' + §4 'A jump floats')."""
+    policy, policy_src = _realtime_policy_value(card, opts)
+    slowmo, slowmo_src = _slowmo_decl(card, opts)
+    jump_decl, jump_src = _jump_beat_declared(card, opts)
+    action_decl, action_src = _action_shot_declared(card, opts)
+    if policy is None and slowmo is None and not jump_decl \
+            and not action_decl:
+        return _skip_result(
+            "motion_policy_undeclared",
+            detail=("action/jump 샷 선언도 realtime_policy / slow_motion "
+                    "필드도 없어 실시간·점프 규칙을 실행하지 않음"))
+    if _slowmo_intended(card, opts):
+        return []  # slow motion is the point of this beat (conflict note)
+    text = _style_rule_text(card, text_keys,
+                            ("motion_note", "action_note", "timing_note"))
+    out: list[dict] = []
+    has_jump_word = bool(_JUMP_KIND_RE.search(text or ""))
+    has_airborne = bool(_AIRBORNE_RE.search(text or ""))
+    jump_context = bool(jump_decl) or (bool(action_decl) and has_jump_word) \
+        or (has_jump_word and has_airborne)
+    if jump_context and has_airborne:
+        missing: list[str] = []
+        if not _JUMP_CROUCH_RE.search(text):
+            missing.append("crouch")
+        if not _JUMP_PUSH_RE.search(text):
+            missing.append("push_off")
+        if not _JUMP_DURATION_RE.search(text):
+            missing.append("duration_about_1s")
+        if not _JUMP_LANDING_RE.search(text):
+            missing.append("bent_knee_landing")
+        if missing:
+            out.append({
+                "rule": "clip_jump_beat_incomplete",
+                "detail": (
+                    f"점프 비트가 공중 높이/정점을 적었는데 빠진 준비·착지 "
+                    f"요소: {', '.join(missing)} — crouch(웅크림) → push off"
+                    "(발로 박차) → about one second in the air → "
+                    "bent-knee landing(무릎 굽힌 착지)을 모두 적으세요 "
+                    "[원문] Zoharvan12/kolbo-skills failure-catalog §4 "
+                    "(MIT, 2026-12-29)"),
+                "missing": missing,
+                "jump_source": jump_src or action_src,
+                "rewrite_hint": (
+                    "Crouch, push off, about one second in the air, "
+                    "bent-knee landing."),
+            })
+    realtime_requested = slowmo is False or (
+        policy is not None and ("real" in policy or "no_slow" in policy))
+    if realtime_requested and not _REALTIME_PHRASE_RE.search(text or ""):
+        out.append({
+            "rule": "clip_realtime_policy_unstated",
+            "detail": (
+                "slow_motion: false(또는 real-time 정책)를 선언했는데 "
+                "프롬프트에 \"Real time, no slow motion\"이 없음 — "
+                f"선언: {slowmo_src or policy_src}. 슬로모션이 그 비트의 "
+                "의도가 아니라면 그 문장을 프롬프트에 넣으세요 "
+                "[원문] Zoharvan12/kolbo-skills failure-catalog §1 "
+                "Read and decide (MIT, 2026-12-29)"),
+            "slow_motion_source": slowmo_src,
+            "realtime_policy_source": policy_src,
+            "rewrite_hint": "Real time, no slow motion.",
+        })
+    return out
+
+
+# ---- 4. negative_two_cast_tag_guard ------------------------------------
+
+_NEGATION_CLAUSE_RE = re.compile(
+    r"\b(?:no|never|don['’]?t|without)\b|금지|말고", re.IGNORECASE)
+_CAST_TAG_RE = re.compile(r"@[A-Za-z_가-힣][A-Za-z0-9_가-힣]*")
+_ATTACHMENT_TAG_RE = re.compile(
+    r"@(?:image|img|audio|video|vid|ref|sheet|frame)\d+\b", re.IGNORECASE)
+
+
+def _cast_tags_in(text: str) -> list[str]:
+    tags = [t for t in _CAST_TAG_RE.findall(text or "")
+            if not _ATTACHMENT_TAG_RE.fullmatch(t)]
+    return list(dict.fromkeys(tags))
+
+
+def _check_negative_two_cast_tag_guard(card: dict, text_keys, opts: dict):
+    """Warn ONLY when one sentence/clause carries a negation AND >= 2 @Name
+    cast tags (kolbo failure-catalog §1 Read and decide)."""
+    text = _style_rule_text(card, text_keys, ())
+    if not text.strip():
+        return _skip_result(
+            "fewer_than_two_cast_tags",
+            detail="프롬프트 텍스트가 없어 부정 문장의 캐스트 태그를 셀 수 "
+                   "없음(0개)")
+    offending: list[tuple[str, list[str]]] = []
+    max_tags = 0
+    for clause in re.split(r"[.!?;\n]+", text):
+        clause = clause.strip()
+        if not clause or not _NEGATION_CLAUSE_RE.search(clause):
+            continue
+        tags = _cast_tags_in(clause)
+        max_tags = max(max_tags, len(tags))
+        if len(tags) >= 2:
+            offending.append((clause, tags))
+    if not offending:
+        return _skip_result(
+            "fewer_than_two_cast_tags",
+            detail=(f"부정 문장에 @Name 캐스트 태그가 2개 이상인 절이 없음"
+                    f"(부정 절 최대 태그 {max_tags}개) — 'no text, no "
+                    "watermark' 류는 검사 대상 아님"))
+    return [{
+        "rule": "clip_negative_two_cast_tag",
+        "detail": (
+            f"한 문장에 부정(no/never/don't/without/금지/말고)과 @Name 캐스트 "
+            f"태그 2개 이상({', '.join(tags)})이 함께 있음 — "
+            f"\"{clause[:200]}\". 금지한 바로 그 장면이 나올 수 있으니 "
+            "'실제로 있는 것'을 긍정문으로 다시 쓰세요 "
+            "[원문] Zoharvan12/kolbo-skills failure-catalog §1 "
+            "Read and decide (MIT, 2026-12-29)"),
+        "clause": clause[:240],
+        "cast_tags": tags,
+        "rewrite_hint": (
+            "Rewrite as what is true: e.g. \"@Mina and @Joon stand apart, "
+            "hands down\" instead of \"no @Mina and @Joon touching\"."),
+    } for clause, tags in offending]
+
+
+# ---- 5. no_music_extended_guard ----------------------------------------
+
+_AUDIO_POLICY_KEYS = ("audio_policy", "sound_policy", "music_policy")
+_MUSIC_MODE_VALUES = frozenset((
+    "music", "bgm", "music_mode", "bgm_mode", "with_music", "with_bgm",
+    "mv", "song", "ost", "soundtrack", "music_track", "bgm_track"))
+_NO_MUSIC_VALUES = frozenset((
+    "no_music", "nomusic", "no_bgm", "nobgm", "silent", "mute", "muted",
+    "no_music_policy", "no_soundtrack"))
+_NO_MUSIC_PROMPT_RE = re.compile(
+    r"\bno\s+music\b|음악\s*없|음악\s*(?:은|을)?\s*(?:빼|넣지)|"
+    r"배경음악\s*없", re.IGNORECASE)
+NO_MUSIC_EXCLUSIONS = (
+    ("riser", r"\brisers?\b|라이저"),
+    ("stinger", r"\bstingers?\b|스팅어"),
+    ("drone", r"\bdrones?\b|드론"),
+    ("bass_hit", r"\bbass[\s-]?hits?\b|베이스\s*히트"),
+)
+
+
+def _audio_policy_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _AUDIO_POLICY_KEYS:
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                norm = re.sub(r"[\s\-]+", "_", val.strip().lower())
+                if norm in _STYLE_RULE_OFF_VALUES:
+                    continue
+                return norm, f"{holder_name}.{key}"
+    return None, None
+
+
+def _is_music_mode_policy(policy) -> bool:
+    if not policy or policy in _NO_MUSIC_VALUES:
+        return False
+    if policy in _MUSIC_MODE_VALUES:
+        return True
+    return any(tok in policy for tok in ("music", "bgm", "song", "ost", "mv"))
+
+
+def _check_no_music_extended_guard(card: dict, text_keys, opts: dict):
+    """Opt-in no-music guard: 'no music' must also exclude riser / stinger /
+    drone / bass hit (kolbo failure-catalog §1.10).  An MV/BGM track
+    (audio_policy music/bgm) resolves the conflict by skipping."""
+    policy, policy_src = _audio_policy_value(card, opts)
+    if _is_music_mode_policy(policy):
+        return _skip_result(
+            "conflict_resolved_music_mode",
+            detail=("audio_policy=music/bgm — MV/BGM 트랙이 사운드를 소유하므로 "
+                    "no_music 규칙을 건너뜀 (rule_conflict_resolution에 기록)"))
+    text = _style_rule_text(card, text_keys,
+                            ("audio_note", "sound_note", "music_note"))
+    requested = policy in _NO_MUSIC_VALUES \
+        or bool(_NO_MUSIC_PROMPT_RE.search(text))
+    if not requested:
+        return _skip_result(
+            "no_music_policy_undeclared",
+            detail=("audio_policy=no_music도 없고 프롬프트에 'no music'도 없어 "
+                    "무음악 확장 규칙을 실행하지 않음"))
+    missing = [name for name, pat in NO_MUSIC_EXCLUSIONS
+               if not re.search(pat, text, re.IGNORECASE)]
+    if not missing:
+        return []
+    return [{
+        "rule": "clip_no_music_underspecified",
+        "detail": (
+            f"\"no music\"을 요청했지만 빠진 배제 항목: {', '.join(missing)} — "
+            "\"no music\"만으로는 라이저·스팅어·드론·베이스 히트를 막지 "
+            "못합니다. \"no music, no riser, no stinger, no drone, no bass "
+            "hit\"를 함께 쓰세요 [원문] Zoharvan12/kolbo-skills "
+            "failure-catalog §1.10 (MIT, 2026-12-29)"),
+        "missing": missing,
+        "audio_policy_source": policy_src,
+        "rewrite_hint": "no music, no riser, no stinger, no drone, no bass hit",
+    }]
+
+
+# ---- 6. unnamed_standin_guard ------------------------------------------
+
+_CAST_TAG_DECL_KEYS = ("cast_tags", "dna_tags")
+_STANDIN_RE = re.compile(
+    r"\ba\s+third\s+(?:man|woman|person|guy|figure|character|stranger)\b|"
+    r"\banother\s+(?:man|woman|person|guy|figure|character|stranger)\b|"
+    r"\ba\s+stranger\b|\bsome\s+(?:guy|man|woman|person|stranger)\b|"
+    r"\bsomeone\s+else\b|\ba\s+random\s+(?:man|woman|person|guy)\b|"
+    r"\ban\s+unnamed\s+(?:man|woman|person|guy|figure|character)\b|"
+    r"\ban\s+unidentified\s+(?:man|woman|person|guy|figure|character)\b|"
+    r"또\s*다른\s*(?:남자|여자|사람|인물|남|여)|"
+    r"세\s*번째\s*(?:남자|여자|사람|인물)|"
+    r"낯선\s*(?:남자|여자|사람|인물)|"
+    r"모르는\s*(?:남자|여자|사람)|"
+    r"누군가\s*다른|어떤\s*(?:남자|여자|사람)|"
+    r"이름\s*없는\s*(?:남자|여자|사람|인물|엑스트라)", re.IGNORECASE)
+_STANDIN_NEG_RE = re.compile(
+    r"\b(?:no|not|never|without|don['’]?t|doesn['’]?t|does\s+not|"
+    r"do\s+not)\b|금지|말고|않|없", re.IGNORECASE)
+
+
+def _cast_tags_declared(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CAST_TAG_DECL_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                return True, f"{holder_name}.{key}"
+            if isinstance(val, (list, tuple, dict)) and val:
+                return True, f"{holder_name}.{key}"
+            if isinstance(val, bool) and val:
+                return True, f"{holder_name}.{key}"
+    return False, None
+
+
+def _check_unnamed_standin_guard(card: dict, text_keys, opts: dict):
+    """Opt-in untagged stand-in guard (kolbo failure-catalog §1.9)."""
+    declared, decl_src = _cast_tags_declared(card, opts)
+    if not declared:
+        return _skip_result(
+            "cast_tags_undeclared",
+            detail="cast_tags / dna_tags가 선언되지 않아 대역 규칙을 "
+                   "실행하지 않음")
+    text = _style_rule_text(card, text_keys, ())
+    matches: list[str] = []
+    for clause in re.split(r"[.!?;\n]+", text):
+        clause = clause.strip()
+        if not clause:
+            continue
+        for m in _STANDIN_RE.finditer(clause):
+            before = clause[max(0, m.start() - 28):m.start()]
+            after = clause[m.end():m.end() + 14]
+            if _STANDIN_NEG_RE.search(before) or _STANDIN_NEG_RE.search(after):
+                continue
+            if _cast_tags_in(clause):
+                continue  # the stand-in is tagged with @Name in this clause
+            matches.append(m.group(0).strip())
+    matches = list(dict.fromkeys(matches))
+    if not matches:
+        return []
+    return [{
+        "rule": "clip_unnamed_standin",
+        "detail": (
+            f"태그 없는 대역 표현({'; '.join(matches[:4])}) — 이름·태그가 없는 "
+            "대역은 넘긴 DNA의 얼굴을 빌려 뭉개집니다. 캐스트 태그(@Name)로 "
+            "고정하거나 장면에서 빼세요 [원문] Zoharvan12/kolbo-skills "
+            "failure-catalog §1.9 (MIT, 2026-12-29)"),
+        "cast_tags_source": decl_src,
+        "matches": matches,
+        "rewrite_hint": (
+            "Replace the untagged stand-in with a declared cast tag "
+            "(@Name) or remove them from the shot."),
+    }]
+
+
+# ---- 7. call_budget_and_start_state_guard ------------------------------
+
+CALL_BUDGET_NORMAL = {"max_shots": 7, "max_seconds": 20.0}
+CALL_BUDGET_REPAIR = {"max_shots": 5, "max_seconds": 14.0}
+_CALL_SHOT_KEYS = ("call_shots", "call_shot_list", "planned_call_shots")
+_CALL_DURATION_KEYS = ("call_duration_s", "call_gen_duration_s",
+                       "call_total_duration_s", "call_seconds")
+_CALL_KIND_KEYS = ("call_kind", "call_type")
+_CALL_INDEX_KEYS = ("call_index", "call_number", "call_no")
+_MARKED_SHOT_MARKER_KEYS = (
+    "dialogue", "has_dialogue", "dialogue_line", "line", "speaks",
+    "props", "has_props", "prop",
+    "contact", "has_contact", "hit",
+    "carries_dialogue", "carries_props", "carries_contact",
+)
+_START_STATE_FIELD_KEYS = ("start_state", "start_state_block")
+_START_STATE_TEXT_RE = re.compile(r"\[\s*START\s+STATE\s*\]", re.IGNORECASE)
+
+
+def _call_shots_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CALL_SHOT_KEYS:
+            val = holder.get(key)
+            if isinstance(val, (list, tuple)):
+                return list(val), f"{holder_name}.{key}"
+    return None, None
+
+
+def _call_duration_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CALL_DURATION_KEYS:
+            if key not in holder:
+                continue
+            n = _duration_number(holder.get(key))
+            if n is not None:
+                return n, f"{holder_name}.{key}"
+    return None, None
+
+
+def _call_kind_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CALL_KIND_KEYS:
+            val = holder.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip().lower(), f"{holder_name}.{key}"
+    return None, None
+
+
+def _call_index_value(card: dict, opts: dict):
+    for holder_name, holder in (("card", card), ("options", opts)):
+        if not isinstance(holder, dict):
+            continue
+        for key in _CALL_INDEX_KEYS:
+            if key not in holder:
+                continue
+            val = holder.get(key)
+            if isinstance(val, bool) or val is None:
+                continue
+            if isinstance(val, int):
+                return val, f"{holder_name}.{key}"
+            if isinstance(val, float) and val.is_integer():
+                return int(val), f"{holder_name}.{key}"
+            if isinstance(val, str) and val.strip().isdigit():
+                return int(val.strip()), f"{holder_name}.{key}"
+    return None, None
+
+
+def _shot_marked(shot) -> bool:
+    if not isinstance(shot, dict):
+        return False
+    for key in _MARKED_SHOT_MARKER_KEYS:
+        if key in shot and _condition_ok(shot.get(key)):
+            return True
+    return False
+
+
+def _start_state_present(card: dict, text_keys, opts: dict) -> bool:
+    text = _style_rule_text(card, text_keys, _START_STATE_FIELD_KEYS)
+    if _START_STATE_TEXT_RE.search(text or ""):
+        return True
+    for holder in (card, opts):
+        if isinstance(holder, dict):
+            for key in _START_STATE_FIELD_KEYS:
+                val = holder.get(key)
+                if isinstance(val, str) and val.strip():
+                    return True
+                if isinstance(val, (list, tuple, dict)) and val:
+                    return True
+    return False
+
+
+def _check_call_budget_and_start_state_guard(card: dict, text_keys,
+                                             opts: dict):
+    """Opt-in Seedance call budget + [START STATE] guard (kolbo
+    failure-catalog §1.5·§1.6)."""
+    out: list[dict] = []
+    shots, shots_src = _call_shots_value(card, opts)
+    call_dur, call_dur_src = _call_duration_value(card, opts)
+    kind, kind_src = _call_kind_value(card, opts)
+    # --- (a) call budget on dialogue/props/contact shots -----------------
+    if shots is None and call_dur is None:
+        out.append(_skip_result(
+            "call_metadata_undeclared", sub_check="call_budget",
+            detail=("call_shots / call_duration_s 같은 콜 메타데이터가 없어 "
+                    "콜 예산(7컷·20초 / repair 5컷·14초)을 계산하지 않음")))
+    else:
+        limits = CALL_BUDGET_REPAIR if kind == "repair" \
+            else CALL_BUDGET_NORMAL
+        marked_count = 0
+        marked_duration = 0.0
+        have_shot_durations = False
+        for shot in shots or []:
+            if not _shot_marked(shot):
+                continue
+            marked_count += 1
+            gen, _gk = _cut_duration_value(shot, _GEN_DURATION_KEYS)
+            if gen is None:
+                gen, _gk = _cut_duration_value(shot, _GENERIC_DURATION_KEYS)
+            if gen is not None:
+                marked_duration += gen
+                have_shot_durations = True
+        if not have_shot_durations and call_dur is not None:
+            marked_duration = call_dur
+        over_shots = marked_count > limits["max_shots"]
+        over_time = marked_duration > limits["max_seconds"] + 1e-9
+        if over_shots or over_time:
+            problems: list[str] = []
+            if over_shots:
+                problems.append(
+                    f"{marked_count} marked shots > {limits['max_shots']}")
+            if over_time:
+                problems.append(
+                    f"{marked_duration:g} s > {limits['max_seconds']:g} s")
+            out.append({
+                "rule": "clip_call_budget_exceeded",
+                "detail": (
+                    f"콜 예산 초과({'; '.join(problems)}) — 대사·소품·접촉이 "
+                    "있는 컷(dialogue/props/contact)만 gen_duration_s로 세면 "
+                    f"{'repair' if kind == 'repair' else '일반'} 한도는 "
+                    f"{limits['max_shots']}컷 / {limits['max_seconds']:g}초 "
+                    "안팎입니다. 한 콜에 10컷·20~28초를 뽑으면 컷이 합쳐지고 "
+                    "동작이 빠지며 연기가 급해집니다 — 짧은 편집 컷은 "
+                    "edit_duration_s로 두고 편집에서 자르세요 "
+                    "[원문] Zoharvan12/kolbo-skills failure-catalog §1.5 "
+                    "(MIT, 2026-12-29)"),
+                "call_kind": kind or "film",
+                "call_kind_source": kind_src,
+                "marked_shot_count": marked_count,
+                "marked_duration_s": round(marked_duration, 3),
+                "limits": dict(limits),
+                "counted_markers": "dialogue|props|contact",
+                "counted_duration_field": "gen_duration_s",
+                "shot_source": shots_src,
+                "duration_source": call_dur_src,
+            })
+    # --- (b) [START STATE] from the 2nd call of a scene on ---------------
+    call_index, idx_src = _call_index_value(card, opts)
+    if call_index is None:
+        out.append(_skip_result(
+            "call_index_undeclared", sub_check="start_state",
+            detail=("call_index가 없어 두 번째 콜부터의 [START STATE] 요구를 "
+                    "적용하지 않음")))
+    elif call_index >= 2 and not _start_state_present(card, text_keys, opts):
+        out.append({
+            "rule": "clip_start_state_missing",
+            "detail": (
+                f"call_index={call_index}인데 [START STATE](또는 start_state)"
+                "가 없음 — 두 번째 콜부터는 인물 위치·의상·소품 자리·부상·"
+                "쓰러진 사람을 적어야 합니다(AI는 앞 콜을 기억하지 못함) "
+                "[원문] Zoharvan12/kolbo-skills failure-catalog §1.6 "
+                "(MIT, 2026-12-29)"),
+            "call_index": call_index,
+            "call_index_source": idx_src,
+            "rewrite_hint": (
+                "[START STATE] positions, wardrobe, each prop's place, "
+                "wounds, and who is down."),
+        })
+    return out
 
 
 # ---- sequence gate ---------------------------------------------------
@@ -7443,12 +8814,31 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
     warnings: list[dict] = []
     overrides: list[dict] = []
     notes: list[dict] = []
+    unexecuted: list[dict] = []
 
     def emit(candidates, check_name: str) -> None:
         if candidates is None:
             _add_state(states, check_name, "skipped")
             return
+        if isinstance(candidates, dict):
+            candidates = [candidates]
+        before_state = states.get(check_name)
+        saw_skip_note = False
         for cand in candidates:
+            if "_unexecuted_reason" in cand:
+                # explicit non-execution: status skipped + unexecuted_reason
+                rec: dict = {
+                    "check": check_name,
+                    "status": "skipped",
+                    "unexecuted_reason": cand["_unexecuted_reason"],
+                }
+                if cand.get("sub_check"):
+                    rec["sub_check"] = cand["sub_check"]
+                if cand.get("unexecuted_detail"):
+                    rec["detail"] = cand["unexecuted_detail"]
+                unexecuted.append(rec)
+                saw_skip_note = True
+                continue
             if cand.get("info_only"):
                 note = {k: v for k, v in cand.items() if k != "info_only"}
                 note.setdefault("check", check_name)
@@ -7474,6 +8864,9 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
             else:
                 warnings.append(issue)
                 _add_state(states, check_name, "warning")
+        if saw_skip_note and states.get(check_name) == before_state:
+            # every sub-part that could run stayed skipped -> skipped
+            _add_state(states, check_name, "skipped")
 
     emit(_check_freeze_end_phrasing(card, text_keys, opts),
          "freeze_end_phrasing")
@@ -7582,6 +8975,23 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
          "multishot_min_duration_and_carryover")
     emit(_check_rule_conflict_resolution(card, opts),
          "rule_conflict_resolution")
+    # --- 2026-12-31 opt-in kolbo failure-catalog rules (7 checks, MIT
+    #     Zoharvan12/kolbo-skills) — warning only; every skip carries an
+    #     explicit unexecuted_reason record in out["unexecuted"] ---
+    emit(_check_no_prior_take_frame_ref(card, text_keys, opts),
+         "no_prior_take_frame_ref")
+    emit(_check_camera_axis_side_and_geography(card, text_keys, opts),
+         "camera_axis_side_and_geography")
+    emit(_check_realtime_no_slowmo_and_jump_beats(card, text_keys, opts),
+         "realtime_no_slowmo_and_jump_beats")
+    emit(_check_negative_two_cast_tag_guard(card, text_keys, opts),
+         "negative_two_cast_tag_guard")
+    emit(_check_no_music_extended_guard(card, text_keys, opts),
+         "no_music_extended_guard")
+    emit(_check_unnamed_standin_guard(card, text_keys, opts),
+         "unnamed_standin_guard")
+    emit(_check_call_budget_and_start_state_guard(card, text_keys, opts),
+         "call_budget_and_start_state_guard")
 
     seam_prev = (prev_end_frame_ref if prev_end_frame_ref is not None
                  else (card.get("prev_end_frame_ref")
@@ -7628,6 +9038,8 @@ def check_clip_card(card: dict, *, prev_end_frame_ref=None,
         out["overrides"] = overrides
     if notes:
         out["notes"] = notes
+    if unexecuted:
+        out["unexecuted"] = unexecuted
     out["limit"] = _LIMIT
     return out
 
@@ -7656,10 +9068,12 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
     prev_end = None
     prev_speed = None
     prev_ramped = False
+    prev_axis = None
     errors: list[dict] = []
     warnings: list[dict] = []
     overrides: list[dict] = []
     notes: list[dict] = []
+    unexecuted: list[dict] = []
     for idx, card in enumerate(cards):
         if not isinstance(card, dict):
             raise TypeError(f"cards[{idx}] must be a dict")
@@ -7681,6 +9095,12 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
             card_opts.setdefault("prev_speed_x", prev_speed)
             if prev_ramped:
                 card_opts.setdefault("prev_speed_ramp_effect", True)
+        if prev_axis is not None \
+                and not any(card.get(k) is not None for k in _PREV_AXIS_KEYS):
+            if card_opts is per_card_options:
+                card_opts = (dict(per_card_options)
+                             if isinstance(per_card_options, dict) else {})
+            card_opts.setdefault("prev_axis_side", prev_axis)
         res = check_clip_card(card, prev_end_frame_ref=prev_ref,
                               options=card_opts)
         res["card_index"] = idx
@@ -7694,8 +9114,11 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
         prev_speed = _as_number(_sv)
         prev_ramped = any(_truthy(card.get(k)) for k in
                          _SPEED_RAMP_KEYS + _INTENTIONAL_SPEED_CONTRAST_KEYS)
+        _cur_axis, _cur_axis_src = _axis_side_declared(card, {})
+        prev_axis = _cur_axis if _cur_axis_src is not None else None
         for key, bucket in (("errors", errors), ("warnings", warnings),
-                            ("overrides", overrides), ("notes", notes)):
+                            ("overrides", overrides), ("notes", notes),
+                            ("unexecuted", unexecuted)):
             for item in res.get(key) or []:
                 item = dict(item)
                 item.setdefault("card_index", idx)
@@ -7736,6 +9159,8 @@ def check_clip_cards(cards: list, *, options: dict | None = None) -> dict:
         out["overrides"] = overrides
     if notes:
         out["notes"] = notes
+    if unexecuted:
+        out["unexecuted"] = unexecuted
     out["limit"] = _LIMIT
     return out
 

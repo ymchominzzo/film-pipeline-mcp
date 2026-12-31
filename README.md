@@ -854,6 +854,50 @@ NumPy가 있으면 Laplacian 분산의 빠른 경로로, 없으면 순수 파이
 
 - **테스트**: `tests/test_deepdive_9tips_optin.py` — 5체크 통과·경고(한/영)·미선언 skipped·엣지(체이닝 비트리거, `allow_fourth_wall`, 자연 그라데이션 제외, 양손·받는 손·장애물 방향, `gen_duration_s`/`edit_duration_s` 분리, 캐리오버), 충돌 5종 해소, override/off/strict, CLI, MCP 55툴.
 
+## 옵트인 kolbo failure-catalog 7종 + 충돌 해소 확장 (2026-12-31)
+
+`Zoharvan12/kolbo-skills` (**MIT License**, Copyright (c) 2026 Kolbo.AI — `kolbo-creative-director/references/failure-catalog.md` + `blocking-continuity.md`, pushed 2026-12-29; failure-catalog.md commit `f7990ae4`)에서 결정적으로 기계 검사할 수 있는 7가지만 옵트인·경고 전용으로 흡수했다. 새 MCP 도구 없음(55개 유지), 결정적(LLM 0회), 선언/문맥이 없으면 `checks[name] == "skipped"` + `unexecuted[]`에 `{check, status: "skipped", unexecuted_reason}`을 명시한다 — 옛 프롬프트에 거짓 경고도, 조용한 거짓 통과도 없다. 프롬프트 텍스트 프록시 판정이며 생성기가 실제로 그린 그림을 판정하지 않는다(`[원문]` 기반 — 생성기 강제 아님).
+
+| 체크 | 옵트인(카드/옵션) | 규칙(warning) | 잡는 것 |
+|---|---|---|---|
+| `no_prior_take_frame_ref` | `model_mode` (`seedance_multi_dna` \| `flow_i2v_chain`) | `clip_prior_take_frame_ref` | Seedance 멀티-DNA 영화 컷에 콘티 스틸/다른 테이크 프레임 참조(`storyboard_still`·`reference_kind`·`refs`·`frame_chain`·prev-end `start_frame_ref`·프롬프트 문구) — 사용자가 요청(`allow_prior_take_frame: true`)하면 통과. `flow_i2v_chain`은 충돌 해소로 skipped |
+| `camera_axis_side_and_geography` | `camera.axis_side` / `axis_side` · `geography_block` · `multi_shot_single_dialogue` | `clip_camera_axis_side_flip` / `clip_camera_axis_geography_missing` | 이웃 컷과 `axis_side`가 명시적 전환 없이 뒤집힘(카드 목록에서는 `prev_axis_side` 자동 전달) · 멀티샷 싱글/지리 블록에 screen-left·screen-right·camera side·main light 누락 |
+| `realtime_no_slowmo_and_jump_beats` | `realtime_policy` · `slow_motion` · `jump_beat`/`is_jump` · `action_shot` · `beat`(jump) | `clip_jump_beat_incomplete` / `clip_realtime_policy_unstated` | 공중 높이/정점만 있고 crouch·push off·~1 s·bent-knee landing 누락 · `slow_motion: false`(또는 real-time 정책)인데 "Real time, no slow motion" 문구 없음. `slow_motion: true`/`intentional_slowmo`는 충돌 해소로 통과 |
+| `negative_two_cast_tag_guard` | 프롬프트(상시 스캔, 트리거 엄격) | `clip_negative_two_cast_tag` | 한 문장에 부정(`no`·`never`·`don't`·`without`·`금지`·`말고`)과 `@Name` 캐스트 태그 2개 이상(첨부 태그 `@Image1`/`@Audio1` 제외). 0~1개("no text, no watermark")는 skipped |
+| `no_music_extended_guard` | `audio_policy`(`no_music` · `music`/`bgm`) 또는 프롬프트 "no music" | `clip_no_music_underspecified` | "no music"만 요청하고 `riser`·`stinger`·`drone`·`bass hit` 배제 누락. `audio_policy: music`/`bgm`은 충돌 해소로 skipped |
+| `unnamed_standin_guard` | `cast_tags` / `dna_tags` 선언 | `clip_unnamed_standin` | 이름·태그 없는 대역("a third man"·"another woman"·"a stranger"·"another guy"·"someone else") — 부정형·같은 절에서 `@Name`으로 태그된 경우 제외 |
+| `call_budget_and_start_state_guard` | `call_shots`/`call_duration_s` · `call_kind` · `call_index` · `start_state` | `clip_call_budget_exceeded` / `clip_start_state_missing` | dialogue/props/contact 표시 컷 `gen_duration_s` 합계 > 7컷/20 s(repair 5컷/14 s, `edit_duration_s` 무시) · `call_index >= 2`인데 `[START STATE]`/`start_state` 없음 |
+
+### unexecuted / skip 계약 (거짓 경고·거짓 통과 금지)
+
+7종은 실행할 수 있는 문맥이 없으면 경고 대신 **명시적 미실행**을 낸다: `checks[name] == "skipped"`이고 결과의 `unexecuted[]`에 `{check, status: "skipped", unexecuted_reason, sub_check?, detail?}` 한 줄이 붙는다(예: 옛 카드 그대로면 7체크 모두 skipped + 이유 8줄 — call_budget은 `call_budget`/`start_state` 두 하위부로 나뉨).
+
+| `unexecuted_reason` | 발생 조건 |
+|---|---|
+| `model_mode_undeclared` | `model_mode`가 없거나 `seedance_multi_dna`/`flow_i2v_chain`이 아닐 때 |
+| `conflict_resolved_flow_i2v_chain` | `model_mode == flow_i2v_chain` (Flow 단일 I2V 체이닝 정상 → 충돌 해소, `rule_conflict_resolution`에 기록) |
+| `camera_axis_undeclared` | `camera.axis_side`·`geography_block`·`multi_shot_single_dialogue` 모두 없을 때 |
+| `motion_policy_undeclared` | action/jump 샷 선언도 `realtime_policy`/`slow_motion` 필드도 없을 때 |
+| `fewer_than_two_cast_tags` | 부정 문장에 `@Name` 캐스트 태그가 2개 이상인 절이 없을 때(0개 포함) |
+| `conflict_resolved_music_mode` | `audio_policy`가 `music`/`bgm` (MV·BGM 트랙 → 충돌 해소, `rule_conflict_resolution`에 기록) |
+| `no_music_policy_undeclared` | `audio_policy: no_music`도, 프롬프트의 "no music"도 없을 때 |
+| `cast_tags_undeclared` | `cast_tags`/`dna_tags`가 선언되지 않았을 때 |
+| `call_metadata_undeclared` | `call_shots`/`call_duration_s` 등 콜 메타데이터가 없을 때 (`sub_check: call_budget`) |
+| `call_index_undeclared` | `call_index`가 없을 때 (`sub_check: start_state`) |
+
+### 규칙 충돌 해소 확장 (기존 `rule_conflict_resolution` 5종 + kolbo 5종 = 10종)
+
+| # | 충돌 | 해소(돌파구) | 결과 |
+|---|---|---|---|
+| 6 | `no_prior_take_frame_ref`(Seedance 멀티-DNA) vs `frame_chain`/`end_frame_guard`(Flow 단일 I2V 체이닝) | `model_mode` 게이트 — `flow_i2v_chain`은 가드 skipped(`conflict_resolved_flow_i2v_chain`), `seedance_multi_dna`+체이닝은 DNA 참조 우선(체이닝 제거) | `notes[]` (+ 체이닝이면 가드 warning) |
+| 7 | `no_music_extended_guard` vs MV/BGM 트랙(`audio_policy: music`/`bgm`) | 트랙이 사운드를 소유 → 가드 skipped(`conflict_resolved_music_mode`) | `notes[]` |
+| 8 | `call_budget_and_start_state_guard` vs 빠른 MV 몽타주 | `edit_duration_s`는 예산에서 무시 — dialogue/props/contact 표시 컷의 `gen_duration_s`만 7컷/20 s(repair 5컷/14 s)로 셈, 짧은 컷은 편집 몫(`trim in post`) | `notes[]` |
+| 9 | `realtime_no_slowmo_and_jump_beats` vs 의도한 슬로모션(`slow_motion: true`/`intentional_slowmo`) | 슬로모션이 그 비트의 의도면 실시간 문구를 요구하지 않고 가드 pass | `notes[]` |
+| 10 | `camera_axis_side_and_geography` 축 뒤집힘 vs 명시적 전환(`axis_cross`/`transition`/문장) | 명시적 축 전환을 이름 붙이면 카메라 측 변경 허용 → 가드 pass | `notes[]` |
+
+- **내보내는 상수**: `MODEL_MODE_SEEDANCE_MULTI_DNA`, `MODEL_MODE_FLOW_I2V_CHAIN`, `NO_MUSIC_EXCLUSIONS`, `CALL_BUDGET_NORMAL`, `CALL_BUDGET_REPAIR`, `UNEXECUTED_REASONS`.
+- **테스트**: `tests/test_kolbo_failure_catalog_optin.py` — 7체크 통과·경고·모든 `unexecuted_reason` 경로·충돌 6~10 해소(`notes[]`)·override/off/strict·카드 목록 전파(`prev_axis_side`)·CLI·MCP 55툴 (84 tests).
+
 ## `review_output` — Flow 뒷단 사용법
 
 Flow(또는 다른 생성기)에서 받은 프레임 경로와 `review_spec`을 넣으면 Framecheck 검수 + `human_review`를 돌려준다.
@@ -925,10 +969,11 @@ python3 tests/test_action_physics.py    # ALL PASS (68 tests; 체중·반작용�
 python3 tests/test_transition_keyframe_split.py # ALL PASS (44 tests; #0.7 A→B→C 분할·드리프트 경고·6면 턴어라운드·옵트인 skipped·오버라이드·CLI·MCP)
 python3 tests/test_ref_identity_repair_optin.py # ALL PASS (49 tests; 2026-12-31 옵트인 3종 — reference_sheet_leak_guard·identity_marker_floor·repair_3line_contract + diagnose_frame_drift)
 python3 tests/test_deepdive_9tips_optin.py # ALL PASS (70 tests; 2026-12-31 옵트인 @DeepDive_KR 9원칙 5종 + 규칙 충돌 해소 5종)
-sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 17 files · 843 tests
+python3 tests/test_kolbo_failure_catalog_optin.py # ALL PASS (84 tests; 2026-12-31 옵트인 kolbo failure-catalog 7종 + 충돌 해소 6~10)
+sh scripts/run_tests.sh            # 전체 tests/test_*.py 자동 발견 실행 — 18 files · 927 tests
 # mcp 설치 환경에서는 서버 도구 55개·리소스·outputSchema 스모크 포함
 # CI: ci/test.yml 3스텝(checkout → Python 3.11/3.12 setup → sh scripts/run_tests.sh) — workflows 권한 부족으로 적용 대기, ci/README.md 참고
-#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 17개·843 tests 전체
+#     기존 워크플로는 ffmpeg·12개 레포 vendor 클론 후 4개 스위트만 실행; run_tests.sh 는 18개·927 tests 전체
 ```
 
 포함 범위: 12개 레포 로드(engine.py 충돌 분리), 커밋 핀, 스킬 인덱스 78(디스크 SKILL.md에서 파생 — 하드코딩 없음)·필터·조회,
@@ -1007,5 +1052,6 @@ work/film-pipeline-mcp/
     ├── test_style_rules_optin.py # 2026-12-31 옵트인 레퍼런스 2종: sky_cloud_sea_gradient(하늘·구름·바다 3원칙)·mucha_closed_loop_gaze(무하 순환 시선 구도)·원문 통과·누락/상충/시선 이탈 warning·부정형 예외·CLI·MCP 55툴 (32 tests)
     ├── test_ref_identity_repair_optin.py # 2026-12-31 옵트인 레퍼런스 누출·식별점·수리 3줄 3종: reference_sheet_leak_guard(설정화 누출 차단+hdr 헬퍼)·identity_marker_floor(식별점 하한+강성 변형)·repair_3line_contract(keep/fix/pass_criterion)·diagnose_frame_drift 라우팅·미선언 skipped·CLI·MCP 55툴 (49 tests)
     ├── test_deepdive_9tips_optin.py # 2026-12-31 옵트인 @DeepDive_KR 9원칙 5종: end_frame_guard·camera_facing_gaze_guard·single_color_light_bleed_guard·handoff_and_obstacle_side_guard·multishot_min_duration_and_carryover + 규칙 충돌 해소 5종(rule_conflict_resolution·notes[])·미선언 skipped·CLI·MCP 55툴 (70 tests)
+    ├── test_kolbo_failure_catalog_optin.py # 2026-12-31 옵트인 kolbo failure-catalog 7종(MIT Zoharvan12/kolbo-skills): no_prior_take_frame_ref·camera_axis_side_and_geography·realtime_no_slowmo_and_jump_beats·negative_two_cast_tag_guard·no_music_extended_guard·unnamed_standin_guard·call_budget_and_start_state_guard + unexecuted[] 이유 10종·충돌 해소 6~10·CLI·MCP 55툴 (84 tests)
     └── test_stitch_previz_optin.py # 2026-12-29 옵트인 경고 2종: stitch_frame_stability(동작 이음 발 뜬 프레임)·previz_proxies(유체·입자 도형 프록시)·[가설/힌트] 출처·미선언 skipped·CLI·MCP 55툴
 ```
